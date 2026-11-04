@@ -10,7 +10,7 @@ export default defineConfig({
   workers: 1,
   reporter: [['list'], ['html', { open: 'never' }]],
   use: {
-    baseURL: process.env.PLAYWRIGHT_TEST_BASE_URL || 'http://127.0.0.1:3003',
+    baseURL: process.env.WEBB_E2E_BASE_URL || process.env.PLAYWRIGHT_TEST_BASE_URL || 'http://localhost:3003',
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
   },
@@ -21,3 +21,4 @@ export default defineConfig({
     },
   ],
 });
+

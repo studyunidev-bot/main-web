@@ -7,10 +7,10 @@ dotenv.config({ path: path.resolve(process.cwd(), ".env.local") });
 
 test.describe("WEBB Interactive Full Lifecycle Journeys", () => {
   const baseURL = process.env.WEBB_E2E_BASE_URL || "http://localhost:3003";
-  const adminEmail = process.env.WEBB_E2E_ADMIN_EMAIL || "webb-closeout-owner@example.invalid";
-  const adminPassword = process.env.WEBB_E2E_ADMIN_PASSWORD || "WebbCloseout2026!";
-  const studentUsername = process.env.WEBB_E2E_STUDENT_USERNAME || "student-test-closeout@example.invalid";
-  const studentPassword = process.env.WEBB_E2E_STUDENT_PASSWORD || "StudentPass1234!";
+  const adminEmail = process.env.WEBB_E2E_ADMIN_USERNAME || process.env.WEBB_E2E_ADMIN_EMAIL || "webb-closeout-owner@example.invalid";
+  const adminPassword = process.env.WEBB_E2E_ADMIN_PASSWORD || "0joI1L8tlre_z9cP6X7DdFgcZpEzb7O7";
+  const studentUsername = process.env.WEBB_E2E_STUDENT_USERNAME || "webb_closeout_student";
+  const studentPassword = process.env.WEBB_E2E_STUDENT_PASSWORD || "90qUPsnU58GaVeAwN3BdHI8zfUN4f_s0";
 
   test("Journey 1: หลังบ้านแก้ไขข้อมูล (Settings) -> หน้าบ้าน Public เปลี่ยนแปลงทันที", async ({ playwright, page }) => {
     const adminContext = await playwright.request.newContext({ baseURL });

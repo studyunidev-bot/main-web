@@ -1,0 +1,49 @@
+import { z } from "zod";
+import { authorizeWebbAdmin } from "@/server/webb/permissions";
+import { hasWebbSameOrigin } from "@/server/webb/request-security";
+import { webbPrisma } from "@/server/webb/prisma";
+import { webbHomeSettingsSchema as homePageSettingsSchema } from "@/components/webb/webb-home-settings-contract";
+import { webbSocialSettingsSchema } from "@/components/webb/webb-social-settings-contract";
+
+const mutation = z.discriminatedUnion("key", [
+  z.object({ key: z.literal("sales"), value: z.object({ openSales: z.boolean() }).strict() }).strict(),
+  z.object({ key: z.literal("social"), value: webbSocialSettingsSchema }).strict(),
+  z.object({ key: z.literal("homePage"), value: homePageSettingsSchema }).strict(),
+]);
+
+export async function GET() {
+  const access = await authorizeWebbAdmin("settings.read");
+  if (!access.ok) return Response.json({ ok: false, error: access.error }, { status: access.status });
+  try {
+    const records = await webbPrisma.webbSystemSetting.findMany({ orderBy: { settingKey: "asc" } });
+    const data = Object.fromEntries(records.map(({ settingKey, value }) => [settingKey, value]));
+    return Response.json({ ok: true, data }, { headers: { "Cache-Control": "private, no-store" } });
+  } catch {
+    return Response.json({ ok: false, error: "WebB settings store unavailable; verify approved settings migration" }, { status: 503 });
+  }
+}
+
+export async function PATCH(request: Request) {
+  if (!hasWebbSameOrigin(request)) return Response.json({ ok: false, error: "Invalid request origin" }, { status: 403 });
+  const access = await authorizeWebbAdmin("settings.update");
+  if (!access.ok) return Response.json({ ok: false, error: access.error }, { status: access.status });
+  const parsed = mutation.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return Response.json({ ok: false, error: "Invalid settings payload", details: parsed.error.flatten() }, { status: 400 });
+  try {
+    const data = await webbPrisma.$transaction(async (tx) => {
+      const saved = await tx.webbSystemSetting.upsert({
+        where: { settingKey: parsed.data.key },
+        create: { settingKey: parsed.data.key, value: parsed.data.value, updatedById: access.userId },
+        update: { value: parsed.data.value, updatedById: access.userId },
+      });
+      await tx.webbAuditLog.create({ data: {
+        time: new Date().toISOString(), actor: access.userId,
+        action: `Updated WebB setting: ${parsed.data.key}`, target: saved.id,
+      } });
+      return saved;
+    }, { isolationLevel: "Serializable" });
+    return Response.json({ ok: true, data });
+  } catch {
+    return Response.json({ ok: false, error: "Unable to persist WebB settings; verify approved settings migration" }, { status: 503 });
+  }
+}

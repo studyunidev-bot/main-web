@@ -3,17 +3,30 @@ import assert from 'node:assert/strict';
 import { Client } from 'pg';
 import * as dotenv from 'dotenv';
 import * as path from 'path';
+import { retryWebbOrderTransaction } from '@/server/webb/order-idempotency-core';
+import { isWebbLocalDbTestEnabled } from './local-db-test-gate';
 
 dotenv.config({ path: path.resolve(process.cwd(), '.env.e2e.local') });
 dotenv.config({ path: path.resolve(process.cwd(), '.env.local') });
 
 const dbUrl = process.env.DATABASE_URL;
 
-test('Task 7: payment simulator outcomes (PAID/FAILED/replay) with ROLLBACK', async () => {
-  if (!process.env.WEBB_RUN_LOCAL_DB_TESTS) {
-    console.log('Skipping DB write test (WEBB_RUN_LOCAL_DB_TESTS not set)');
-    return;
-  }
+test('checkout retries a PostgreSQL adapter write conflict', async () => {
+  const conflict = new Error('write conflict', {
+    cause: { kind: 'TransactionWriteConflict', originalCode: '40001' },
+  });
+  conflict.name = 'DriverAdapterError';
+  let attempts = 0;
+  const result = await retryWebbOrderTransaction(async () => {
+    attempts += 1;
+    if (attempts === 1) throw conflict;
+    return 'replayed';
+  });
+  assert.equal(result, 'replayed');
+  assert.equal(attempts, 2);
+});
+
+test('Task 7: payment simulator outcomes (PAID/FAILED/replay) with ROLLBACK', { skip: !isWebbLocalDbTestEnabled() }, async () => {
   assert.ok(dbUrl, 'DATABASE_URL required');
 
   const client = new Client({ connectionString: dbUrl });

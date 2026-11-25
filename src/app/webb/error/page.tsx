@@ -3,8 +3,8 @@ export const metadata = { title: "หมดเวลาสอบ · Web B" };
 export default async function Page({
   searchParams,
 }: {
-  searchParams: Promise<{ product?: string; reason?: string }>;
+  searchParams: Promise<{ purchaseId?: string; product?: string; set?: string; reason?: string }>;
 }) {
-  const { product, reason } = await searchParams;
-  return <WebBFlow mode="error" productId={product} interrupted={reason === "interrupted"} />;
+  const { purchaseId, product, set, reason } = await searchParams;
+  return <WebBFlow mode="error" purchaseId={purchaseId} productId={product} examSet={set} interrupted={reason === "interrupted"} versionUpdated={reason === "version-updated"} />;
 }

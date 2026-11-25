@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { Client } from 'pg';
 import * as dotenv from 'dotenv';
 import * as path from 'path';
+import { isWebbLocalDbTestEnabled } from './local-db-test-gate';
 import {
   hashStudentPassword,
   verifyStudentPassword,
@@ -57,11 +58,7 @@ test('Task 5: student password hashing and session token verification', async ()
   assert.ok(cleared.includes('Max-Age=0'));
 });
 
-test('Task 5: student registration and profile update with ROLLBACK', async () => {
-  if (!process.env.WEBB_RUN_LOCAL_DB_TESTS) {
-    console.log('Skipping DB write test (WEBB_RUN_LOCAL_DB_TESTS not set)');
-    return;
-  }
+test('Task 5: student registration and profile update with ROLLBACK', { skip: !isWebbLocalDbTestEnabled() }, async () => {
   assert.ok(dbUrl, 'DATABASE_URL required');
 
   const client = new Client({ connectionString: dbUrl });

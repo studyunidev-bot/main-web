@@ -3,9 +3,9 @@ export const metadata = { title: "ภาพรวมผู้เรียน · 
 export default async function Page({
   searchParams,
 }: {
-  searchParams: Promise<{ view?: string; part?: string }>;
+  searchParams: Promise<{ view?: string; part?: string; result?: string | string[] }>;
 }) {
-  const { view, part } = await searchParams;
+  const { view, part, result } = await searchParams;
   const validModes = [
     "student",
     "overview",
@@ -22,5 +22,5 @@ export default async function Page({
     view && validModes.includes(view)
       ? (view as any)
       : "student";
-  return <WebBStudentArea mode={mode} initialPart={part} />;
+  return <WebBStudentArea mode={mode} initialPart={part} initialResultId={typeof result === "string" ? result : undefined} />;
 }

@@ -2,10 +2,12 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { PublicShell } from "./PublicShell";
+import { PublicShell, type PublicStudentSession } from "./PublicShell";
 import { WebBImage } from "./WebBImage";
-import { DEMO_AUTH_KEY, defaultWebBHomeSettings, readWebBHomeSettings, type WebBHomeSettings } from "./demo-store";
-import { initialCatalog, readCatalog, type CatalogFamily } from "./webb-exam-catalog-data";
+import { fetchPublicWebBHomeSettings } from "./homepage-settings-client";
+import { emptyWebBHomeSettings } from "./webb-home-settings-contract";
+import { fetchPublicHomeCatalog, type PublicHomeFamily } from "./home-catalog-client";
+import { selectMainExamFamilies } from "./catalog-family-list";
 
 const guide = [
   {
@@ -71,43 +73,6 @@ const conditions = [
   },
 ];
 
-const faculties = [
-  "คณะแพทย์",
-  "คณะทันตแพทย์",
-  "คณะเภสัช",
-  "คณะสัตวแพทย์",
-  "คณะพยาบาล",
-  "คณะวิศวกรรม",
-  "คณะนิติศาสตร์",
-  "คณะบริหาร",
-  "คณะนิเทศศาสตร์",
-  "คณะเศรษฐศาสตร์",
-  "คณะรัฐศาสตร์",
-  "คณะครุศาสตร์",
-  "คณะจิตวิทยา",
-  "คณะสถาปัตย์",
-  "คณะวิทยาศาสตร์",
-  "คณะเทคโนโลยี",
-  "คณะศิลปกรรม",
-  "คณะเกษตรศาสตร์",
-];
-const subjectColumns = [
-  "TGAT",
-  "TPAT1 กสพท",
-  "TPAT2 ศิลปกรรม",
-  "TPAT3 วิศวกรรม",
-  "TPAT4 สถาปัตย์",
-  "TPAT5 ครุ",
-  "คณิต1",
-  "คณิต2",
-  "ภาษาอังกฤษ",
-  "ฟิสิกส์",
-  "เคมี",
-  "ชีวะ",
-  "ไทย",
-  "สังคม",
-];
-
 function BrandMark() {
   return (
     <span className="wb-hero-brand-mark" aria-hidden="true">
@@ -119,140 +84,62 @@ function BrandMark() {
 }
 
 function MatrixPreview({ imageSrc }: { imageSrc: string }) {
+  if (!imageSrc) return null;
   return (
     <section
-      className="wb-matrix wb-container"
-      aria-label="ตารางแนวทางรายวิชาที่ใช้ยื่นคณะ ตัวอย่าง"
+      className="wb-matrix-section wb-container my-12"
+      aria-label="เรียนต่อมหาลัย TCAS 70 MOCK Exam"
     >
-      <div className="wb-matrix-banner wb-matrix-banner-image">
-        <WebBImage className="wb-image" src={imageSrc} alt="เรียนต่อมหาลัย TCAS 70 MOCK Exam" />
-      </div>
-      <div className="wb-matrix-paper">
-        <div className="wb-matrix-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th className="wb-faculty-head" rowSpan={2}>
-                  คณะ
-                </th>
-                <th className="wb-group-head wb-group-blue" colSpan={6}>
-                  TGAT / TPAT ความถนัด
-                </th>
-                <th className="wb-group-head wb-group-purple" colSpan={8}>
-                  A-Level วิชาการ
-                </th>
-              </tr>
-              <tr>
-                {subjectColumns.map((subject, index) => (
-                  <th
-                    className={index < 6 ? "wb-col-blue" : "wb-col-purple"}
-                    key={subject}
-                  >
-                    <span>{subject}</span>
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {faculties.map((faculty, row) => (
-                <tr key={faculty}>
-                  <th>{faculty}</th>
-                  {subjectColumns.map((subject, col) => {
-                    const marked =
-                      col === 0 || col === 8 || (row * 7 + col * 5) % 11 < 4;
-                    return (
-                      <td key={subject}>
-                        {marked ? (
-                          <span
-                            className={
-                              col === 6 || col === 7
-                                ? "wb-matrix-check is-red"
-                                : "wb-matrix-check"
-                            }
-                          >
-                            ✓
-                          </span>
-                        ) : null}
-                      </td>
-                    );
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <div className="wb-matrix-legend">
-          <span>
-            <i className="wb-matrix-check">✓</i> เหมาะสม ส่วนใหญ่ใช้
-          </span>
-          <span>
-            <i className="wb-matrix-check is-red">✓</i> ใช้งานมหาวิทยาลัย{" "}
-            <em>(เช็กกับ MyTCAS เพื่อความชัวร์)</em>
-          </span>
-        </div>
+      <div className="w-full overflow-hidden rounded-[24px] sm:rounded-[30px] border border-slate-200/60 shadow-sm">
+        <WebBImage priority={false}
+          className="w-full h-auto block object-cover"
+          src={imageSrc}
+          alt="เรียนต่อมหาลัย TCAS 70 MOCK Exam"
+        />
       </div>
     </section>
   );
 }
 
 export default function WebBHome() {
-  const [studentLoggedIn, setStudentLoggedIn] = useState(false);
-  const [authChecked, setAuthChecked] = useState(false);
-  const [catalogFamilies, setCatalogFamilies] = useState<CatalogFamily[]>(initialCatalog);
-  const [homeSettings, setHomeSettings] = useState<WebBHomeSettings>(defaultWebBHomeSettings);
+  const [studentSession, setStudentSession] = useState<PublicStudentSession>("loading");
+  const signedIn = studentSession === "student";
+  const [liveFamilies, setLiveFamilies] = useState<PublicHomeFamily[]>([]);
+  const [catalogError, setCatalogError] = useState(false);
+  const [catalogLoading, setCatalogLoading] = useState(true);
+  const [settingsResult, setSettingsResult] = useState<Awaited<ReturnType<typeof fetchPublicWebBHomeSettings>>>();
+  const homeSettings = settingsResult ?? emptyWebBHomeSettings;
 
-  const subjects = catalogFamilies.map((family) => ({
+  const subjects = selectMainExamFamilies(liveFamilies).map((family) => ({
     id: family.id,
     code: family.name,
     name: family.homeSubtitle,
-    active: family.homeActive,
     coverImage: family.homeCoverImage,
+    saleAvailable: family.saleAvailable,
+    href: `/webb/${family.code.toLowerCase().replace(/[^a-z0-9]/g, "").includes("alevel") ? "a-level" : "tgat"}?family=${encodeURIComponent(family.code)}`,
   }));
 
   useEffect(() => {
-    const syncLogin = () => {
-      setStudentLoggedIn(localStorage.getItem(DEMO_AUTH_KEY) === "true");
-      setAuthChecked(true);
-    };
-    syncLogin();
-    window.addEventListener("storage", syncLogin);
-    window.addEventListener("webb-demo-auth-updated", syncLogin);
-    window.addEventListener("pageshow", syncLogin);
-    window.addEventListener("popstate", syncLogin);
-    return () => {
-      window.removeEventListener("storage", syncLogin);
-      window.removeEventListener("webb-demo-auth-updated", syncLogin);
-      window.removeEventListener("pageshow", syncLogin);
-      window.removeEventListener("popstate", syncLogin);
-    };
+    let active = true;
+    void fetchPublicWebBHomeSettings().then((settings) => {
+      if (active) setSettingsResult(settings);
+    });
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
-    const syncSettings = () => setHomeSettings(readWebBHomeSettings());
-    syncSettings();
-    window.addEventListener("storage", syncSettings);
-    window.addEventListener("webb-home-settings-updated", syncSettings);
-    return () => {
-      window.removeEventListener("storage", syncSettings);
-      window.removeEventListener("webb-home-settings-updated", syncSettings);
-    };
+    let active = true;
+    void fetchPublicHomeCatalog(undefined, { includeTutors: false }).then((result) => {
+      if (!active) return;
+      setCatalogError(!result.ok);
+      setLiveFamilies(result.ok ? result.data : []);
+      setCatalogLoading(false);
+    });
+    return () => { active = false; };
   }, []);
-
-  useEffect(() => {
-    const syncCatalog = () => setCatalogFamilies(readCatalog());
-    syncCatalog();
-    window.addEventListener("storage", syncCatalog);
-    window.addEventListener("webb-catalog-updated", syncCatalog);
-    return () => {
-      window.removeEventListener("storage", syncCatalog);
-      window.removeEventListener("webb-catalog-updated", syncCatalog);
-    };
-  }, []);
-
-  if (!authChecked) return null;
 
   return (
-    <PublicShell>
+    <PublicShell onStudentSessionChange={setStudentSession}>
       <main className="wb-home">
         <section className="wb-hero wb-container">
           <div className="wb-hero-intro">
@@ -270,32 +157,23 @@ export default function WebBHome() {
               ออกข้อสอบโดยติวเตอร์ผู้เชี่ยวชาญ
             </p>
             <div className="wb-hero-actions">
-              {studentLoggedIn ? (
-                null
-              ) : (
-                <>
-                  <Link className="wb-pill-button wb-pill-outline" href="/webb/login">
-                    เข้าสอบ
-                  </Link>
-                  <Link className="wb-pill-button wb-pill-yellow" href="/webb/register">
-                    สมัคร
-                  </Link>
-                </>
-              )}
+              <Link className="wb-pill-button wb-pill-outline" href={signedIn ? "/webb/student?view=exam" : "/webb/login"}>
+                เข้าสอบ
+              </Link>
+              <Link className="wb-pill-button wb-pill-yellow" href={signedIn ? "/webb/products" : "/webb/register"}>
+                สมัคร
+              </Link>
             </div>
           </div>
           <figure className="wb-hero-photo">
-            <WebBImage
+            {homeSettings.confidenceCover && <WebBImage
+              priority
               className="wb-image"
               src={homeSettings.confidenceCover}
               alt="ภาพตัวอย่างนักเรียนเตรียมสอบ"
-            />
+            />}
           </figure>
           <div className="wb-hero-stats">
-            <div>
-              <strong>2,700+</strong>
-              <span>ผู้เข้าสอบแล้ว</span>
-            </div>
             <div>
               <strong>Online</strong>
               <span>เข้าสอบได้ทุกเมื่อ</span>
@@ -308,7 +186,7 @@ export default function WebBHome() {
         </section>
         <section className="wb-trial wb-container">
           <div className="wb-trial-photo">
-            <WebBImage className="wb-image" src={homeSettings.freeTrialCover} alt="ภาพตัวอย่างบรรยากาศทำข้อสอบ" />
+            {homeSettings.freeTrialCover && <WebBImage priority={false} className="wb-image" src={homeSettings.freeTrialCover} alt="ภาพตัวอย่างบรรยากาศทำข้อสอบ" />}
           </div>
           <div className="wb-trial-copy">
             <h2>ทดลองระบบสอบฟรี</h2>
@@ -326,11 +204,14 @@ export default function WebBHome() {
         </section>
         <section className="wb-why wb-container" id="why">
           <h2>ทำไมต้องสอบกับเรา?</h2>
+          {settingsResult === undefined && <p role="status">กำลังโหลดข้อมูลหน้าแรก…</p>}
+          {settingsResult === null && <p role="alert">โหลดข้อมูลหน้าแรกไม่สำเร็จ กรุณาลองใหม่ภายหลัง</p>}
+          {settingsResult && !homeSettings.benefits.length && <p>ยังไม่มีข้อมูลจุดเด่นของระบบสอบ</p>}
           <div className="wb-benefit-grid">
             {homeSettings.benefits.map((benefit) => (
-              <article className="wb-benefit-card" key={benefit.title}>
+              <article className="wb-benefit-card" key={benefit.id}>
                 <div className="wb-benefit-image">
-                  <WebBImage
+                  <WebBImage priority={false}
                     className="wb-image"
                     src={benefit.image}
                     alt="ภาพตัวอย่างจุดเด่นระบบสอบ"
@@ -345,41 +226,45 @@ export default function WebBHome() {
         <section className="wb-subjects wb-container" id="subjects">
           <h2>เลือกวิชาที่ใช่ แล้วเริ่มติวได้เลย</h2>
           <p className="wb-section-lead">
-            เลือกสอบได้ทีละวิชาหรือหลายวิชา เริ่มต้นด้วย TGAT และเปิดวิชาอื่นๆ
-            เพิ่มใน Phase ถัดไป
+            เลือกวิชาและดูชุดข้อสอบกับแพ็กเกตทั้งหมดจากคลังข้อสอบ
           </p>
           <div className="wb-subject-grid">
             {subjects.map((subject) => (
-              <article className="wb-subject-card" key={subject.code}>
+              <article className="wb-subject-card" key={subject.id}>
                 <div className="wb-subject-image">
-                  <WebBImage
+                  {subject.coverImage && <WebBImage priority={false}
                     className="wb-image"
                     src={subject.coverImage}
                     alt={`ภาพตัวอย่าง ${subject.code}`}
-                  />
+                  />}
                 </div>
-                <h3>
+                <h3 className="flex justify-center">
                   {subject.code}
                   <span>{subject.name}</span>
                 </h3>
-                {subject.active ? (
+                {subject.saleAvailable ? (
                   <Link
                     className="wb-pill-button wb-pill-yellow"
-                    href={subject.id === "alevel" ? "/webb/a-level" : "/webb/tgat"}
+                    href={subject.href}
                   >
                     ดูรายละเอียด
                   </Link>
                 ) : (
-                  <span
+                  <button
+                    type="button"
                     className="wb-pill-button wb-pill-disabled"
-                    aria-label={`${subject.code} ยังไม่เปิดสอบ`}
+                    disabled
+                    aria-label={`ดูรายละเอียด ${subject.code} (ยังไม่เปิดขาย)`}
                   >
                     ดูรายละเอียด
-                  </span>
+                  </button>
                 )}
               </article>
             ))}
           </div>
+          {catalogError && <p role="alert">โหลดข้อมูลวิชาไม่สำเร็จ กรุณาลองใหม่ภายหลัง</p>}
+          {catalogLoading && <p role="status">กำลังโหลดคลังข้อสอบ…</p>}
+          {!catalogLoading && !catalogError && subjects.length === 0 && <p>ยังไม่มีข้อมูลวิชาที่เปิดเผย</p>}
         </section>
         <MatrixPreview imageSrc={homeSettings.tcasMockCover} />
         <section className="wb-guide wb-container" id="guide">
@@ -425,14 +310,13 @@ export default function WebBHome() {
           <h2>เงื่อนไข</h2>
           <div className="wb-condition-grid">
             {conditions.map((condition) => (
-              <details className="wb-condition-card" open key={condition.title}>
-                <summary>
+              <article className="wb-condition-card" key={condition.title}>
+                <div className="wb-condition-card-title">
                   <span className="wb-condition-icon">{condition.icon}</span>
                   <strong>{condition.title}</strong>
-                  <span className="wb-condition-plus">+</span>
-                </summary>
+                </div>
                 <p>{condition.detail}</p>
-              </details>
+              </article>
             ))}
           </div>
         </section>

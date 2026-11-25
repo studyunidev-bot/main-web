@@ -1,9 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { toast } from "react-toastify";
 import {
   LuPlus,
-  LuSparkles,
   LuRotateCcw,
   LuCheck,
   LuLink,
@@ -24,6 +24,10 @@ import {
 type WebBTGAT3AnswerKeyManagerProps = {
   rules: TGAT3AnswerRule[];
   onChange: (rules: TGAT3AnswerRule[]) => void;
+  categoryOptions: { value: string; label: string }[];
+  categoryIds: Record<string, string>;
+  onCategoryChange: (ruleId: string, categoryId: string | undefined) => void;
+  onManageCategories: () => void;
   questionNumberOffset?: number;
   choiceCount?: number;
   disabled?: boolean;
@@ -64,7 +68,7 @@ const DEFAULT_ACCEPTED_PAIRS = [
 
 function getMultipleResponseCaseGroups(rule: TGAT3AnswerRule) {
   const choices = ["1", "2", "3", "4"];
-  const scoringRule = { ...rule, maxScore: 1, choiceCount: 4 };
+  const scoringRule = { ...rule, maxScore: 1 };
   const cases = Array.from({ length: 16 }, (_, mask) => {
     const selected = choices.filter((_, index) => mask & (1 << index));
     return {
@@ -86,10 +90,12 @@ function getMultipleResponseCaseGroups(rule: TGAT3AnswerRule) {
 
 function MultipleResponseScoringSummary({
   rule,
+  choiceCount,
 }: {
   rule: TGAT3AnswerRule;
+  choiceCount: number;
 }) {
-  const groups = getMultipleResponseCaseGroups(rule);
+  const groups = choiceCount === 4 ? getMultipleResponseCaseGroups(rule) : [];
 
   return (
     <details className="rounded-md border border-slate-200 bg-white">
@@ -97,11 +103,13 @@ function MultipleResponseScoringSummary({
         <span className="font-bold text-slate-800">
           ชุดเฉลย: {rule.targetChoices?.length ? rule.targetChoices.join(", ") : "ยังไม่ได้เลือก"}
         </span>
-        <span className="text-slate-600">สรุปคะแนนครบ 16 เคส · คะแนนเต็ม 1</span>
+        {groups.length > 0 && <span className="text-slate-600">สรุปผลตรวจตัวอย่างครบ 16 กรณี</span>}
       </summary>
       <div className="space-y-2 border-t border-slate-100 px-3 py-2">
         <p className="text-[10px] leading-4 text-slate-600">
-          ตัวเลือกที่ฝนถูกและไม่ฝนตัวเลือกที่ผิดได้ข้อละ 0.25 คะแนน · ไม่ฝนเลยได้ 0 คะแนน
+          {choiceCount === 4
+            ? "ตัวเลือกที่ฝนถูกและไม่ฝนตัวเลือกที่ผิดได้ข้อละ 0.25 คะแนน · ไม่ฝนเลยได้ 0 คะแนน"
+            : `ตัวเลือกที่ฝนถูกและไม่ฝนตัวเลือกที่ผิดได้คะแนน 1/${choiceCount} ของคะแนนเต็ม · ไม่ฝนเลยได้ 0 คะแนน`}
         </p>
         {groups.map((group) => (
           <div
@@ -131,6 +139,10 @@ function MultipleResponseScoringSummary({
 export default function WebBTGAT3AnswerKeyManager({
   rules,
   onChange,
+  categoryOptions,
+  categoryIds,
+  onCategoryChange,
+  onManageCategories,
   questionNumberOffset = 0,
   choiceCount = 4,
   disabled = false,
@@ -143,42 +155,10 @@ export default function WebBTGAT3AnswerKeyManager({
     key: String(index + 1),
     label: String(index + 1),
   }));
-  const multipleChoiceItems = Array.from({ length: 4 }, (_, index) => ({
-    key: String(index + 1),
-    label: String(index + 1),
-  }));
   const choiceOptions = choiceItems.map((item) => ({
     value: item.key,
     label: `ตัวเลือก ${item.label}`,
   }));
-
-  // Statistics & Part summary (No "ตรวจแล้ว" needed - automatically valid)
-  const stats = useMemo(() => {
-    let totalRaw = 0;
-    const partCounts: Record<string, { count: number; raw: number; title: string }> = {
-      part1: { count: 0, raw: 0, title: "1. สร้างคุณค่าและนวัตกรรม" },
-      part2: { count: 0, raw: 0, title: "2. แก้ปัญหาที่ซับซ้อน" },
-      part3: { count: 0, raw: 0, title: "3. บริหารอารมณ์" },
-      part4: { count: 0, raw: 0, title: "4. พลเมืองที่มีส่วนร่วม" },
-    };
-
-    rules.forEach((rule) => {
-      const maxScore = rule.responseType === "multiple" ? 1 : rule.maxScore;
-      totalRaw += maxScore;
-      const pid = rule.partId || "part1";
-      if (!partCounts[pid]) {
-        partCounts[pid] = { count: 0, raw: 0, title: rule.partTitle || pid };
-      }
-      partCounts[pid].count += 1;
-      partCounts[pid].raw += maxScore;
-    });
-
-    return {
-      totalQuestions: rules.length,
-      totalRaw,
-      partCounts,
-    };
-  }, [rules]);
 
   // Filtered rules for search
   const filteredRules = useMemo(() => {
@@ -204,6 +184,14 @@ export default function WebBTGAT3AnswerKeyManager({
       ? questionNumber + questionNumberOffset
       : 0;
 
+  const selectCategory = (rule: TGAT3AnswerRule, value: string) => {
+    if (value === "__manage_score_categories__") {
+      onManageCategories();
+      return;
+    }
+    onCategoryChange(rule.id, value || undefined);
+  };
+
   // Rule updater
   const updateRule = (id: string, updates: Partial<TGAT3AnswerRule>) => {
     onChange(
@@ -219,7 +207,7 @@ export default function WebBTGAT3AnswerKeyManager({
       nextType === "linked" &&
       !rules.some((candidate) => candidate.questionNumber === rule.questionNumber + 1)
     ) {
-      window.alert("คำตอบสัมพันธ์กันต้องมีข้อถัดไปให้จับคู่");
+      toast.warn("คำตอบสัมพันธ์กันต้องมีข้อถัดไปให้จับคู่");
       return;
     }
     if (
@@ -231,7 +219,7 @@ export default function WebBTGAT3AnswerKeyManager({
           !candidate.isSecondOfLinkedPair,
       )
     ) {
-      window.alert("ข้อถัดไปเป็นข้อหลักของคู่สัมพันธ์อื่นอยู่แล้ว");
+      toast.warn("ข้อถัดไปเป็นข้อหลักของคู่สัมพันธ์อื่นอยู่แล้ว");
       return;
     }
     let nextUpdates: Partial<TGAT3AnswerRule> = { responseType: nextType };
@@ -261,7 +249,8 @@ export default function WebBTGAT3AnswerKeyManager({
       nextUpdates = {
         ...nextUpdates,
         linkedPairQuestionNumber: rule.questionNumber + 1,
-        acceptedPairs: rule.acceptedPairs?.length ? rule.acceptedPairs : DEFAULT_ACCEPTED_PAIRS,
+        acceptedPairs: rule.acceptedPairs?.length ? rule.acceptedPairs
+          : DEFAULT_ACCEPTED_PAIRS.filter((pair) => Number(pair.q1) <= choiceCount && Number(pair.q2) <= choiceCount),
         maxScore: 2.0,
       };
     }
@@ -293,6 +282,7 @@ export default function WebBTGAT3AnswerKeyManager({
       singleCorrectChoice: "1",
     };
     onChange([...rules, newRule]);
+    toast.success(`เพิ่มข้อสอบข้อที่ ${nextNum} แล้ว`);
   };
 
   // Clear all
@@ -300,6 +290,7 @@ export default function WebBTGAT3AnswerKeyManager({
     if (!window.confirm("คุณแน่ใจหรือไม่ว่าต้องการล้างเฉลยทั้งหมด?")) return;
     onChange([]);
     setPage(0);
+    toast.info("ล้างเฉลยทั้งหมดแล้ว");
   };
 
   return (
@@ -317,6 +308,36 @@ export default function WebBTGAT3AnswerKeyManager({
 
           {/* Action Toolbar */}
           <div className="flex flex-wrap items-center gap-2">
+
+            {/* Search & Pagination Bar */}
+            <div className="flex items-center gap-2">
+              <WebBAdminInput
+                type="search"
+                value={searchTerm}
+                onChange={(e) => {
+                  setSearchTerm(e.target.value);
+                  setPage(0);
+                }}
+                placeholder="ค้นหาข้อ, พาร์ท, หรือประเภท..."
+                className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs shadow-sm"
+              />
+              {searchTerm && (
+                <span className="text-xs text-slate-500">
+                  พบ {filteredRules.length} ข้อ
+                </span>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={disabled}
+              onClick={handleAddQuestion}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm hover:bg-blue-700 disabled:opacity-50 transition-colors"
+              title="เพิ่มข้อสอบใหม่"
+            >
+              <LuPlus className="text-xs" /> เพิ่มข้อสอบ
+            </button>
+
             {/* View Mode Toggle */}
             <div className="flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 text-xs font-medium text-slate-600">
               <button
@@ -355,75 +376,32 @@ export default function WebBTGAT3AnswerKeyManager({
           </div>
         </div>
 
-        {/* Live Score & Part Progress (Spacious) */}
-        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
-          <div className="rounded-xl border border-slate-100 bg-slate-50/80 p-3">
-            <span className="text-[11px] font-medium text-slate-500">จำนวนข้อสอบ</span>
-            <p className="mt-0.5 text-xl font-extrabold text-slate-800">
-              {stats.totalQuestions} <span className="text-xs font-normal text-slate-500">ข้อ</span>
-            </p>
-          </div>
-          <div className="rounded-xl border border-blue-100 bg-blue-50/70 p-3">
-            <span className="text-[11px] font-medium text-blue-700">คะแนนทุกข้อรวมกัน</span>
-            <p className="mt-0.5 text-xl font-extrabold text-blue-900">
-              {stats.totalRaw.toFixed(2)}{" "}
-              <span className="text-xs font-normal text-blue-600">คะแนน</span>
-            </p>
-          </div>
-          <div className="col-span-2 lg:col-span-4 text-xs">
-
-            <div className="mt-2 grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
-              <div className="rounded-lg bg-white px-2.5 py-1.5 border border-slate-200">
-                <span className="text-slate-500 block">พาร์ท 1 (นวัตกรรม)</span>
-                <span className="font-bold text-slate-800">{stats.partCounts.part1?.count || 0} ข้อ · {stats.partCounts.part1?.raw.toFixed(1) || 0} คะแนน</span>
-              </div>
-              <div className="rounded-lg bg-white px-2.5 py-1.5 border border-slate-200">
-                <span className="text-slate-500 block">พาร์ท 2 (แก้ปัญหา)</span>
-                <span className="font-bold text-slate-800">{stats.partCounts.part2?.count || 0} ข้อ · {stats.partCounts.part2?.raw.toFixed(1) || 0} คะแนน</span>
-              </div>
-              <div className="rounded-lg bg-white px-2.5 py-1.5 border border-slate-200">
-                <span className="text-slate-500 block">พาร์ท 3 (อารมณ์)</span>
-                <span className="font-bold text-slate-800">{stats.partCounts.part3?.count || 0} ข้อ · {stats.partCounts.part3?.raw.toFixed(1) || 0} คะแนน</span>
-              </div>
-              <div className="rounded-lg bg-white px-2.5 py-1.5 border border-slate-200">
-                <span className="text-slate-500 block">พาร์ท 4 (พลเมือง)</span>
-                <span className="font-bold text-slate-800">{stats.partCounts.part4?.count || 0} ข้อ · {stats.partCounts.part4?.raw.toFixed(1) || 0} คะแนน</span>
-              </div>
-            </div>
-          </div>
-        </div>
       </div>
 
-      {/* Search & Pagination Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <WebBAdminInput
-            type="search"
-            value={searchTerm}
-            onChange={(e) => {
-              setSearchTerm(e.target.value);
-              setPage(0);
-            }}
-            placeholder="ค้นหาข้อ, พาร์ท, หรือประเภท..."
-            className="w-72 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs shadow-sm"
-          />
-          {searchTerm && (
-            <span className="text-xs text-slate-500">
-              พบ {filteredRules.length} ข้อ
-            </span>
-          )}
-        </div>
 
-      </div>
 
       {/* VIEW MODE 1: SPACIOUS CARD VIEW (Default - No cramping, breathes easily!) */}
       {viewMode === "card" && (
         <div className="space-y-4">
           {pageRules.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-slate-400">
-              {rules.length === 0
-                ? "ยังไม่มีรายการข้อสอบในชุดนี้"
-                : "ไม่พบข้อสอบที่ตรงกับการค้นหา"}
+            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-slate-500">
+              <p className="font-semibold text-slate-700">
+                {rules.length === 0
+                  ? "ยังไม่มีรายการเฉลยข้อสอบ TGAT3 ในชุดนี้"
+                  : "ไม่พบข้อสอบที่ตรงกับการค้นหา"}
+              </p>
+              {rules.length === 0 && (
+                <div className="mt-4 flex flex-wrap justify-center gap-3">
+                  <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={handleAddQuestion}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-blue-700"
+                  >
+                    <LuPlus className="size-4" /> เพิ่มข้อแรก
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             pageRules.map((rule) => {
@@ -443,17 +421,19 @@ export default function WebBTGAT3AnswerKeyManager({
                 >
                   {/* Card Header Row */}
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-3.5">
-                    {/* Left: Number + Part + Type */}
+                    {/* Left: Number + score category + response type */}
                     <div className="flex flex-wrap items-center gap-2.5">
                       <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-slate-900 text-sm font-black text-white shadow-sm">
                         {displayQuestionNumber(rule.questionNumber)}
                       </div>
 
-                      <span className="rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-700">
-                        {rule.partTitle || "พาร์ท 1"}
-                      </span>
+                      <div className="w-80 max-w-full">
+                        <AdminSelect value={categoryIds[rule.id] || ""} disabled={disabled}
+                          options={categoryOptions} onChange={(value) => selectCategory(rule, value)}
+                          ariaLabel={`หมวดคะแนนข้อ ${displayQuestionNumber(rule.questionNumber)}`} className="w-full text-xs" />
+                      </div>
 
-                      <div className="w-64">
+                      <div className="w-56 max-w-full">
                         <AdminSelect
                           value={rule.responseType}
                           disabled={disabled || isLockedLinkedSecond}
@@ -465,30 +445,6 @@ export default function WebBTGAT3AnswerKeyManager({
                       </div>
                     </div>
 
-                    {/* Right: Max Score & Actions */}
-                    <div className="flex items-center gap-3">
-                      {!isLockedLinkedSecond && (
-                        <div className="flex items-center gap-1.5 text-xs text-slate-600">
-                          <span className="font-medium">คะแนนเต็ม:</span>
-                          <WebBAdminInput
-                            type="number"
-                            step="0.25"
-                            min="0.25"
-                            max="10"
-                            disabled={disabled || rule.responseType === "multiple"}
-                            value={rule.responseType === "multiple" ? 1 : rule.maxScore}
-                            onChange={(e) =>
-                              updateRule(rule.id, {
-                                maxScore: Number(e.target.value) || 1.0,
-                              })
-                            }
-                            className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-center font-bold text-slate-800"
-                            aria-label={`คะแนนเต็มข้อ ${displayQuestionNumber(rule.questionNumber)}`}
-                          />
-                        </div>
-                      )}
-
-                    </div>
                   </div>
 
                   {/* Card Body - Spacious Inputs per Type */}
@@ -537,7 +493,7 @@ export default function WebBTGAT3AnswerKeyManager({
                           })}
                         </div>
                         <p className="mt-2 text-[11px] text-slate-500">
-                          * ตอบตรงกับเฉลยได้ {rule.maxScore} คะแนนเต็ม · ตอบตัวเลือกอื่นหรือไม่ตอบได้ 0 คะแนน
+                          ระบบจะตรวจคำตอบและรวมผลคะแนนให้หลังส่งข้อสอบ
                         </p>
                       </div>
                     )}
@@ -581,9 +537,9 @@ export default function WebBTGAT3AnswerKeyManager({
                     {/* 3. MULTIPLE RESPONSE (Spacious Cards) */}
                     {rule.responseType === "multiple" && !isLockedLinkedSecond && (
                       <div className="space-y-2 border-t border-slate-100 pt-3">
-                        <MultipleResponseScoringSummary rule={rule} />
+                        <MultipleResponseScoringSummary rule={rule} choiceCount={choiceCount} />
                         <div className="flex flex-wrap gap-1.5">
-                          {multipleChoiceItems.map((item) => {
+                          {choiceItems.map((item) => {
                             const isChecked = (rule.targetChoices || []).includes(item.key);
                             return (
                               <button
@@ -711,7 +667,8 @@ export default function WebBTGAT3AnswerKeyManager({
                                           value={pair.q1}
                                           disabled={disabled}
                                           onChange={(value) => {
-                                            const nextPairs = [{ ...pair, q1: value }];
+                                            const nextPairs = visiblePairs.map((candidate, index) =>
+                                              index === pIdx ? { ...candidate, q1: value } : candidate);
                                             updateRule(rule.id, { acceptedPairs: nextPairs });
                                           }}
                                           options={choiceOptions}
@@ -723,7 +680,8 @@ export default function WebBTGAT3AnswerKeyManager({
                                           value={pair.q2}
                                           disabled={disabled}
                                           onChange={(value) => {
-                                            const nextPairs = [{ ...pair, q2: value }];
+                                            const nextPairs = visiblePairs.map((candidate, index) =>
+                                              index === pIdx ? { ...candidate, q2: value } : candidate);
                                             updateRule(rule.id, { acceptedPairs: nextPairs });
                                           }}
                                           options={choiceOptions}
@@ -783,23 +741,21 @@ export default function WebBTGAT3AnswerKeyManager({
         <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
           <table className="w-full min-w-[1020px] table-fixed text-left text-xs">
             <colgroup>
-              <col className="w-[14%]" />
-              <col className="w-[20%]" />
-              <col className="w-[56%]" />
-              <col className="w-[10%]" />
+              <col className="w-[32%]" />
+              <col className="w-[22%]" />
+              <col className="w-[46%]" />
             </colgroup>
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 font-bold text-slate-700">
-                <th className="p-3.5">ข้อที่ / พาร์ท</th>
+                <th className="p-3.5">ข้อที่ / หมวดคะแนน</th>
                 <th className="p-3.5">รูปแบบการตรวจ</th>
                 <th className="p-3.5">เฉลย & กำหนดเกณฑ์คะแนน</th>
-                <th className="p-3.5 text-center">คะแนนเต็ม</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
               {pageRules.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="p-8 text-center text-slate-400">
+                  <td colSpan={3} className="p-8 text-center text-slate-400">
                     ไม่พบข้อสอบ
                   </td>
                 </tr>
@@ -816,17 +772,17 @@ export default function WebBTGAT3AnswerKeyManager({
                     Boolean(linkedParent) || Boolean(rule.isSecondOfLinkedPair);
                   return (
                     <tr key={rule.id} className="hover:bg-slate-50/70">
-                      {/* Column 1: Number & Part */}
+                      {/* Column 1: Number & score category */}
                       <td className="p-3.5 align-top">
                         <div className="flex items-center gap-1.5">
                           <span className="flex h-6 w-6 items-center justify-center rounded-md bg-slate-900 text-xs font-bold text-white">
                             {displayQuestionNumber(rule.questionNumber)}
                           </span>
                         </div>
-                        <div className="mt-1.5">
-                          <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
-                            {rule.partTitle || "พาร์ท 1"}
-                          </span>
+                        <div className="mt-2">
+                          <AdminSelect value={categoryIds[rule.id] || ""} disabled={disabled}
+                            options={categoryOptions} onChange={(value) => selectCategory(rule, value)}
+                            ariaLabel={`หมวดคะแนนข้อ ${displayQuestionNumber(rule.questionNumber)}`} className="w-full min-w-[17rem] text-xs" />
                         </div>
                       </td>
 
@@ -838,7 +794,7 @@ export default function WebBTGAT3AnswerKeyManager({
                           options={SCORING_TYPE_OPTIONS}
                           onChange={(val) => handleResponseTypeChange(rule, val)}
                           ariaLabel={`ประเภทการตรวจข้อ ${displayQuestionNumber(rule.questionNumber)}`}
-                          className="w-full text-xs font-semibold"
+                          className="w-full min-w-[13rem] text-xs font-semibold"
                         />
                       </td>
 
@@ -897,39 +853,39 @@ export default function WebBTGAT3AnswerKeyManager({
 
                         {!isLockedLinkedSecond && rule.responseType === "multiple" && (
                           <div className="space-y-2">
-                            <MultipleResponseScoringSummary rule={rule} />
+                            <MultipleResponseScoringSummary rule={rule} choiceCount={choiceCount} />
                             <div className="flex items-center gap-2">
-                            {multipleChoiceItems.map((item) => {
-                              const isChecked = (rule.targetChoices || []).includes(item.key);
-                              return (
-                                <button
-                                  key={item.key}
-                                  type="button"
-                                  disabled={
-                                    disabled ||
-                                    (isChecked && (rule.targetChoices?.length || 0) <= 1)
-                                  }
-                                  onClick={() => {
-                                    const curr = rule.targetChoices || [];
-                                    const next = isChecked
-                                      ? curr.filter((x) => x !== item.key)
-                                      : [...curr, item.key].sort();
-                                    updateRule(rule.id, { targetChoices: next });
-                                  }}
-                                  title={
-                                    isChecked && (rule.targetChoices?.length || 0) <= 1
-                                      ? "ต้องกำหนดเฉลยอย่างน้อย 1 ตัวเลือก"
-                                      : undefined
-                                  }
-                                  className={`rounded-lg px-2.5 py-1 font-bold ${isChecked
-                                    ? "bg-blue-600 text-white"
-                                    : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-                                    }`}
-                                >
-                                  {isChecked ? "✓ " : ""}{item.label}
-                                </button>
-                              );
-                            })}
+                              {choiceItems.map((item) => {
+                                const isChecked = (rule.targetChoices || []).includes(item.key);
+                                return (
+                                  <button
+                                    key={item.key}
+                                    type="button"
+                                    disabled={
+                                      disabled ||
+                                      (isChecked && (rule.targetChoices?.length || 0) <= 1)
+                                    }
+                                    onClick={() => {
+                                      const curr = rule.targetChoices || [];
+                                      const next = isChecked
+                                        ? curr.filter((x) => x !== item.key)
+                                        : [...curr, item.key].sort();
+                                      updateRule(rule.id, { targetChoices: next });
+                                    }}
+                                    title={
+                                      isChecked && (rule.targetChoices?.length || 0) <= 1
+                                        ? "ต้องกำหนดเฉลยอย่างน้อย 1 ตัวเลือก"
+                                        : undefined
+                                    }
+                                    className={`rounded-lg px-2.5 py-1 font-bold ${isChecked
+                                      ? "bg-blue-600 text-white"
+                                      : "border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                                      }`}
+                                  >
+                                    {isChecked ? "✓ " : ""}{item.label}
+                                  </button>
+                                );
+                              })}
                             </div>
                           </div>
                         )}
@@ -952,25 +908,6 @@ export default function WebBTGAT3AnswerKeyManager({
                               ))}
                           </div>
                         )}
-                      </td>
-
-                      {/* Column 4: Max Score */}
-                      <td className="p-3.5 text-center align-top">
-                        <WebBAdminInput
-                          type="number"
-                          step="0.25"
-                          min="0.25"
-                          max="10"
-                          disabled={disabled || isLockedLinkedSecond || rule.responseType === "multiple"}
-                          value={isLockedLinkedSecond ? 0 : rule.responseType === "multiple" ? 1 : rule.maxScore}
-                          onChange={(e) =>
-                            updateRule(rule.id, {
-                              maxScore: Number(e.target.value) || 1.0,
-                            })
-                          }
-                          className="w-16 rounded-lg border border-slate-300 px-2 py-1 text-center font-bold"
-                          aria-label={`คะแนนเต็มข้อ ${displayQuestionNumber(rule.questionNumber)}`}
-                        />
                       </td>
 
                     </tr>

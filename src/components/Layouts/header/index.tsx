@@ -5,6 +5,7 @@ import { MenuIcon } from "./icons";
 import { ThemeToggleSwitch } from "./theme-toggle";
 import { UserInfo } from "./user-info";
 import { useSession } from "next-auth/react";
+import { handleLogout } from "@/lib/utils";
 import { WebBAdminRoleSelector } from "@/components/webb/WebBAdminAccess";
 
 export function Header({ demoSite }: { demoSite?: "webb" }) {
@@ -51,8 +52,7 @@ export function Header({ demoSite }: { demoSite?: "webb" }) {
               <button
                 type="button"
                 onClick={() => {
-                  window.localStorage.removeItem("webb-admin-demo-auth");
-                  window.location.assign("/webb");
+                  void handleLogout();
                 }}
                 className="rounded-lg border border-stroke px-3 py-2 text-xs font-semibold text-dark-6 hover:bg-gray-2"
               >

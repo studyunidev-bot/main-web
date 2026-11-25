@@ -1,14 +1,31 @@
-import {
-  safeRead,
-  safeWrite,
-  type DemoPurchase,
-  type DemoRankingResult,
-} from "./demo-store";
+import type { DemoPurchase, DemoRankingResult } from "./demo-store";
+import { readMockValue, writeMockValue } from "./mock-storage";
 
 export const WEBB_ADMIN_MOCK_PREFIX = "webb-admin-mock:";
 export const WEBB_ADMIN_MOCK_UPDATED = "webb-admin-mock-updated";
 export const WEBB_ADMIN_MOCK_PURCHASES_KEY = `${WEBB_ADMIN_MOCK_PREFIX}purchases`;
 export const WEBB_ADMIN_MOCK_RANKINGS_KEY = `${WEBB_ADMIN_MOCK_PREFIX}rankings`;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function validRows<T>(value: unknown, isRow: (row: unknown) => row is T, fallback: T[]): T[] {
+  return Array.isArray(value) && value.every(isRow) ? value : fallback;
+}
+
+function isMockPurchase(value: unknown): value is DemoPurchase {
+  return isRecord(value) && typeof value.ref === "string" &&
+    typeof value.productId === "string" && typeof value.amount === "number" &&
+    isRecord(value.profileSnapshot) && typeof value.profileSnapshot.username === "string" &&
+    ["available", "in-progress", "submitted", "interrupted"].includes(String(value.examStatus));
+}
+
+function isMockRanking(value: unknown): value is DemoRankingResult {
+  return isRecord(value) && typeof value.username === "string" &&
+    typeof value.productId === "string" && typeof value.version === "string" &&
+    typeof value.score === "number" && typeof value.submittedAt === "number";
+}
 
 const mockPurchases: DemoPurchase[] = [
   {
@@ -93,22 +110,25 @@ export function adminMockKey(key: string) {
 }
 
 export function readAdminMockPurchases() {
-  return safeRead<DemoPurchase[]>(WEBB_ADMIN_MOCK_PURCHASES_KEY, mockPurchases).map(
-    (purchase) => ({ ...purchase, payment: "PromptPay QR" }),
+  return validRows(readMockValue<unknown>(WEBB_ADMIN_MOCK_PURCHASES_KEY, mockPurchases), isMockPurchase, mockPurchases).map(
+    (purchase) => ({
+      ...purchase,
+      payment: purchase.payment === "Manual Grant" || purchase.ref.startsWith("GRANT-") ? "Manual Grant" : "PromptPay QR",
+    }),
   );
 }
 
 export function writeAdminMockPurchases(purchases: DemoPurchase[]) {
-  safeWrite(WEBB_ADMIN_MOCK_PURCHASES_KEY, purchases);
+  writeMockValue(WEBB_ADMIN_MOCK_PURCHASES_KEY, purchases);
   if (typeof window !== "undefined") window.dispatchEvent(new Event(WEBB_ADMIN_MOCK_UPDATED));
 }
 
 export function readAdminMockRankings() {
-  return safeRead<DemoRankingResult[]>(WEBB_ADMIN_MOCK_RANKINGS_KEY, []);
+  return validRows(readMockValue<unknown>(WEBB_ADMIN_MOCK_RANKINGS_KEY, []), isMockRanking, [] as DemoRankingResult[]);
 }
 
 export function writeAdminMockRankings(rankings: DemoRankingResult[]) {
-  safeWrite(WEBB_ADMIN_MOCK_RANKINGS_KEY, rankings);
+  writeMockValue(WEBB_ADMIN_MOCK_RANKINGS_KEY, rankings);
   if (typeof window !== "undefined") window.dispatchEvent(new Event(WEBB_ADMIN_MOCK_UPDATED));
 }
 
@@ -181,16 +201,21 @@ export const initialMockAttempts: DemoMockAttempt[] = [
 
 export const WEBB_ADMIN_MOCK_ATTEMPTS_KEY = `${WEBB_ADMIN_MOCK_PREFIX}attempts`;
 
+function isMockAttempt(value: unknown): value is DemoMockAttempt {
+  return isRecord(value) && typeof value.id === "string" &&
+    typeof value.student === "string" && typeof value.product === "string" &&
+    typeof value.started === "string" && typeof value.status === "string" &&
+    typeof value.score === "string";
+}
+
 export function readAdminMockAttempts(): DemoMockAttempt[] {
-  return safeRead<DemoMockAttempt[]>(
-    WEBB_ADMIN_MOCK_ATTEMPTS_KEY,
-    safeRead<DemoMockAttempt[]>("webb-admin-demo:attempts", initialMockAttempts),
-  );
+  const legacy = validRows(readMockValue<unknown>("webb-admin-demo:attempts", initialMockAttempts), isMockAttempt, initialMockAttempts);
+  return validRows(readMockValue<unknown>(WEBB_ADMIN_MOCK_ATTEMPTS_KEY, legacy), isMockAttempt, legacy);
 }
 
 export function writeAdminMockAttempts(attempts: DemoMockAttempt[]) {
-  safeWrite(WEBB_ADMIN_MOCK_ATTEMPTS_KEY, attempts);
-  safeWrite("webb-admin-demo:attempts", attempts);
+  writeMockValue(WEBB_ADMIN_MOCK_ATTEMPTS_KEY, attempts);
+  writeMockValue("webb-admin-demo:attempts", attempts);
   if (typeof window !== "undefined") window.dispatchEvent(new Event(WEBB_ADMIN_MOCK_UPDATED));
 }
 

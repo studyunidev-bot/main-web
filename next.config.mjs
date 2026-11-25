@@ -1,8 +1,18 @@
 /** @type {import("next").NextConfig} */
 const nextConfig = {
-  ...(process.env.WEBB_DEV_DIST_DIR ? { distDir: process.env.WEBB_DEV_DIST_DIR } : {}),
+  ...(process.env.NODE_ENV === "development" && process.env.WEBB_DEV_DIST_DIR
+    ? { distDir: process.env.WEBB_DEV_DIST_DIR }
+    : {}),
   compress: true,
-  allowedDevOrigins: ["127.0.0.1", "localhost", "192.168.1.22", "192.168.1.*"],
+  allowedDevOrigins: [
+    "127.0.0.1",
+    "localhost",
+    "192.168.1.22",
+    "192.168.1.*",
+    "demo.thaibusinessmate.com",
+    "*.thaibusinessmate.com",
+    "*.trycloudflare.com",
+  ],
   async rewrites() {
     return [
       { source: "/student/search", destination: "/gatpat/student/search" },

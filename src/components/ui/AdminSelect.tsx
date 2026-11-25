@@ -14,6 +14,7 @@ type AdminSelectProps = {
   className?: string;
   ariaLabel?: string;
   isClearable?: boolean;
+  menuPortalZIndex?: number;
   formatOptionLabel?: (option: AdminSelectOption) => ReactNode;
 };
 
@@ -26,6 +27,7 @@ export default function AdminSelect({
   className,
   ariaLabel,
   isClearable = false,
+  menuPortalZIndex = 10000,
   formatOptionLabel,
 }: AdminSelectProps) {
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
@@ -47,7 +49,7 @@ export default function AdminSelect({
       className={className}
       menuPortalTarget={portalTarget ?? undefined}
       menuPosition="fixed"
-      styles={{ menuPortal: (base) => ({ ...base, zIndex: 10000 }) }}
+      styles={{ menuPortal: (base) => ({ ...base, zIndex: menuPortalZIndex }) }}
       classNames={{
         control: ({ isFocused, isDisabled }) => `!flex !min-h-10 !rounded-lg !border !bg-white !shadow-none ${isFocused ? "!border-indigo-500 !ring-2 !ring-indigo-100" : "!border-slate-200"} ${isDisabled ? "!cursor-not-allowed !bg-slate-100 !opacity-60" : "hover:!border-indigo-400"}`,
         valueContainer: () => "!px-3 !py-1",

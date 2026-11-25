@@ -1,9 +1,17 @@
+import { adminExamPartDraftKey, validateAdminExamPartSettings } from "@/components/webb/admin/admin-exam-part-settings-contract";
+import { draftExamPdfKey, parseDraftExamPdf } from "@/server/webb/exam-draft-pdf";
 import { authorizeWebbAdmin } from "@/server/webb/permissions";
 import { parseAdminCatalogWrite } from "@/server/webb/admin-catalog-contract";
+import { projectPersistedCatalogAnswers } from "@/server/webb/admin-catalog-answer-projection";
 import { webbPrisma } from "@/server/webb/prisma";
 import { hasWebbSameOrigin } from "@/server/webb/request-security";
+import { EXAM_SET_TIME_WARNING_SETTING_PREFIX, examSetTimeWarningSettingKey, resolveExamTimeWarningMinutes } from "@/server/webb/exam-duration-contract";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
+import { projectAdminPartSummary } from "@/server/webb/admin-part-summary";
+import { resolveSetOfferPayPrice, selectPrimarySetOffer } from "@/server/webb/primary-set-offer";
+import { readDisabledExamPartIds, readOfferPartScope } from "@/server/webb/exam-part-availability";
+import { examFamilyRelations, parseTgatDurationMinutes, projectAdminExamSetTiming, TGAT_DISPLAY_SETTING_KEY } from "@/server/webb/tgat-exam-settings";
 
 const catalogQuerySchema = z.object({
   productId: z.string().trim().min(1).max(128).optional(),
@@ -29,27 +37,38 @@ async function readCatalog(filters: CatalogFilters = {}) {
     ...(filters.offerId ? { id: filters.offerId } : {}),
     ...(bindingWhere ? { examSets: { some: bindingWhere } } : {}),
   } : undefined;
-  const products = await webbPrisma.webbProduct.findMany({
-    where: {
-      ...(filters.productId ? { id: filters.productId } : {}),
-      ...(offerWhere ? { offers: { some: offerWhere } } : {}),
-    },
-    include: {
-      offers: {
-        ...(offerWhere ? { where: offerWhere } : {}),
-        include: {
-          examSets: {
-            ...(bindingWhere ? { where: bindingWhere } : {}),
-            include: {
-              examSet: {
-                include: {
-                  parts: { orderBy: { position: "asc" } },
-                  versions: {
-                    orderBy: { revision: "desc" },
-                    take: 1,
-                    include: {
-                      _count: { select: { questions: true } },
-                      parts: { orderBy: { position: "asc" } },
+  const [products, persistedSets, systemSettings, disabledParts] = await Promise.all([
+    webbPrisma.webbProduct.findMany({
+      where: {
+        ...(filters.productId ? { id: filters.productId } : {}),
+        ...(offerWhere ? { offers: { some: offerWhere } } : {}),
+      },
+      include: {
+        offers: {
+          ...(offerWhere ? { where: offerWhere } : {}),
+          include: {
+            examSets: {
+              ...(bindingWhere ? { where: bindingWhere } : {}),
+              include: {
+                examSet: {
+                  include: {
+                    parts: { orderBy: { position: "asc" } },
+                    versions: {
+                      orderBy: { revision: "desc" },
+                      include: {
+                        _count: { select: { questions: true } },
+                        parts: { orderBy: { position: "asc" } },
+                        artifacts: true,
+                      },
+                    },
+                    _count: {
+                      select: {
+                        parts: true,
+                        versions: true,
+                        purchases: true,
+                        orderItems: true,
+                        offers: true,
+                      },
                     },
                   },
                 },
@@ -58,19 +77,194 @@ async function readCatalog(filters: CatalogFilters = {}) {
           },
         },
       },
+      orderBy: { createdAt: "asc" },
+    }),
+    webbPrisma.webbExamSet.findMany({
+      where: {
+        ...(filters.examSetId ? { id: filters.examSetId } : {}),
+        ...(filters.subjectId ? { subjectId: filters.subjectId } : {}),
+        ...(filters.productId || filters.offerId ? {
+          offers: { some: { offer: { is: {
+            ...(filters.productId ? { productId: filters.productId } : {}),
+            ...(filters.offerId ? { id: filters.offerId } : {}),
+          } } } },
+        } : {}),
+      },
+      include: {
+        ...examFamilyRelations,
+        parts: { orderBy: { position: "asc" } },
+        versions: {
+          orderBy: { revision: "desc" },
+          include: {
+            _count: { select: { questions: true } },
+            parts: { orderBy: { position: "asc" } },
+            artifacts: true,
+          },
+        },
+        offers: {
+          orderBy: { position: "asc" },
+          select: {
+            offerId: true,
+            examVersionId: true,
+            versionBindingStatus: true,
+            offer: { select: {
+              productId: true,
+              requiredParts: true,
+              status: true,
+              product: { select: { isTrial: true } },
+              _count: { select: { examSets: true } },
+            } },
+          },
+        },
+        _count: {
+          select: {
+            parts: true,
+            versions: true,
+            purchases: true,
+            orderItems: true,
+            offers: true,
+          },
+        },
+      },
+      orderBy: [{ position: "asc" }, { name: "asc" }],
+    }),
+    webbPrisma.webbSystemSetting.findMany({
+      where: { OR: [
+        { settingKey: { startsWith: "exam-part-settings:" } },
+        { settingKey: { startsWith: "exam-part-draft:" } },
+        { settingKey: { startsWith: "exam-part-draft-pdf:" } },
+        { settingKey: { startsWith: EXAM_SET_TIME_WARNING_SETTING_PREFIX } },
+        { settingKey: TGAT_DISPLAY_SETTING_KEY },
+      ] },
+      select: { settingKey: true, value: true },
+    }),
+    readDisabledExamPartIds(webbPrisma),
+  ]);
+
+  const systemSettingsMap = new Map(
+    systemSettings.map((item) => [item.settingKey, item.value as Record<string, unknown>]),
+  );
+  const tgatDuration = parseTgatDurationMinutes(systemSettingsMap.get(TGAT_DISPLAY_SETTING_KEY));
+  const setTimings = new Map(persistedSets.map((set) => [set.id, projectAdminExamSetTiming(set, tgatDuration)]));
+  const summarizePart = (set: { id: string; versions: Parameters<typeof projectAdminPartSummary>[0] }, part: { id: string; code: string }) => {
+    const summary = projectAdminPartSummary(set.versions, part);
+    const draft = validateAdminExamPartSettings(systemSettingsMap.get(adminExamPartDraftKey(set.id, part.id)));
+    if (!draft) return summary;
+    const draftPdf = parseDraftExamPdf(systemSettingsMap.get(draftExamPdfKey(set.id, part.id)), part.id);
+    return { ...summary, status: "Draft", questionCount: draft.questionCount, pdf: draftPdf ? "มี PDF" : summary.pdf };
+  };
+  const primaryOffers = new Map(persistedSets.map((set) => {
+    const paidBindings = set.offers.filter((binding) => !binding.offer.product.isTrial);
+    const primary = selectPrimarySetOffer(paidBindings.map((binding) => ({
+      offerId: binding.offerId,
+      setCount: binding.offer._count.examSets,
+      status: binding.offer.status,
+      requiredParts: binding.offer.requiredParts,
+      boundToVersion: binding.versionBindingStatus === "KNOWN" && !!binding.examVersionId,
+    })), set.parts);
+    const trialOnly = primary.state === "missing" && set.offers.some((binding) => binding.offer.product.isTrial && binding.offer.status !== "RETIRED");
+    return [set.id, trialOnly ? { state: "trial" as const } : primary] as const;
+  }));
+
+  const resolvePartSettings = (
+    examSet: {
+      id: string;
+      versions: {
+        id: string;
+        parts: { id: string; partId: string; partCodeSnapshot: string; contentMode: string; metadataSnapshot: unknown }[];
+        artifacts: { partId: string | null; versionPartId: string | null; artifactId: string }[];
+      }[];
     },
-    orderBy: { createdAt: "asc" },
-  });
+    part: { id: string; code: string; title: string },
+  ) => {
+    const partVersion = examSet.versions.find((v) =>
+      v.parts.some((p) => p.partId === part.id || p.partCodeSnapshot === part.code),
+    );
+    const versionPart = partVersion?.parts.find((p) => p.partId === part.id || p.partCodeSnapshot === part.code);
+    const artifact = versionPart?.contentMode === "STRUCTURED"
+      ? undefined
+      : (partVersion?.artifacts ?? examSet.versions.flatMap((v) => v.artifacts))
+          .find((a) => a.partId === part.id || (versionPart && a.versionPartId === versionPart.id));
+
+    const stored = systemSettingsMap.get(`exam-part-settings:${examSet.id}:${part.id}`)
+      || systemSettingsMap.get(`exam-part-settings:${examSet.id}:${part.code}`)
+      || (part.code ? systemSettingsMap.get(`exam-part-settings:${examSet.id}:${part.code.toLowerCase()}-part`) : undefined);
+    const raw = ((stored ?? (versionPart?.metadataSnapshot as Record<string, unknown> | null) ?? null)) as Record<string, unknown> | null;
+    if (!raw && !artifact) return null;
+    const versionSettings = validateAdminExamPartSettings(versionPart?.metadataSnapshot);
+
+    const questionCount = typeof raw?.questionCount === "number" && raw.questionCount > 0
+      ? raw.questionCount
+      : (Array.isArray(raw?.answers) && raw.answers.length > 0 ? raw.answers.length : 60);
+    const questionStart = typeof raw?.questionStart === "number" && raw.questionStart > 0 ? raw.questionStart : 1;
+    const scoreMaximum = typeof raw?.scoreMaximum === "number" && raw.scoreMaximum > 0 ? raw.scoreMaximum : 100;
+    const durationMinutes = typeof raw?.durationMinutes === "number" && raw.durationMinutes > 0 ? raw.durationMinutes : 60;
+    const choiceCount = typeof raw?.choiceCount === "number" && raw.choiceCount >= 2 ? raw.choiceCount : 4;
+    const responseMode = raw?.responseMode || "single";
+    const examFileName = artifact ? `${part.code}.pdf` : (typeof raw?.examFileName === "string" ? raw.examFileName : "");
+    const targetVersionId = (artifact as { examVersionId?: string } | undefined)?.examVersionId || partVersion?.id;
+    const examPdfUrl = artifact && targetVersionId
+      ? `/api/webb/exam/artifacts?examVersionId=${encodeURIComponent(targetVersionId)}&artifactId=${encodeURIComponent(artifact.artifactId)}`
+      : "";
+    const answers = projectPersistedCatalogAnswers(raw?.answers, questionCount);
+
+    return {
+      ...(raw ?? {}),
+      hideMultipleAnswerLabels: versionPart?.contentMode === "PDF" && artifact && versionSettings?.hideMultipleAnswerLabels ? true : undefined,
+      categoryScoring: versionSettings?.categoryScoring,
+      questionCount,
+      questionStart,
+      scoreMaximum,
+      durationMinutes,
+      choiceCount,
+      responseMode,
+      ...(examFileName ? { examFileName } : {}),
+      ...(examPdfUrl ? { examPdfUrl } : {}),
+      ...(answers.length > 0 ? { answers } : {}),
+    };
+  };
+
+  const projectPublishedPreviewParts = (binding: {
+    examVersionId: string | null;
+    versionBindingStatus: string;
+    examSet: {
+      id: string;
+      versions: (typeof persistedSets)[number]["versions"];
+    };
+  }) => {
+    if (binding.versionBindingStatus !== "KNOWN" || !binding.examVersionId) return undefined;
+    const version = binding.examSet.versions.find((row) => row.id === binding.examVersionId && row.status === "PUBLISHED");
+    if (!version) return undefined;
+    return version.parts.map((part) => {
+      const settings = validateAdminExamPartSettings(part.metadataSnapshot);
+      const artifact = version.artifacts.find((item) => item.versionPartId === part.id && item.partId === part.partId);
+      const examPdfUrl = part.contentMode === "PDF" && artifact
+        ? `/api/webb/exam/artifacts?${new URLSearchParams({ examVersionId: version.id, artifactId: artifact.artifactId })}`
+        : "";
+      return {
+        id: part.partId, examSetId: binding.examSet.id, code: part.partCodeSnapshot,
+        title: part.titleSnapshot, position: part.position,
+        settings: settings ? { ...settings, examPdfUrl, hideMultipleAnswerLabels: Boolean(examPdfUrl) && settings.hideMultipleAnswerLabels === true } : null,
+      };
+    });
+  };
 
   const entries = products.flatMap((product) =>
     product.offers.flatMap((offer) => offer.examSets.map((binding) => {
-      const version = binding.examSet.versions[0];
       const requiredParts = Array.isArray(offer.requiredParts)
         ? offer.requiredParts.filter((part): part is string => typeof part === "string")
         : [];
       const requiredPartIds = requiredParts.map((required) =>
         binding.examSet.parts.find((part) => part.id === required || part.code === required)?.id ?? required,
       );
+      const version = binding.examSet.versions.find((v) =>
+        requiredPartIds.length > 0
+          ? requiredPartIds.every((reqId) => v.parts.some((p) => p.partId === reqId || p.partCodeSnapshot === reqId))
+          : true,
+      ) ?? binding.examSet.versions[0];
+      const primary = primaryOffers.get(binding.examSet.id);
+      const publishedPreviewParts = filters.examSetId && primary?.state === "selected" && primary.offerId === offer.id
+        ? projectPublishedPreviewParts(binding) : undefined;
       const contentStatus = version?.status === "PUBLISHED"
         ? "เผยแพร่"
         : version?.status === "IN_REVIEW" ? "รอตรวจ" : "Draft";
@@ -80,9 +274,10 @@ async function readCatalog(filters: CatalogFilters = {}) {
           name: offer.name,
           parts: partLabel(requiredParts),
           price: Number(offer.price),
-          ...(offer.payPrice === null ? {} : { payPrice: Number(offer.payPrice) }),
+          payPrice: resolveSetOfferPayPrice(Number(offer.price), offer.payPrice === null ? null : Number(offer.payPrice)),
           status: product.isOnSale && offer.status === "ACTIVE" ? "เปิดขาย" as const : "ปิดขาย" as const,
           productOnSale: product.isOnSale,
+          saleBlockedByPart: readOfferPartScope(offer.requiredParts, binding.examSet.parts, disabledParts).allDisabled,
           offerStatus: offer.status,
           version: version ? `Revision ${version.revision}` : binding.examSet.legacyVersionLabel ?? "Draft",
           trial: product.isTrial,
@@ -97,11 +292,20 @@ async function readCatalog(filters: CatalogFilters = {}) {
         },
         examSet: {
           id: binding.examSet.id,
+          primaryOffer: primary,
+          ...(publishedPreviewParts ? { publishedPreviewParts } : {}),
           productId: product.id,
           name: binding.examSet.name,
+          code: binding.examSet.code,
+          isActive: binding.examSet.isActive,
           familyId: binding.examSet.familyId,
           subjectId: binding.examSet.subjectId,
           position: binding.examSet.position,
+          durationMinutes: binding.examSet.durationMinutes,
+          ...setTimings.get(binding.examSet.id),
+          warningMinutes: resolveExamTimeWarningMinutes(systemSettingsMap.get(examSetTimeWarningSettingKey(binding.examSet.id))),
+          hasReferences: ((binding.examSet._count.parts + binding.examSet._count.versions + binding.examSet._count.purchases + binding.examSet._count.orderItems) > 0),
+          referenceCounts: binding.examSet._count,
           version: version ? `Revision ${version.revision}` : binding.examSet.legacyVersionLabel ?? "Draft",
           contentStatus,
           questionCount: version?._count.questions ?? 0,
@@ -111,75 +315,66 @@ async function readCatalog(filters: CatalogFilters = {}) {
             code: part.code,
             title: part.title,
             position: part.position,
-            settings: version?.parts.find((versionPart) => versionPart.partId === part.id)?.metadataSnapshot ?? null,
+            settings: resolvePartSettings(binding.examSet, part),
+            summary: summarizePart(binding.examSet, part),
           })),
         },
       };
     })),
   );
-  const persistedSets = await webbPrisma.webbExamSet.findMany({
-    where: {
-      ...(filters.examSetId ? { id: filters.examSetId } : {}),
-      ...(filters.subjectId ? { subjectId: filters.subjectId } : {}),
-      ...(filters.productId || filters.offerId ? {
-        offers: { some: { offer: { is: {
-          ...(filters.productId ? { productId: filters.productId } : {}),
-          ...(filters.offerId ? { id: filters.offerId } : {}),
-        } } } },
-      } : {}),
-    },
-    include: {
-      parts: { orderBy: { position: "asc" } },
-      versions: {
-        orderBy: { revision: "desc" },
-        take: 1,
-        include: {
-          _count: { select: { questions: true } },
-          parts: { orderBy: { position: "asc" } },
-        },
-      },
-      offers: {
-        orderBy: { position: "asc" },
-        select: { offer: { select: { productId: true } } },
-      },
-    },
-    orderBy: [{ position: "asc" }, { name: "asc" }],
+  const boundSetKeys = new Set<string>();
+  const boundExamSets = entries.flatMap(({ examSet }) => {
+    const key = `${examSet.id}:${examSet.productId}`;
+    if (boundSetKeys.has(key)) return [];
+    boundSetKeys.add(key);
+    return [examSet];
   });
-  const examSets = persistedSets.map((examSet) => {
-    const version = examSet.versions[0];
-    return {
-      id: examSet.id,
-      ...(examSet.offers[0]?.offer.productId ? { productId: examSet.offers[0].offer.productId } : {}),
-      name: examSet.name,
-      familyId: examSet.familyId,
-      subjectId: examSet.subjectId,
-      position: examSet.position,
-      version: version ? `Revision ${version.revision}` : examSet.legacyVersionLabel ?? "Draft",
-      contentStatus: version?.status === "PUBLISHED" ? "เผยแพร่" as const : version?.status === "IN_REVIEW" ? "รอตรวจ" as const : "Draft" as const,
-      questionCount: version?._count.questions ?? 0,
-      parts: examSet.parts.map((part) => ({
-        id: part.id,
-        examSetId: part.examSetId,
-        code: part.code,
-        title: part.title,
-        position: part.position,
-        settings: version?.parts.find((versionPart) => versionPart.partId === part.id)?.metadataSnapshot ?? null,
-      })),
-    };
-  });
-  return { products: entries.map((entry) => entry.product), examSets };
+  const boundSetIds = new Set(boundExamSets.map((set) => set.id));
+  const unboundExamSets = persistedSets
+    .filter((examSet) => !boundSetIds.has(examSet.id))
+    .map((examSet) => {
+      const version = examSet.versions[0];
+      return {
+        id: examSet.id,
+        primaryOffer: primaryOffers.get(examSet.id),
+        ...(examSet.offers[0]?.offer.productId ? { productId: examSet.offers[0].offer.productId } : {}),
+        name: examSet.name,
+        code: examSet.code,
+        isActive: examSet.isActive,
+        familyId: examSet.familyId,
+        subjectId: examSet.subjectId,
+        position: examSet.position,
+        ...projectAdminExamSetTiming(examSet, tgatDuration),
+        warningMinutes: resolveExamTimeWarningMinutes(systemSettingsMap.get(examSetTimeWarningSettingKey(examSet.id))),
+        hasReferences: ((examSet._count.parts + examSet._count.versions + examSet._count.purchases + examSet._count.orderItems) > 0),
+        referenceCounts: examSet._count,
+        version: version ? `Revision ${version.revision}` : examSet.legacyVersionLabel ?? "Draft",
+        contentStatus: version?.status === "PUBLISHED" ? "เผยแพร่" as const : version?.status === "IN_REVIEW" ? "รอตรวจ" as const : "Draft" as const,
+        questionCount: version?._count.questions ?? 0,
+        parts: examSet.parts.map((part) => ({
+          id: part.id,
+          examSetId: part.examSetId,
+          code: part.code,
+          title: part.title,
+          position: part.position,
+          settings: resolvePartSettings(examSet, part),
+          summary: summarizePart(examSet, part),
+        })),
+      };
+    });
+  return { products: entries.map((entry) => entry.product), examSets: [...boundExamSets, ...unboundExamSets] };
 }
 
 async function writeCatalogEntry(value: unknown, create: boolean) {
   const data = parseAdminCatalogWrite(value);
   return webbPrisma.$transaction(async (tx) => {
     const [existingProduct, existingOffer, existingSet, existingBinding] = await Promise.all([
-      tx.webbProduct.findUnique({ where: { id: data.identity.productId }, select: { id: true } }),
+      tx.webbProduct.findUnique({ where: { id: data.identity.productId }, select: { id: true, isTrial: true } }),
       tx.webbOffer.findUnique({ where: { id: data.identity.offerId }, select: { id: true, productId: true } }),
       tx.webbExamSet.findUnique({ where: { id: data.identity.examSetId }, select: { id: true } }),
       tx.webbOfferSet.findUnique({ where: { offerId_examSetId: { offerId: data.identity.offerId, examSetId: data.identity.examSetId } }, select: { offerId: true } }),
     ]);
-    if (create && (existingProduct || existingOffer || existingBinding)) throw new Error("WEBB_CATALOG_ENTRY_EXISTS");
+    if (create && (existingOffer || existingBinding || (existingProduct && (!existingProduct.isTrial || !data.product.isTrial)))) throw new Error("WEBB_CATALOG_ENTRY_EXISTS");
     if (!create && (!existingProduct || !existingOffer || existingOffer.productId !== existingProduct.id || !existingSet || !existingBinding)) {
       throw new Error("WEBB_CATALOG_ENTRY_NOT_FOUND");
     }
@@ -229,7 +424,11 @@ async function writeCatalogEntry(value: unknown, create: boolean) {
         data: { position: data.binding.position },
       });
     } else {
-      await tx.webbProduct.create({ data: { id: data.identity.productId, ...data.product, isActive: true, isPublished: false } });
+      if (existingProduct) {
+        if (!existingProduct.isTrial || !data.product.isTrial) throw new Error("WEBB_CATALOG_ENTRY_EXISTS");
+      } else {
+        await tx.webbProduct.create({ data: { id: data.identity.productId, ...data.product, isActive: true, isPublished: false } });
+      }
       await tx.webbOffer.create({
         data: {
           id: data.identity.offerId,

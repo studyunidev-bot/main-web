@@ -18,6 +18,7 @@ export function hasWebbPermission(permissions: unknown, permission: string): boo
     "students.read": ["students", "view"],
     "students.create": ["students", "add"],
     "students.update": ["students", "edit"],
+    "students.delete": ["students", "edit"],
     "attempts.read": ["students", "view"],
     "attempts.update": ["students", "edit"],
     "approvals.read": ["students", "view"],

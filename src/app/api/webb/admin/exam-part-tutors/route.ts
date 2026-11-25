@@ -8,7 +8,7 @@ const keyFor = (partId: string) => `exam-part-tutor:v1:${partId}`;
 const profileSchema = z.object({
   id: z.string().trim().min(1).max(128),
   title: z.string().trim().min(1).max(200),
-  tutor: z.string().trim().min(1).max(120),
+  tutor: z.string().trim().max(120),
   image: z.string().max(2_800_000).refine((value) => !value || value.startsWith("/images/") || /^data:image\/(png|jpeg|webp);base64,/.test(value), "รูปติวเตอร์ต้องเป็น PNG, JPEG หรือ WebP"),
   bullets: z.array(z.string().trim().max(240)).length(3),
   education: z.string().trim().max(240),
@@ -48,7 +48,8 @@ export async function PATCH(request: Request) {
     const saved = await webbPrisma.$transaction(async (tx) => {
       const part = await tx.webbExamPart.findFirst({ where: { id: partId, examSetId }, select: { id: true, title: true } });
       if (!part) throw new Error("WEBB_PART_NOT_FOUND");
-      const value = { ...profile, id: part.id, title: part.title };
+      await tx.webbExamPart.update({ where: { id: part.id }, data: { title: profile.title } });
+      const value = { ...profile, id: part.id, title: profile.title };
       const row = await tx.webbSystemSetting.upsert({
         where: { settingKey: keyFor(part.id) },
         create: { settingKey: keyFor(part.id), value, updatedById: access.userId },

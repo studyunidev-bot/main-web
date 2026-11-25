@@ -1,0 +1,162 @@
+import { Prisma } from "@prisma/client";
+import { webbPrisma } from "@/server/webb/prisma";
+import { readWebbCatalog } from "@/server/webb/catalog-service";
+import { readDisabledExamPartIds, readOfferPartScope } from "@/server/webb/exam-part-availability";
+import { resolveOfferPartIds } from "@/server/webb/exam-set-binding-parts";
+import { resolveExamSetDurationMinutes } from "@/server/webb/exam-duration-contract";
+import { PUBLIC_WEBB_FAMILY_VISIBILITY, publicWebbTutorProfile, toWebbPublicImageUrl } from "@/server/webb/public-images";
+import { examFamilyDisplaySettingKey, parseTgatDurationMinutes, TGAT_DISPLAY_SETTING_KEY } from "@/server/webb/tgat-exam-settings";
+
+export const runtime = "nodejs";
+
+export async function GET(request: Request) {
+  try {
+    const params = new URL(request.url).searchParams;
+    const familyCode = params.get("family")?.trim().toUpperCase();
+    const tutorMode = params.get("includeTutors");
+    const tutorNamesOnly = tutorMode === "names";
+    const imageUrls = params.get("imageUrls") === "1";
+    const families = await webbPrisma.webbExamFamily.findMany({
+      omit: { homeCoverImage: tutorNamesOnly },
+      where: {
+        visibility: PUBLIC_WEBB_FAMILY_VISIBILITY,
+        ...(familyCode ? { code: { equals: familyCode, mode: "insensitive" } } : {}),
+      },
+      orderBy: [{ position: "asc" }, { name: "asc" }],
+      include: {
+        directExamSets: {
+          orderBy: [{ position: "asc" }, { name: "asc" }],
+          include: {
+            parts: { orderBy: [{ position: "asc" }, { title: "asc" }] },
+            offers: {
+              where: { offer: { product: { isTrial: false } } },
+              orderBy: { position: "asc" },
+              include: { offer: { include: { product: { select: { isActive: true, isPublished: true, isOnSale: true } } } } },
+            },
+          },
+        },
+        subjects: {
+          where: { visibility: PUBLIC_WEBB_FAMILY_VISIBILITY, OR: [
+            { subjectGroupId: null }, { subjectGroup: { visibility: PUBLIC_WEBB_FAMILY_VISIBILITY } },
+          ] },
+          orderBy: [{ position: "asc" }, { name: "asc" }],
+          include: {
+            subjectGroup: { select: { id: true, code: true, name: true, position: true } },
+            examSets: {
+              orderBy: [{ position: "asc" }, { name: "asc" }],
+              include: {
+                parts: { orderBy: [{ position: "asc" }, { title: "asc" }] },
+                offers: {
+                  where: { offer: { product: { isTrial: false } } },
+                  orderBy: { position: "asc" },
+                  include: { offer: { include: { product: { select: { isActive: true, isPublished: true, isOnSale: true } } } } },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const sets = families.flatMap((family) => family.code.toUpperCase() === "TGAT"
+      ? family.directExamSets
+      : family.subjects.flatMap((subject) => subject.examSets));
+    const disabledParts = await readDisabledExamPartIds(webbPrisma);
+    const tutorKeys = tutorMode === "0" ? [] : [...new Set(sets.flatMap((set) => set.parts
+      .filter((part) => !disabledParts.has(part.id)).map((part) => `exam-part-tutor:v1:${part.id}`)))];
+    const settings = tutorKeys.length === 0 ? [] : tutorNamesOnly
+      ? await webbPrisma.$queryRaw<{ settingKey: string; value: unknown }[]>`
+          SELECT "settingKey", jsonb_build_object('tutor', value->'tutor', 'image', '', 'bullets', value->'bullets') AS value
+          FROM "webb_system_settings"
+          WHERE "settingKey" IN (${Prisma.join(tutorKeys)}) AND jsonb_typeof(value->'image') = 'string'
+        `
+      : await webbPrisma.webbSystemSetting.findMany({
+          where: { settingKey: { in: tutorKeys } }, select: { settingKey: true, value: true },
+        });
+    const displaySettings = await webbPrisma.webbSystemSetting.findMany({
+      where: { settingKey: { in: families.map(examFamilyDisplaySettingKey) } },
+      select: { settingKey: true, value: true },
+    });
+    const displays = new Map(displaySettings.map((setting) => [setting.settingKey, setting.value]));
+    const tgatDuration = parseTgatDurationMinutes(displays.get(TGAT_DISPLAY_SETTING_KEY));
+    const tutorsByPart = new Map(settings.map((setting) => [setting.settingKey.slice("exam-part-tutor:v1:".length), setting.value]));
+    const catalog = await readWebbCatalog(webbPrisma, disabledParts);
+    const saleableSetIds = new Set(catalog.data.filter((entry) => entry.readiness.purchasable).map((entry) => entry.examSet.id));
+    const saleableOfferIds = new Set(catalog.data.filter((entry) => entry.readiness.purchasable).map((entry) => entry.offer.id));
+    const priceBySet = new Map<string, number>();
+    for (const entry of catalog.data) {
+      if (!entry.readiness.purchasable) continue;
+      const current = priceBySet.get(entry.examSet.id);
+      if (current === undefined || entry.offer.payPrice < current) priceBySet.set(entry.examSet.id, entry.offer.payPrice);
+    }
+
+    return Response.json({ ok: true, data: families.map((family) => {
+      const familySets = (family.code.toUpperCase() === "TGAT"
+        ? family.directExamSets.map((set) => ({ ...set, subjectName: null, subjectGroupName: null }))
+        : family.subjects.flatMap((subject) => subject.examSets.map((set) => ({
+          ...set,
+          subjectName: subject.name,
+          subjectGroupName: subject.subjectGroup?.name ?? null,
+        })))).map((set) => ({
+          ...set,
+          offers: set.offers.filter(({ offer }) => !readOfferPartScope(offer.requiredParts, set.parts, disabledParts).allDisabled),
+          parts: set.parts.filter((part) => !disabledParts.has(part.id)),
+        }));
+      return {
+        id: family.id,
+        code: family.code,
+        name: family.name,
+        homeSubtitle: family.homeSubtitle ?? "",
+        description: family.description ?? "",
+        homeCoverImage: tutorNamesOnly ? "" : imageUrls
+          ? toWebbPublicImageUrl(family.homeCoverImage ?? "", "family", family.id) : family.homeCoverImage ?? "",
+        position: family.position,
+        purchaseDisplay: (() => {
+          const value = displays.get(examFamilyDisplaySettingKey(family));
+          if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+          const display = value as Record<string, unknown>;
+          return Number.isInteger(display.durationMinutes) && Number(display.durationMinutes) > 0 && Number.isInteger(display.questionCount) && Number(display.questionCount) > 0
+            ? { durationMinutes: display.durationMinutes, questionCount: display.questionCount } : null;
+        })(),
+        subjects: family.subjects.map((subject) => ({
+          id: subject.id, code: subject.code, name: subject.name, group: subject.subjectGroup,
+        })),
+        saleOpenSetCount: familySets.filter((set) => set.offers.some(({ offer }) => offer.product.isOnSale && offer.status === "ACTIVE")).length,
+        saleAvailable: familySets.some((set) => saleableSetIds.has(set.id)),
+        sets: familySets.map((set) => ({
+          id: set.id,
+          code: set.code,
+          name: set.name,
+          position: set.position,
+          subjectId: set.subjectId,
+          subjectName: set.subjectName,
+          subjectGroupName: set.subjectGroupName,
+          saleOpen: set.offers.some(({ offer }) => offer.product.isOnSale && offer.status === "ACTIVE"),
+          saleAvailable: saleableSetIds.has(set.id),
+          durationMinutes: resolveExamSetDurationMinutes({ family, durationMinutes: set.durationMinutes }, tgatDuration),
+          price: priceBySet.get(set.id) ?? null,
+          packages: set.offers.map(({ offer }) => ({
+            id: offer.id,
+            code: offer.code,
+            name: offer.name,
+            description: offer.description ?? "",
+            price: offer.payPrice === null ? Number(offer.price) : Number(offer.payPrice),
+            saleOpen: offer.product.isOnSale && offer.status === "ACTIVE",
+            saleAvailable: saleableOfferIds.has(offer.id),
+            parts: resolveOfferPartIds(offer.requiredParts, set.parts)
+              .flatMap((partId) => set.parts.filter((part) => part.id === partId).map((part) => part.title)),
+          })),
+          parts: set.parts.flatMap((part) => {
+            const tutor = publicWebbTutorProfile(tutorsByPart.get(part.id), part);
+            if (tutor && imageUrls) tutor.image = toWebbPublicImageUrl(tutor.image, "tutor", part.id);
+            return [{ id: part.id, title: part.title, position: part.position, tutor }];
+          }),
+        })),
+      };
+    }) }, { headers: { "Cache-Control": "private, no-store" } });
+  } catch {
+    return Response.json({ ok: false, error: "WebB home catalog is unavailable" }, {
+      status: 503, headers: { "Cache-Control": "private, no-store" },
+    });
+  }
+}

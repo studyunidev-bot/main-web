@@ -1,12 +1,17 @@
 "use client";
 
+import { createCanonicalRetryRequest, rejectCanonicalRetryRequest } from "./demo-store";
+import { newMockId } from "./student/canonical-identity";
+import { readAdminPermissions } from "./admin/mock-access";
+
 import Link from "next/link";
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { WEBB_PRODUCTS, formatThaiDateTime, formatThaiDateTimeValue } from "./data";
 import {
   productsOverlap,
+  approveCanonicalRetryRequest,
+  readDemoPurchases,
   safeRead,
-  safeWrite,
   type DemoPurchase,
 } from "./demo-store";
 import { WebBAdminRoleContext } from "./WebBAdminAccess";
@@ -20,6 +25,11 @@ import WebBAdminTable, {
   adminTableHeadClass as th,
 } from "./WebBAdminTable";
 import { adminMockKey, readAdminMockPurchases, writeAdminMockPurchases, WEBB_ADMIN_MOCK_UPDATED } from "./webb-admin-mock-store";
+import { approvalScreenStatus, isPendingExamRequest, type MockExamRequestStatus } from "./admin/request-model";
+import { approveLegacyApproval, createLegacyApproval, rejectLegacyApproval } from "./admin/fixture-approval-operations";
+import { createAdminRetryCaseApi, decideAdminRetryRequestApi, fetchAdminApprovalsApi, isLiveWebbAdmin, searchAdminRetryCaseCandidatesApi, WEBB_ADMIN_RETRY_REQUESTS_UPDATED, type AdminRetryCaseCandidate } from "./admin/webb-admin-api";
+import { initialOrders } from "./admin/admin-fixtures";
+import { getAdminLiveListStatus, resolveAdminLiveListMessage } from "./admin/admin-live-list-state";
 
 type Ticket = {
   id: string;
@@ -27,16 +37,27 @@ type Ticket = {
   product: string;
   productId?: string;
   purchaseRef?: string;
+  purchaseId?: string;
+  canonicalId?: string;
   username?: string;
   examSet?: string;
   reason: string;
   date: string;
-  status: "รอตรวจ" | "อนุมัติ" | "ไม่อนุมัติ";
+  status: MockExamRequestStatus;
   evidenceImage?: string;
 };
+export type ExamRequest = Ticket;
 const initialTickets: Ticket[] = [{ id: "TKT-2570-0001", student: "วริศรา รุ่งเรือง", product: "Full TGAT · ชุด A", productId: "tgat-full", purchaseRef: "DO-2570-0007", username: "varisara", examSet: "A", reason: "อินเทอร์เน็ตขัดข้องระหว่างทำ TGAT3 ระบบส่งคำตอบไม่ครบ ขอเปิดสอบใหม่ตามสิทธิ์รายการซื้อ", date: "2026-10-06 11:42", status: "รอตรวจ" }];
 export function readExamRequests(): Ticket[] {
-  return safeRead<Ticket[]>(adminMockKey("tickets"), initialTickets);
+  const saved = safeRead<unknown>(adminMockKey("tickets"), initialTickets);
+  const rows = Array.isArray(saved) && saved.every((row): row is Ticket =>
+    row !== null && typeof row === "object" &&
+    typeof row.id === "string" && typeof row.student === "string" &&
+    typeof row.product === "string" && typeof row.reason === "string" &&
+    typeof row.date === "string" &&
+    ["รอตรวจ", "รอตรวจสอบ", "อนุมัติ", "ไม่อนุมัติ"].includes(row.status),
+  ) ? saved as Ticket[] : initialTickets;
+  return rows.map((row) => ({ ...row, status: approvalScreenStatus(row.status) }));
 }
 
 export default function WebBExamApprovals({
@@ -57,13 +78,49 @@ export default function WebBExamApprovals({
   const [roleCanManage, setRoleCanManage] = useState(role === "Super Admin");
   const canView = role === "Super Admin" || roleCanView;
   const canEdit = canManage ?? roleCanManage;
-  const [tickets, setTickets] = useState<Ticket[]>(initialTickets);
+  const liveMode = isLiveWebbAdmin();
+  const [tickets, setTickets] = useState<Ticket[]>(() => liveMode ? [] : initialTickets);
+  const [liveLoading, setLiveLoading] = useState<boolean>(liveMode);
+  const [liveError, setLiveError] = useState("");
   const [statusFilter, setStatusFilter] = useState("ทั้งหมด");
+  const [approvalQuery, setApprovalQuery] = useState("");
+  const [approvalPage, setApprovalPage] = useState(0);
+  const [approvalPageSize, setApprovalPageSize] = useState(10);
+  const [approvalPagination, setApprovalPagination] = useState<{ page: number; limit: number; total: number; totalPages: number } | null>(null);
+  const approvalRequestRef = useRef(0);
+  const [decisionVersion, setDecisionVersion] = useState(0);
+  const liveServerFilters = isLiveWebbAdmin() && !productId && !examSet;
+  const liveListStatus = getAdminLiveListStatus({ rows: tickets, loading: liveLoading, error: liveError });
   const [isCreateCaseOpen, setIsCreateCaseOpen] = useState(false);
   const [selectedPurchaseRef, setSelectedPurchaseRef] = useState("");
+  const [caseStudentQuery, setCaseStudentQuery] = useState("");
+  const [caseCandidates, setCaseCandidates] = useState<AdminRetryCaseCandidate[]>([]);
+  const [caseCandidateLoading, setCaseCandidateLoading] = useState(false);
+  const [caseStudentId, setCaseStudentId] = useState("");
   const [caseReason, setCaseReason] = useState("");
   const [caseImage, setCaseImage] = useState("");
   const [initialDecision, setInitialDecision] = useState<"approve" | "pending">("approve");
+
+  useEffect(() => {
+    if (!isCreateCaseOpen || !isLiveWebbAdmin() || caseStudentQuery.trim().length < 2) {
+      setCaseCandidates([]);
+      setCaseCandidateLoading(false);
+      return;
+    }
+    let active = true;
+    const timeout = window.setTimeout(() => {
+      setCaseCandidateLoading(true);
+      void searchAdminRetryCaseCandidatesApi(caseStudentQuery.trim()).then((result) => {
+        if (active) setCaseCandidates(result.data);
+      }).catch((error) => {
+        if (active) {
+          setCaseCandidates([]);
+          toast.error(error instanceof Error ? error.message : "ค้นหานักเรียนไม่สำเร็จ");
+        }
+      }).finally(() => { if (active) setCaseCandidateLoading(false); });
+    }, 250);
+    return () => { active = false; window.clearTimeout(timeout); };
+  }, [isCreateCaseOpen, caseStudentQuery]);
 
   useEffect(() => {
     const refreshPermission = () => {
@@ -73,10 +130,7 @@ export default function WebBExamApprovals({
         return;
       }
       try {
-        const saved = localStorage.getItem(adminMockKey("role-permissions"));
-        const permissions = saved
-          ? JSON.parse(saved) as Record<string, { students?: { view?: boolean; approve?: boolean } }>
-          : null;
+        const permissions = readAdminPermissions<Record<string, { students?: { view?: boolean; approve?: boolean } }>>(adminMockKey("role-permissions"));
         const studentPermissions = permissions?.[role]?.students;
         setRoleCanView(studentPermissions?.view ?? role === "Support");
         const approvalPermission = studentPermissions?.approve;
@@ -96,6 +150,49 @@ export default function WebBExamApprovals({
   }, [role]);
 
   useEffect(() => {
+    if (isLiveWebbAdmin()) {
+      let active = true;
+      const requestId = ++approvalRequestRef.current;
+      setLiveLoading(true);
+      setLiveError("");
+      void fetchAdminApprovalsApi({
+        ...(liveServerFilters ? {
+          q: approvalQuery.trim() || undefined,
+          status: statusFilter as "ทั้งหมด" | "รอตรวจ" | "อนุมัติ" | "ไม่อนุมัติ",
+          page: approvalPage + 1,
+          limit: approvalPageSize,
+        } : { page: 1, limit: 50 }),
+      }).then((result) => {
+        if (!active || requestId !== approvalRequestRef.current) return;
+        const mapped: Ticket[] = result.data.map((request) => ({
+          id: request.requestRef,
+          student: `${request.student.firstName} ${request.student.lastName}`.trim(),
+          username: request.student.account?.username,
+          product: request.purchase?.subjectTitle || request.purchase?.productId || "",
+          productId: request.purchase?.productId,
+          purchaseRef: request.purchase?.order.orderRef,
+          examSet: request.purchase?.setName,
+          reason: request.reason,
+          date: request.createdAt,
+          status: request.status === "APPROVED" ? "อนุมัติ" : request.status === "REJECTED" ? "ไม่อนุมัติ" : "รอตรวจ",
+        }));
+        setTickets(mapped);
+        setApprovalPagination(liveServerFilters ? result.pagination : null);
+        setLiveError("");
+      }).catch((error) => {
+        if (!active || requestId !== approvalRequestRef.current) return;
+        const message = error instanceof Error ? error.message : "โหลดคำร้องจาก WebB ไม่สำเร็จ";
+        setTickets([]);
+        setApprovalPagination(null);
+        setLiveError(message);
+        toast.error(message);
+      }).finally(() => {
+        if (active && requestId === approvalRequestRef.current) setLiveLoading(false);
+      });
+      return () => { active = false; };
+    }
+    setLiveLoading(false);
+    setLiveError("");
     const refresh = () => {
       const nextTickets = readExamRequests();
       setTickets(nextTickets);
@@ -107,7 +204,7 @@ export default function WebBExamApprovals({
       window.removeEventListener("storage", refresh);
       window.removeEventListener(WEBB_ADMIN_MOCK_UPDATED, refresh);
     };
-  }, []);
+  }, [approvalPage, approvalPageSize, approvalQuery, liveServerFilters, productId, examSet, statusFilter, decisionVersion]);
 
   const visibleTickets = useMemo(
     () =>
@@ -127,92 +224,85 @@ export default function WebBExamApprovals({
     [tickets, productId, productName, examSet, statusFilter],
   );
 
-  function persist(next: Ticket[]) {
-    setTickets(next);
-    safeWrite(adminMockKey("tickets"), next);
-    window.dispatchEvent(new Event(WEBB_ADMIN_MOCK_UPDATED));
+  function refreshLiveRequests() {
+    setDecisionVersion((version) => version + 1);
+    window.dispatchEvent(new Event(WEBB_ADMIN_RETRY_REQUESTS_UPDATED));
   }
 
-  function approve(ticket: Ticket) {
+  async function approve(ticket: Ticket) {
+    if (isLiveWebbAdmin()) {
+      try { await decideAdminRetryRequestApi(ticket.id, "APPROVE"); refreshLiveRequests(); toast.success("เปิดสิทธิ์รอบใหม่ให้ " + ticket.student + " แล้ว · ประวัติเดิมยังอยู่"); }
+      catch (error) { toast.error(error instanceof Error ? error.message : "อนุมัติคำร้องไม่สำเร็จ"); }
+      return;
+    }
     if (!ticket.purchaseRef || !ticket.productId || !ticket.username) {
       toast.error("คำร้องนี้ยังไม่ได้ผูกกับรายการซื้อ จึงอนุมัติสิทธิ์ไม่ได้");
       return;
     }
-    const selected = WEBB_PRODUCTS.find((item) => item.id === ticket.productId);
-    const purchases = readAdminMockPurchases();
-    const linkedPurchase = purchases.find(
-      (purchase) =>
-        purchase.paymentStatus === "paid" &&
-        purchase.ref === ticket.purchaseRef &&
-        purchase.profileSnapshot.username.toLowerCase() === ticket.username?.toLowerCase(),
-    );
-    if (!linkedPurchase) {
+    if (ticket.purchaseId && ticket.canonicalId) {
+      const current = readExamRequests().find((row) => row.canonicalId === ticket.canonicalId);
+      if (!current || !await approveCanonicalRetryRequest(ticket.canonicalId, ticket.purchaseId).catch(() => false)) {
+        toast.error("ไม่พบรายการซื้อที่ชำระแล้ว หรือคำร้องได้รับการพิจารณาแล้ว");
+        return;
+      }
+      setTickets(readExamRequests());
+      toast.success("เปิดสิทธิ์รอบใหม่ให้ " + ticket.student + " แล้ว · ประวัติเดิมยังอยู่");
+      return;
+    }
+    if (!await approveLegacyApproval(ticket, tickets, `ผู้ดูแลระบบ · ${role}`)) {
       toast.error("ไม่พบรายการซื้อที่ผูกกับคำร้องนี้ กรุณาตรวจสอบรายการซื้อก่อนอนุมัติ");
       return;
     }
-    const examSet = ticket.examSet || linkedPurchase.examSet || "A";
-    const nextPurchases: DemoPurchase[] = purchases.map((purchase) =>
-      purchase.ref === ticket.purchaseRef
-        ? { ...purchase, examStatus: "available" }
-        : purchase,
-    );
-    writeAdminMockPurchases(nextPurchases);
-    const attempts = safeRead<Record<string, unknown>[]>(adminMockKey("attempts"), []);
-    const retry = {
-      id: "ATT-" + String(Date.now()).slice(-6),
-      student: ticket.student,
-      username: ticket.username,
-      product: (selected?.name || ticket.product) + " · ชุด " + examSet + " · รอบอนุมัติใหม่",
-      started: "รอเริ่มสอบ",
-      status: "รอเริ่มสอบ",
-      score: "—",
-      events: [
-        {
-          time: formatThaiDateTime(),
-          action: "อนุมัติคำร้อง",
-          detail: ticket.id + " · เปิดสิทธิ์สอบใหม่ ชุด " + examSet,
-        },
-      ],
-    };
-    safeWrite(adminMockKey("attempts"), [retry, ...attempts]);
-    const logs = safeRead<{ time: string; actor: string; action: string; target: string }[]>(
-      adminMockKey("logs"),
-      [],
-    );
-    safeWrite(adminMockKey("logs"), [
-      {
-        time: formatThaiDateTime(),
-        actor: "ผู้ดูแลระบบ · " + role,
-        action: "อนุมัติสอบใหม่",
-        target: ticket.student + " · " + ticket.product + " · " + ticket.id,
-      },
-      ...logs,
-    ]);
-    persist(tickets.map((row) => (row.id === ticket.id ? { ...row, status: "อนุมัติ" } : row)));
+    setTickets(readExamRequests());
     toast.success("เปิดสิทธิ์รอบใหม่ให้ " + ticket.student + " แล้ว · ประวัติเดิมยังอยู่");
   }
 
-  function reject(ticket: Ticket) {
-    persist(tickets.map((row) => (row.id === ticket.id ? { ...row, status: "ไม่อนุมัติ" } : row)));
-    const logs = safeRead<{ time: string; actor: string; action: string; target: string }[]>(
-      adminMockKey("logs"),
-      [],
-    );
-    safeWrite(adminMockKey("logs"), [
-      {
-        time: formatThaiDateTime(),
-        actor: "ผู้ดูแลระบบ · " + role,
-        action: "ปฏิเสธคำร้องสอบใหม่",
-        target: ticket.student + " · " + ticket.product + " · " + ticket.id,
-      },
-      ...logs,
-    ]);
+  async function reject(ticket: Ticket) {
+    if (isLiveWebbAdmin()) {
+      try { await decideAdminRetryRequestApi(ticket.id, "REJECT"); refreshLiveRequests(); toast.info("ปฏิเสธคำร้อง " + ticket.id + " แล้ว"); }
+      catch (error) { toast.error(error instanceof Error ? error.message : "ปฏิเสธคำร้องไม่สำเร็จ"); }
+      return;
+    }
+    if (ticket.canonicalId) {
+      if (!await rejectCanonicalRetryRequest(ticket.canonicalId).catch(() => false)) { toast.error("คำร้องนี้ได้รับการพิจารณาแล้ว หรือบันทึกไม่สำเร็จ"); return; }
+      setTickets(readExamRequests());
+      toast.info("ปฏิเสธคำร้อง " + ticket.id + " แล้ว");
+      return;
+    }
+    await rejectLegacyApproval(ticket, tickets, `ผู้ดูแลระบบ · ${role}`);
+    setTickets(readExamRequests());
     toast.info("ปฏิเสธคำร้อง " + ticket.id + " แล้ว");
   }
 
-  function handleCreateCase() {
-    const purchases = readAdminMockPurchases();
-    const purchase = purchases.find((p) => p.ref === selectedPurchaseRef) || purchases[0];
+  async function handleCreateCase() {
+    if (isLiveWebbAdmin()) {
+      if (caseImage) {
+        toast.error("เคส Live ยังไม่รองรับการบันทึกไฟล์รูป กรุณาลบภาพแนบแล้วใส่รายละเอียดในช่องเหตุผล");
+        return;
+      }
+      const student = caseCandidates.find((candidate) => candidate.id === caseStudentId);
+      const purchase = student?.purchases.find((candidate) => candidate.id === selectedPurchaseRef);
+      if (!student || !purchase) { toast.error("ค้นหาและเลือกรายการซื้อที่เข้าเงื่อนไขก่อนบันทึก"); return; }
+      try {
+        const result = await createAdminRetryCaseApi({
+          studentId: student.id, purchaseId: purchase.id, attemptRef: purchase.attemptRef,
+          reason: caseReason.trim(), decision: initialDecision,
+        });
+        refreshLiveRequests();
+        toast.success(initialDecision === "approve" ? `เปิดสิทธิ์สอบใหม่ให้ ${student.name} แล้ว · ${purchase.title} ชุด ${purchase.setName}` : `บันทึกเคส ${result.data.requestRef} เพื่อรอตรวจแล้ว`);
+        setIsCreateCaseOpen(false);
+        setCaseReason("");
+        setCaseImage("");
+        setCaseStudentQuery("");
+        setCaseStudentId("");
+        setSelectedPurchaseRef("");
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "บันทึกเคสสอบใหม่ไม่สำเร็จ");
+      }
+      return;
+    }
+    const purchases = [...readDemoPurchases().filter((p) => p.id && p.paymentStatus === "paid"), ...readAdminMockPurchases()];
+    const purchase = purchases.find((p) => (p.id || p.ref) === selectedPurchaseRef) || purchases[0];
     if (!purchase) {
       toast.error("กรุณาเลือกรายการซื้อของผู้เรียน");
       return;
@@ -232,6 +322,7 @@ export default function WebBExamApprovals({
       product: `${productName} · ชุด ${examSet}`,
       productId: purchase.productId,
       purchaseRef: purchase.ref,
+      ...(purchase.id ? { purchaseId: purchase.id, canonicalId: `webb-request:${newMockId()}` } : {}),
       username: purchase.profileSnapshot.username,
       examSet,
       reason: fullReason,
@@ -240,63 +331,23 @@ export default function WebBExamApprovals({
       evidenceImage: caseImage || undefined,
     };
 
+    if (purchase.id && newTicket.canonicalId) {
+      const success = await createCanonicalRetryRequest({ ...newTicket, canonicalId: newTicket.canonicalId, purchaseId: purchase.id }, initialDecision === "approve").catch(() => false);
+      setTickets(readExamRequests());
+      if (!success) { toast.error("ไม่สามารถบันทึกคำร้องหรือเปิดสิทธิ์ได้ กรุณาลองอีกครั้ง"); return; }
+      toast.success("บันทึกคำร้องเรียบร้อยแล้ว");
+      setIsCreateCaseOpen(false);
+      setCaseReason("");
+      setCaseImage("");
+      return;
+    }
     if (initialDecision === "approve") {
-      const nextPurchases: DemoPurchase[] = purchases.map((p) =>
-        p.ref === purchase.ref ? { ...p, examStatus: "available" } : p,
-      );
-      writeAdminMockPurchases(nextPurchases);
-
-      const attempts = safeRead<Record<string, unknown>[]>(adminMockKey("attempts"), []);
-      const retry = {
-        id: "ATT-" + String(Date.now()).slice(-6),
-        student: studentName,
-        username: purchase.profileSnapshot.username,
-        product: `${productName} · ชุด ${examSet} · รอบอนุมัติใหม่ (LINE)`,
-        started: "รอเริ่มสอบ",
-        status: "รอเริ่มสอบ",
-        score: "—",
-        events: [
-          {
-            time: formatThaiDateTime(),
-            action: "เจ้าหน้าที่เปิดเคสและอนุมัติสอบใหม่",
-            detail: `${ticketId} · เปิดสิทธิ์สอบใหม่ ชุด ${examSet} (บันทึกจาก LINE)`,
-          },
-        ],
-      };
-      safeWrite(adminMockKey("attempts"), [retry, ...attempts]);
-
-      const logs = safeRead<{ time: string; actor: string; action: string; target: string }[]>(
-        adminMockKey("logs"),
-        [],
-      );
-      safeWrite(adminMockKey("logs"), [
-        {
-          time: formatThaiDateTime(),
-          actor: "ผู้ดูแลระบบ · " + role,
-          action: "เปิดเคสและอนุมัติสอบใหม่ (LINE)",
-          target: `${studentName} · ${productName} · ${ticketId}`,
-        },
-        ...logs,
-      ]);
-
-      persist([newTicket, ...tickets]);
+      if (!await createLegacyApproval(newTicket, tickets, `ผู้ดูแลระบบ · ${role}`, true)) { toast.error("ไม่พบรายการซื้อที่ชำระแล้ว"); return; }
+      setTickets(readExamRequests());
       toast.success(`เปิดเคสและอนุมัติสิทธิ์สอบใหม่ให้ ${studentName} เรียบร้อยแล้ว`);
     } else {
-      const logs = safeRead<{ time: string; actor: string; action: string; target: string }[]>(
-        adminMockKey("logs"),
-        [],
-      );
-      safeWrite(adminMockKey("logs"), [
-        {
-          time: formatThaiDateTime(),
-          actor: "ผู้ดูแลระบบ · " + role,
-          action: "เปิดเคสขอสอบใหม่ (LINE)",
-          target: `${studentName} · ${productName} · ${ticketId}`,
-        },
-        ...logs,
-      ]);
-
-      persist([newTicket, ...tickets]);
+      await createLegacyApproval(newTicket, tickets, `ผู้ดูแลระบบ · ${role}`, false);
+      setTickets(readExamRequests());
       toast.success(`บันทึกเคสขอสอบใหม่ ${ticketId} เรียบร้อยแล้ว`);
     }
 
@@ -307,6 +358,7 @@ export default function WebBExamApprovals({
 
   const statusTone: Record<Ticket["status"], string> = {
     รอตรวจ: "bg-amber-100 text-amber-800",
+    รอตรวจสอบ: "bg-amber-100 text-amber-800",
     อนุมัติ: "bg-emerald-100 text-emerald-800",
     ไม่อนุมัติ: "bg-rose-100 text-rose-700",
   };
@@ -324,7 +376,7 @@ export default function WebBExamApprovals({
             {canEdit && (
               <button
                 type="button"
-                onClick={() => setIsCreateCaseOpen(true)}
+                onClick={() => { setIsCreateCaseOpen(true); setCaseStudentQuery(""); setCaseStudentId(""); setSelectedPurchaseRef(""); }}
                 className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm hover:bg-indigo-700"
               >
                 <LuPlus className="size-4" />
@@ -344,6 +396,12 @@ export default function WebBExamApprovals({
             <p className="mt-1 text-xs text-slate-500">ตรวจเทียบกับรายการซื้อและชุดข้อสอบก่อนอนุมัติ · ประวัติเดิมยังอยู่หลังเปิดสิทธิ์รอบใหม่</p>
           </div>
           {!canEdit && <p className="mb-4 rounded-xl bg-slate-100 p-3 text-sm text-slate-600">บทบาท {role} ดูคำร้องได้ แต่ไม่มีสิทธิ์จัดการคำร้อง</p>}
+          {liveMode && visibleTickets.length > 0 && liveListStatus === "loading" && (
+            <p role="status" className="mb-3 rounded-xl bg-slate-50 p-3 text-sm text-slate-600">กำลังโหลดข้อมูลจาก WebB API…</p>
+          )}
+          {liveMode && visibleTickets.length > 0 && liveListStatus === "error" && (
+            <p role="alert" className="mb-3 rounded-xl bg-rose-50 p-3 text-sm text-rose-700">โหลดข้อมูลจาก WebB API ไม่สำเร็จ: {liveError}</p>
+          )}
           <WebBAdminTable
             rows={visibleTickets}
             getSearchText={(ticket) =>
@@ -353,14 +411,28 @@ export default function WebBExamApprovals({
             }
             searchPlaceholder="ค้นหาผู้เรียน เลขคำร้อง หรือรายการซื้อ"
             ariaLabel="ตารางคำร้องสอบใหม่"
-            emptyMessage={statusFilter === "ทั้งหมด" ? "ยังไม่มีคำร้องขอสอบใหม่จากผู้เรียน" : "ไม่พบคำร้องตามตัวกรองนี้"}
+            emptyMessage={resolveAdminLiveListMessage(
+              liveMode ? liveListStatus : "empty",
+              liveError,
+              statusFilter === "ทั้งหมด" ? "ยังไม่มีคำร้องขอสอบใหม่จากผู้เรียน" : "ไม่พบคำร้องตามตัวกรองนี้",
+            )}
             resetKey={statusFilter}
+            searchQuery={liveServerFilters ? approvalQuery : undefined}
+            onSearchQueryChange={liveServerFilters ? (value) => { setApprovalQuery(value); setApprovalPage(0); } : undefined}
+            serverPagination={approvalPagination ? {
+              totalItems: approvalPagination.total,
+              pageSize: approvalPageSize,
+              page: approvalPagination.page - 1,
+              pageCount: Math.max(1, approvalPagination.totalPages),
+              onPageChange: setApprovalPage,
+              onPageSizeChange: (size) => { setApprovalPageSize(size); setApprovalPage(0); },
+            } : undefined}
             toolbar={
               <div className="flex flex-wrap items-center gap-2">
                 <div className="min-w-44">
                   <AdminSelect
                     value={statusFilter}
-                    onChange={setStatusFilter}
+                    onChange={(value) => { setStatusFilter(value); setApprovalPage(0); }}
                     ariaLabel="กรองสถานะคำร้อง"
                     options={["ทั้งหมด", "รอตรวจ", "อนุมัติ", "ไม่อนุมัติ"].map((value) => ({
                       value,
@@ -368,10 +440,10 @@ export default function WebBExamApprovals({
                     }))}
                   />
                 </div>
-                {canEdit && compact && (
+                {canEdit && (
                   <button
                     type="button"
-                    onClick={() => setIsCreateCaseOpen(true)}
+                    onClick={() => { setIsCreateCaseOpen(true); setCaseStudentQuery(""); setCaseStudentId(""); setSelectedPurchaseRef(""); }}
                     className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-indigo-700 whitespace-nowrap"
                   >
                     <LuPlus className="size-3.5" />
@@ -395,7 +467,8 @@ export default function WebBExamApprovals({
                     <tr key={ticket.id}>
                       <td className={td}><b>{ticket.id}</b><small className="mt-1 block text-xs text-slate-400">{formatThaiDateTimeValue(ticket.date)}</small></td>
                       <td className={td}><b>{ticket.student}</b><small className="mt-1 block text-xs text-slate-400">{ticket.username || "ไม่พบชื่อบัญชี"}</small></td>
-                      <td className={td}>{ticket.product} · ชุด {ticket.examSet || "A"}<small className="mt-1 block font-mono text-xs text-slate-400">{ticket.purchaseRef || "ไม่มีเลขอ้างอิงรายการซื้อ"}</small></td>
+                      <td className={td}>{ticket.product} · ชุด {ticket.examSet || "A"}
+                        </td>
                       <td className={td}>
                         <div>{ticket.reason}</div>
                         {ticket.evidenceImage && (
@@ -414,7 +487,7 @@ export default function WebBExamApprovals({
                       </td>
                       <td className={td}><span className={"rounded-full px-2.5 py-1 text-xs font-bold " + statusTone[ticket.status]}>{ticket.status}</span></td>
                       <td className={td}>
-                        {ticket.status === "รอตรวจ" ? (
+                        {isPendingExamRequest(ticket.status) ? (
                           <div className="flex gap-2">
                             <button disabled={!canEdit || !ticket.purchaseRef} className="rounded-lg bg-[#211d4f] px-3 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:bg-slate-300" onClick={() => approve(ticket)}>อนุมัติ</button>
                             <button disabled={!canEdit} className="rounded-lg border border-rose-200 px-3 py-2 text-xs font-bold text-rose-700 disabled:opacity-50" onClick={() => reject(ticket)}>ปฏิเสธ</button>
@@ -469,15 +542,55 @@ export default function WebBExamApprovals({
                   <label className="mb-1 block text-xs font-semibold text-slate-700">
                     นักเรียน
                   </label>
-                  {(() => {
-                    const purchases = readAdminMockPurchases();
+                  {isLiveWebbAdmin() ? (
+                    <div className="space-y-3">
+                      <WebBAdminInput
+                        value={caseStudentQuery}
+                        onChange={(event) => { setCaseStudentQuery(event.target.value); setCaseStudentId(""); setSelectedPurchaseRef(""); }}
+                        placeholder="ค้นหาชื่อ ชื่อผู้ใช้ อีเมล เบอร์โทร หรือรหัสนักเรียน"
+                        aria-label="ค้นหานักเรียน"
+                      />
+                      {caseCandidateLoading && <p className="text-xs text-slate-500" role="status">กำลังค้นหานักเรียน…</p>}
+                      {!caseCandidateLoading && caseStudentQuery.trim().length >= 2 && caseCandidates.length === 0 && <p className="text-xs text-slate-500">ไม่พบนักเรียนที่ตรงกับคำค้น</p>}
+                      {caseCandidates.length > 0 && (
+                        <AdminSelect
+                          value={caseStudentId}
+                          onChange={(value) => { setCaseStudentId(value); setSelectedPurchaseRef(""); }}
+                          ariaLabel="เลือกนักเรียน"
+                          placeholder="เลือกนักเรียน"
+                          options={caseCandidates.map((candidate) => ({ value: candidate.id, label: `${candidate.name} · ${candidate.username || candidate.email}${candidate.purchases.length ? ` · รายการที่ขอสอบใหม่ได้ ${candidate.purchases.length}` : " · ไม่มีรายการที่เข้าเงื่อนไข"}` }))}
+                        />
+                      )}
+                      {caseStudentId && (() => {
+                        const student = caseCandidates.find((candidate) => candidate.id === caseStudentId);
+                        const purchases = student?.purchases || [];
+                        return purchases.length ? (
+                          <AdminSelect
+                            value={selectedPurchaseRef}
+                            onChange={setSelectedPurchaseRef}
+                            ariaLabel="เลือกรายการสินค้าที่ซื้อแล้ว"
+                            placeholder="เลือกรายการซื้อและชุดข้อสอบ"
+                            options={purchases.map((purchase) => ({ value: purchase.id, label: `${purchase.title} · ชุด ${purchase.setName} · ${purchase.orderRef} · ${purchase.completionReason === "DISCONNECT" ? "ขาดการติดต่อ" : purchase.completionReason === "EXIT" ? "ออกจากสอบ" : "รอบสอบสิ้นสุด"}` }))}
+                          />
+                        ) : <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">นักเรียนคนนี้ไม่มีรายการซื้อที่ชำระแล้วและมีผลสอบเข้าเงื่อนไขการเปิดสอบใหม่</p>;
+                      })()}
+                    </div>
+                  ) : (() => {
+                    const rawPurchases = [...readDemoPurchases().filter((p) => p.id && p.paymentStatus === "paid"), ...readAdminMockPurchases()];
+                    const purchases = rawPurchases.length > 0 ? rawPurchases : initialOrders.filter((o) => o.status === "สำเร็จ").map((o) => ({
+                      id: o.ref,
+                      ref: o.ref,
+                      productId: "tgat-full",
+                      examSet: "A",
+                      profileSnapshot: { firstName: o.student, lastName: "" },
+                    }));
                     const options = purchases.map((p) => {
                       const prod = WEBB_PRODUCTS.find((item) => item.id === p.productId);
                       const name = p.profileSnapshot
-                        ? `${p.profileSnapshot.firstName} ${p.profileSnapshot.lastName}`
+                        ? `${p.profileSnapshot.firstName} ${p.profileSnapshot.lastName}`.trim()
                         : "ผู้เรียน";
                       return {
-                        value: p.ref,
+                        value: p.id || p.ref,
                         label: `${name} · ${prod?.name || p.productId} (ชุด ${p.examSet || "A"}) · [${p.ref}]`,
                       };
                     });
@@ -517,6 +630,7 @@ export default function WebBExamApprovals({
                       <input
                         type="file"
                         accept="image/*"
+                        aria-describedby="wb-retry-evidence-upload-hint"
                         className="hidden"
                         onChange={(e) => {
                           const file = e.target.files?.[0];
@@ -553,6 +667,9 @@ export default function WebBExamApprovals({
                       </div>
                     )}
                   </div>
+                  <small id="wb-retry-evidence-upload-hint" className="wb-image-upload-hint mt-1">
+                    {isLiveWebbAdmin() ? "ขณะนี้ระบบยังไม่รองรับการบันทึกรูปหลักฐาน กรุณาระบุรายละเอียดในช่องเหตุผล" : "รองรับไฟล์รูปภาพ เช่น JPG, PNG หรือ WebP"}
+                  </small>
                 </div>
 
                 <div>
@@ -616,6 +733,7 @@ export default function WebBExamApprovals({
                 <button
                   type="button"
                   onClick={handleCreateCase}
+                  disabled={isLiveWebbAdmin() && (!caseStudentId || !selectedPurchaseRef)}
                   className="rounded-xl bg-indigo-600 px-5 py-2 text-sm font-bold text-white shadow-sm hover:bg-indigo-700"
                 >
                   บันทึกเคสสอบใหม่

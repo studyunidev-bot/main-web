@@ -1,0 +1,203 @@
+import type { MockExamRequestStatus } from "./request-model";
+import type { ExamArtifactRef } from "../student/exam-version-contract";
+import type { AdminExamPartSettings } from "./admin-exam-part-settings-contract";
+
+export type DemoProduct = {
+  id: string;
+  name: string;
+  parts: string;
+  price: number;
+  payPrice?: number;
+  status: "เปิดขาย" | "ปิดขาย";
+  version: string;
+  trial: boolean;
+  contentStatus?: "Draft" | "รอตรวจ" | "เผยแพร่";
+  sectionIds?: string[];
+  requiredPartIds?: string[];
+  offerPosition?: number;
+  productOnSale?: boolean;
+  saleBlockedByPart?: boolean;
+  offerStatus?: "DRAFT" | "ACTIVE" | "INACTIVE" | "RETIRED";
+  offerId?: string;
+  examSetId?: string;
+  examSetName?: string;
+};
+export type DemoExamSectionSetting = Pick<AdminExamPartSettings, "categories" | "categoryScoring" | "hideMultipleAnswerLabels"> & {
+  id: string;
+  title: string;
+  questionCount: number;
+  questionStart?: number;
+  durationMinutes: number;
+  choiceCount: number;
+  scoreMaximum: number;
+  responseMode: string;
+};
+export type DemoAnswerScoringRule = {
+  responseType: "single" | "multiple" | "linked";
+  maxScore: number;
+  partialScore: number;
+  categoryId?: string;
+};
+export type DemoTicket = {
+  id: string;
+  student: string;
+  username?: string;
+  product: string;
+  productId?: string;
+  purchaseRef?: string;
+  examSet?: string;
+  reason: string;
+  date: string;
+  status: MockExamRequestStatus;
+};
+export type DemoAttempt = {
+  id: string;
+  canonicalId?: string;
+  resultPublished?: boolean;
+  student: string;
+  username?: string;
+  product: string;
+  started: string;
+  status: "ส่งแล้ว" | "กำลังสอบ" | "รอเริ่มสอบ" | "ผิดปกติ" | "ยกเลิก";
+  score: string;
+  events?: { time: string; action: string; detail: string }[];
+};
+export type DemoAdmin = {
+  id: string;
+  name: string;
+  email: string;
+  role: string;
+  status: "ใช้งาน" | "ปิดใช้งาน";
+  canActivate?: boolean;
+};
+export type DemoLog = { time: string; actor: string; action: string; target: string };
+export type DemoWebhookEvent = {
+  id: string;
+  order: string;
+  type: string;
+  status: string;
+  received: string;
+};
+export type DemoExamDocument = {
+  id: string;
+  productId: string;
+  /** Stable Set identity for new records; older mock records may only have the display label. */
+  examSetId?: string;
+  /** Stable Draft Version identity for new artifact bindings; legacy documents may be unbound. */
+  examVersionId?: string;
+  trial?: boolean;
+  productName: string;
+  examSet: string;
+  sectionId?: string;
+  sectionTitle?: string;
+  name: string;
+  size: number;
+  status: "รอตรวจ" | "เผยแพร่";
+  addedAt: string;
+  url?: string;
+  artifactRef?: ExamArtifactRef;
+};
+export type DemoExamSet = {
+  id: string;
+  primaryOffer?: { state: "selected"; offerId: string } | { state: "missing" | "ambiguous" | "trial" };
+  code?: string;
+  productId?: string;
+  name: string;
+  isActive?: boolean;
+  hasReferences?: boolean;
+  referenceCounts?: {
+    parts: number;
+    versions: number;
+    purchases: number;
+    orderItems: number;
+    offers: number;
+  };
+  /** Explicit transition mapping; absent means the Set is not safe for PDF binding. */
+  sectionIds?: string[];
+  version: string;
+  contentStatus: "Draft" | "รอตรวจ" | "เผยแพร่";
+  questionCount: number;
+  durationMinutes?: number | null;
+  usesTgatDuration?: boolean;
+  hasTgatDuration?: boolean;
+  warningMinutes?: number | null;
+  familyId?: string | null;
+  subjectId?: string | null;
+  position?: number;
+  publishedPreviewParts?: (DemoExamPart & { settings: Record<string, unknown> | null })[];
+  parts?: (DemoExamPart & { settings?: Record<string, unknown> | null; summary?: { status: string; questionCount: number | null; pdf: string } })[];
+};
+export type DemoExamPart = {
+  id: string;
+  examSetId: string;
+  code: string;
+  title: string;
+  position: number;
+};
+export type DemoSolution = {
+  id: string;
+  productId?: string;
+  examSet?: string;
+  version?: string;
+  name: string;
+  product: string;
+  kind: string;
+  access: string;
+  active: boolean;
+  status?: "DRAFT" | "RELEASED" | "RETIRED";
+  questionNumber?: number;
+  duration?: string;
+  videoUrl?: string;
+  videoObjectId?: string;
+  videoSha256?: string;
+  videoMimeType?: string;
+  videoName?: string;
+  pdfUrl?: string;
+  pdfObjectId?: string;
+  pdfSha256?: string;
+  summary?: string;
+  tutor?: string;
+  tutorAvatar?: string;
+  tutorCredential?: string;
+  tutorBio?: string;
+  pdfName?: string;
+  social?: string;
+  lineUrl?: string;
+  facebookUrl?: string;
+  instagramUrl?: string;
+  tiktokUrl?: string;
+  youtubeUrl?: string;
+};
+export type ResultOverviewRow = {
+  id: string;
+  student: string;
+  citizenId: string;
+  grade: string;
+  school: string;
+  province: string;
+  submittedAt: string;
+  duration: string;
+  examDuration?: string;
+  rank: number | string;
+  rankTotal: number | string;
+  product: string;
+  packageName: string;
+  set: string;
+  total: number;
+  maxScore?: number;
+  tgat1: number | string;
+  tgat2: number | string;
+  tgat3: number | string;
+  status: string;
+  parts?: (import("../student/result-types").WeightedResultPart & {
+    partId: string;
+    title: string;
+    score: number;
+    maxScore: number;
+    questions?: import("../student/result-types").PreviewQuestionScore[];
+  })[];
+  isPublished?: boolean;
+  historyReason?: import("@/server/webb/admin-results-reporting").AdminResultHistoryReason;
+  examVersionId?: string | null;
+};
+

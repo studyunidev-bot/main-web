@@ -1,6 +1,6 @@
 import { authorizeWebbAdmin } from "@/server/webb/permissions";
 import { webbPrisma } from "@/server/webb/prisma";
-import { projectFinanceByDay } from "@/server/webb/finance-projection";
+import { financeLifecycleQuery, projectFinanceByDay, projectFinanceLifecycle } from "@/server/webb/finance-projection";
 import { z } from "zod";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
@@ -22,7 +22,7 @@ export async function GET(request: Request) {
   try {
     const { from, to } = parsed.data;
     const where = from || to ? { day: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : undefined;
-    const [groups, dayGroups] = await webbPrisma.$transaction([
+    const [groups, dayGroups, lifecycleRows] = await webbPrisma.$transaction([
       webbPrisma.webbOrder.groupBy({
         by: ["status"], where,
         orderBy: { status: "asc" },
@@ -33,7 +33,8 @@ export async function GET(request: Request) {
         orderBy: [{ day: "asc" }, { status: "asc" }],
         _count: { _all: true }, _sum: { chargedAmount: true, baseAmount: true },
       }),
-    ]);
+      webbPrisma.$queryRaw<Parameters<typeof projectFinanceLifecycle>[0]>(financeLifecycleQuery(from, to)),
+    ], { isolationLevel: "RepeatableRead" });
     const states = Object.fromEntries(groups.map((group) => [group.status, {
       count: group._count && group._count !== true ? group._count._all ?? 0 : 0,
       chargedAmount: group._sum?.chargedAmount ?? 0,
@@ -46,7 +47,8 @@ export async function GET(request: Request) {
         to: to ?? null,
         states,
         byDay: projectFinanceByDay(dayGroups),
-        definition: "Counts and amounts are grouped by persisted WebB Order day and current status; this is an operational projection, not settlement or reconciliation.",
+        lifecycle: projectFinanceLifecycle(lifecycleRows),
+        definition: "Order amounts by stored Bangkok order day and current status. Refund authorizations and simulated payments are identified separately. Totals do not measure provider settlement.",
       },
     }, { headers: { "Cache-Control": "private, no-store" } });
   } catch {

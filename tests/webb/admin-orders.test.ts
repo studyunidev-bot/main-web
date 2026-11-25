@@ -3,17 +3,26 @@ import assert from 'node:assert/strict';
 import { Client } from 'pg';
 import * as dotenv from 'dotenv';
 import * as path from 'path';
+import { isWebbLocalDbTestEnabled } from './local-db-test-gate';
+import { dashboardDateRangeUtc, webbBangkokDay } from '../../src/server/webb/dashboard-reporting';
 
 dotenv.config({ path: path.resolve(process.cwd(), '.env.e2e.local') });
 dotenv.config({ path: path.resolve(process.cwd(), '.env.local') });
 
 const dbUrl = process.env.DATABASE_URL;
 
-test('Task 4: order status transitions and idempotency with ROLLBACK', async () => {
-  if (!process.env.WEBB_RUN_LOCAL_DB_TESTS) {
-    console.log('Skipping DB write test (WEBB_RUN_LOCAL_DB_TESTS not set)');
-    return;
-  }
+test('order reporting day starts at midnight in Bangkok', () => {
+  assert.equal(webbBangkokDay(new Date('2026-11-30T16:59:59.999Z')), '2026-11-30');
+  assert.equal(webbBangkokDay(new Date('2026-11-30T17:00:00.000Z')), '2026-12-01');
+});
+
+test('reporting ranges preserve literal ISO years below 100', () => {
+  const { from, toExclusive } = dashboardDateRangeUtc('0099-02-01', '0099-02-01');
+  assert.equal(from?.toISOString(), '0099-01-31T17:00:00.000Z');
+  assert.equal(toExclusive?.toISOString(), '0099-02-01T17:00:00.000Z');
+});
+
+test('Task 4: order status transitions and idempotency with ROLLBACK', { skip: !isWebbLocalDbTestEnabled() }, async () => {
   assert.ok(dbUrl, 'DATABASE_URL required');
 
   const client = new Client({ connectionString: dbUrl });

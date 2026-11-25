@@ -9,7 +9,7 @@ import { Providers } from "@/components/providers";
 import NextTopLoader from "nextjs-toploader";
 import { Sidebar } from "@/components/Layouts/sidebar";
 import { Header } from "@/components/Layouts/header";
-import { requireGatpatPrincipal } from "@/server/gatpat/access";
+import { GatpatAccessError, requireGatpatPrincipal } from "@/server/gatpat/access";
 import { ThemeProvider } from "@wrksz/themes/next";
 
 const prompt = Prompt({
@@ -27,8 +27,12 @@ export const metadata = {
 export default async function GatpatAdminLayout({ children }: { children: ReactNode }) {
   try {
     await requireGatpatPrincipal();
-  } catch {
-    redirect("/auth/sign-in?callbackUrl=%2Fgatpat%2Fadmin%2Fdashboard");
+  } catch (error) {
+    if (error instanceof GatpatAccessError && error.status === 401) {
+      redirect("/auth/sign-in?callbackUrl=%2Fgatpat%2Fadmin%2Fdashboard");
+    }
+    if (error instanceof GatpatAccessError && error.status === 403) redirect("/auth/access-denied");
+    throw error;
   }
 
   return (

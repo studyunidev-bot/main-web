@@ -3,17 +3,14 @@ import assert from 'node:assert/strict';
 import { Client } from 'pg';
 import * as dotenv from 'dotenv';
 import * as path from 'path';
+import { isWebbLocalDbTestEnabled } from './local-db-test-gate';
 
 dotenv.config({ path: path.resolve(process.cwd(), '.env.e2e.local') });
 dotenv.config({ path: path.resolve(process.cwd(), '.env.local') });
 
 const dbUrl = process.env.DATABASE_URL;
 
-test('Task 3: exam authoring lifecycle - published immutability and draft lifecycle', async () => {
-  if (!process.env.WEBB_RUN_LOCAL_DB_TESTS) {
-    console.log('Skipping DB write test (WEBB_RUN_LOCAL_DB_TESTS not set)');
-    return;
-  }
+test('Task 3: exam authoring lifecycle - published immutability and draft lifecycle', { skip: !isWebbLocalDbTestEnabled() }, async () => {
   assert.ok(dbUrl, 'DATABASE_URL required');
 
   const client = new Client({ connectionString: dbUrl });

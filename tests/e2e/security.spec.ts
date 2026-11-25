@@ -1,15 +1,13 @@
 import { test, expect } from "@playwright/test";
 import * as dotenv from "dotenv";
 import * as path from "path";
+import { registerFreshStudent } from "./support/register-fresh-student";
 
 dotenv.config({ path: path.resolve(process.cwd(), ".env.e2e.local") });
 dotenv.config({ path: path.resolve(process.cwd(), ".env.local") });
 
 test.describe("Task 12: Security, Anonymous Probe & IDOR E2E", () => {
   const baseURL = process.env.WEBB_E2E_BASE_URL || "http://localhost:3003";
-  const studentUsername = process.env.WEBB_E2E_STUDENT_USERNAME || "";
-  const studentPassword = process.env.WEBB_E2E_STUDENT_PASSWORD || "";
-
   test("Anonymous probe rejection across all sensitive endpoints", async ({ playwright }) => {
     const anonContext = await playwright.request.newContext({ baseURL });
 
@@ -40,11 +38,7 @@ test.describe("Task 12: Security, Anonymous Probe & IDOR E2E", () => {
     const apiContext = await playwright.request.newContext({ baseURL });
 
     // 1. Authenticate student
-    const loginRes = await apiContext.post("/api/webb/auth/student/login", {
-      headers: { origin: baseURL },
-      data: { identifier: studentUsername, password: studentPassword },
-    });
-    expect(loginRes.status()).toBe(200);
+    await registerFreshStudent(apiContext, baseURL);
 
     // 2. Attempt to access a random/other student's attempt
     const foreignAttemptId = "00000000-0000-0000-0000-000000000000";

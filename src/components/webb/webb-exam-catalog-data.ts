@@ -1,3 +1,5 @@
+import type { AdminExamPartAnswer, AdminExamPartSettings } from "./admin/admin-exam-part-settings-contract";
+
 export type CatalogFlow = "set-first" | "subject-first";
 export type CatalogStatus = "open" | "draft";
 
@@ -9,36 +11,71 @@ export type CatalogOffer = {
   payPrice?: number;
   status: CatalogStatus;
   parts: string[];
+  partIds?: string[];
+  productOnSale?: boolean;
+  saleBlockedByPart?: boolean;
 };
 
-export type CatalogPartSettings = {
+export type CatalogPartSettings = Pick<AdminExamPartSettings, "categories" | "categoryScoring" | "hideMultipleAnswerLabels"> & {
   questionCount?: number;
+  questionStart?: number;
   durationMinutes?: number;
   choiceCount?: number;
+  responseMode?: "single" | "multiple" | "linked";
   scoreMaximum?: number;
   examFileName?: string;
+  examPdfUrl?: string;
   answerFileName?: string;
   contentStatus?: "Draft" | "รอตรวจ" | "เผยแพร่";
-  answers?: { value: string; score: number }[];
+  answers?: AdminExamPartAnswer[];
 };
 
 export type CatalogSet = {
   id: string;
+  primaryOffer?: { state: "selected"; offerId: string } | { state: "missing" | "ambiguous" | "trial" };
+  code?: string;
   name: string;
+  partSummaries?: Record<string, { status: string; questionCount: number | null; pdf: string }>;
+  isActive?: boolean;
+  hasReferences?: boolean;
+  referenceCounts?: {
+    parts: number;
+    versions: number;
+    purchases: number;
+    orderItems: number;
+    offers: number;
+  };
+  durationMinutes?: number | null;
+  usesTgatDuration?: boolean;
+  hasTgatDuration?: boolean;
+  warningMinutes?: number | null;
   parts: string[];
+  partRefs?: { id: string; code: string; title: string; position: number }[];
   offers: CatalogOffer[];
   partSettings?: Record<string, CatalogPartSettings>;
   route?: string;
 };
 
+export function getCatalogSetOffer(set: CatalogSet) {
+  const primary = set.primaryOffer;
+  return primary?.state === "selected"
+    ? set.offers.find((offer) => offer.id === primary.offerId)
+    : undefined;
+}
+
 export type CatalogSubject = {
   id: string;
   name: string;
+  groupName?: string;
   sets: CatalogSet[];
 };
 
 export type CatalogFamily = {
   id: string;
+  dbId?: string;
+  code?: string;
+  position?: number;
+  visibility?: "DRAFT" | "COMING_SOON" | "AVAILABLE" | "HIDDEN" | "RETIRED";
   name: string;
   description: string;
   homeSubtitle: string;
@@ -69,43 +106,34 @@ type HardcodedPartSpec = {
 
 const tgatPartSettings: Record<string, CatalogPartSettings> = {
   [tgatParts[0]]: {
-    questionCount: 60,
-    durationMinutes: 60,
+    questionCount: 0,
+    durationMinutes: 0,
     choiceCount: 4,
     scoreMaximum: 100,
-    examFileName: "tgat1-set-04-exam.pdf",
-    answerFileName: "tgat1-set-04-answer-key.pdf",
+    examFileName: "",
+    answerFileName: "",
     contentStatus: "Draft",
-    answers: Array.from({ length: 60 }, (_, i) => ({
-      value: ["B", "A", "D", "C"][i % 4],
-      score: 100 / 60,
-    })),
+    answers: [],
   },
   [tgatParts[1]]: {
-    questionCount: 80,
-    durationMinutes: 60,
+    questionCount: 0,
+    durationMinutes: 0,
     choiceCount: 5,
     scoreMaximum: 100,
-    examFileName: "tgat2-set-04-exam.pdf",
-    answerFileName: "tgat2-set-04-answer-key.pdf",
+    examFileName: "",
+    answerFileName: "",
     contentStatus: "Draft",
-    answers: Array.from({ length: 80 }, (_, i) => ({
-      value: ["A", "C", "B", "E", "D"][i % 5],
-      score: 1.25,
-    })),
+    answers: [],
   },
   [tgatParts[2]]: {
-    questionCount: 60,
-    durationMinutes: 60,
+    questionCount: 0,
+    durationMinutes: 0,
     choiceCount: 4,
     scoreMaximum: 100,
-    examFileName: "tgat3-set-04-exam.pdf",
-    answerFileName: "tgat3-set-04-answer-key.pdf",
+    examFileName: "",
+    answerFileName: "",
     contentStatus: "Draft",
-    answers: Array.from({ length: 60 }, (_, i) => ({
-      value: ["C", "B", "A", "D"][i % 4],
-      score: 100 / 60,
-    })),
+    answers: [],
   },
 };
 
@@ -204,9 +232,7 @@ function buildPartSettingsFromSpecs(
   parts: HardcodedPartSpec[],
 ): Record<string, CatalogPartSettings> {
   return Object.fromEntries(
-    parts.map((partSpec, index) => {
-      const partNum = String(index + 1).padStart(2, "0");
-      const partPoints = +(partSpec.scoreMaximum / partSpec.questionCount).toFixed(2);
+    parts.map((partSpec) => {
       return [
         partSpec.name,
         {
@@ -214,13 +240,10 @@ function buildPartSettingsFromSpecs(
           durationMinutes: partSpec.durationMinutes,
           choiceCount: partSpec.choiceCount,
           scoreMaximum: partSpec.scoreMaximum,
-          examFileName: `${filePrefix}-part-${partNum}-exam.pdf`,
-          answerFileName: `${filePrefix}-part-${partNum}-key.pdf`,
+          examFileName: "",
+          answerFileName: "",
           contentStatus: "Draft" as const,
-          answers: Array.from({ length: partSpec.questionCount }, (_, qIdx) => ({
-            value: ["A", "B", "C", "D", "E"][qIdx % partSpec.choiceCount],
-            score: partPoints,
-          })),
+          answers: [],
         },
       ];
     }),
@@ -241,7 +264,16 @@ function mergeSeedSubject(seed: CatalogSubject, saved: CatalogSubject): CatalogS
     });
     const partSettings = { ...seedSet.partSettings };
     for (const [part, settings] of Object.entries(savedSet.partSettings || {})) {
-      partSettings[part] = { ...partSettings[part], ...settings };
+      const cleaned = { ...settings };
+      if (cleaned.examFileName?.includes("set-04")) {
+        cleaned.examFileName = "";
+        cleaned.answerFileName = "";
+        cleaned.answers = [];
+        cleaned.contentStatus = "Draft";
+        cleaned.questionCount = 0;
+        cleaned.durationMinutes = 0;
+      }
+      partSettings[part] = { ...partSettings[part], ...cleaned };
     }
     return {
       ...seedSet,
@@ -458,7 +490,16 @@ export function readCatalog(): CatalogFamily[] {
             if (!savedSet) return seedSet;
             const partSettings = { ...seedSet.partSettings };
             for (const [part, settings] of Object.entries(savedSet.partSettings || {})) {
-              partSettings[part] = { ...partSettings[part], ...settings };
+              const cleaned = { ...settings };
+              if (cleaned.examFileName?.includes("set-04")) {
+                cleaned.examFileName = "";
+                cleaned.answerFileName = "";
+                cleaned.answers = [];
+                cleaned.contentStatus = "Draft";
+                cleaned.questionCount = 0;
+                cleaned.durationMinutes = 0;
+              }
+              partSettings[part] = { ...partSettings[part], ...cleaned };
             }
             return {
               ...seedSet,
@@ -499,6 +540,20 @@ export function familySets(family: CatalogFamily): CatalogSet[] {
   return family.flow === "set-first" ? family.sets : family.subjects.flatMap((subject) => subject.sets);
 }
 
+export function isCatalogSetOnSale(offer?: CatalogOffer) {
+  return offer?.status === "open" && offer.productOnSale === true && !offer.saleBlockedByPart;
+}
+
+export function catalogFamilySaleStatus(family: CatalogFamily) {
+  const count = familySets(family).filter((set) => isCatalogSetOnSale(getCatalogSetOffer(set))).length;
+  if (count > 0) return { label: `เปิดขายแล้ว ${count} ชุด`, active: true };
+  return { label: "ยังไม่เปิดขาย", active: false };
+}
+
 export function familyCanOpen(family: CatalogFamily): boolean {
-  return familySets(family).some((set) => set.offers.some((offer) => offer.status === "open"));
+  return familySets(family).some((set) => {
+    if (!set.primaryOffer) return set.offers.some((offer) => offer.status === "open");
+    const offer = getCatalogSetOffer(set);
+    return offer?.status === "open" && offer.productOnSale === true;
+  });
 }

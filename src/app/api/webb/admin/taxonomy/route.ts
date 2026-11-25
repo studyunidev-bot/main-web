@@ -4,12 +4,16 @@ import { authorizeWebbAdmin } from "@/server/webb/permissions";
 import { hasWebbSameOrigin } from "@/server/webb/request-security";
 import { webbPrisma } from "@/server/webb/prisma";
 import { OFFICIAL_EXAM_FAMILY_BLUEPRINTS } from "@/components/webb/admin/official-exam-family-blueprints";
+import { SUBJECT_CATALOG_FAMILY_CODES } from "@/components/webb/catalog-family-list";
+import { examDisplaySettingsSchema, ExamDurationSettingsError, examFamilyDisplaySettingKey, validateTgatDurationChange } from "@/server/webb/tgat-exam-settings";
 
 const visibility = z.enum(["DRAFT", "COMING_SOON", "AVAILABLE", "HIDDEN", "RETIRED"]);
-const taxonomyFields = { code: z.string().trim().min(2).max(40).regex(/^[a-zA-Z0-9_-]+$/), name: z.string().trim().min(1).max(120), description: z.string().trim().max(1000).default(""), position: z.number().int().min(0).default(0), visibility };
+const taxonomyName = z.string().trim().min(1).max(120);
+const taxonomyFields = { code: z.string().trim().min(2).max(40).regex(/^[a-zA-Z0-9_-]+$/), name: taxonomyName, description: z.string().trim().max(1000).default(""), position: z.number().int().min(0).default(0), visibility };
 const familyInput = z.object({
   ...taxonomyFields,
   homeSubtitle: z.string().trim().max(240).default(""),
+  purchaseDisplay: examDisplaySettingsSchema.optional(),
   homeCoverImage: z.string().max(11_200_000).nullable().default(null)
     .refine((value) => value === null || /^data:image\/webp;base64,[A-Za-z0-9+/]*={0,2}$/.test(value), "Image must be a compressed WebP data URL"),
 }).strict();
@@ -19,6 +23,7 @@ const mutationSchema = z.discriminatedUnion("entity", [
   z.object({ entity: z.literal("family"), id: z.string().optional(), data: familyInput }).strict(),
   z.object({ entity: z.literal("group"), id: z.string().optional(), data: groupInput }).strict(),
   z.object({ entity: z.literal("subject"), id: z.string().optional(), data: subjectInput }).strict(),
+  z.object({ entity: z.literal("subjectName"), id: z.string().trim().min(1).max(128), data: z.object({ name: taxonomyName }).strict() }).strict(),
   z.object({ entity: z.literal("officialExamBlueprints"), data: z.object({}).strict() }).strict(),
 ]);
 
@@ -64,7 +69,7 @@ export async function GET(request: Request) {
   }
 }
 
-async function writeTaxonomy(value: unknown, update: boolean, actor: string) {
+async function writeTaxonomy(value: unknown, update: boolean, actor: string, canPublish: boolean) {
   const parsed = mutationSchema.safeParse(value);
   if (!parsed.success) throw new TypeError("Invalid taxonomy payload");
   const { entity, data } = parsed.data;
@@ -73,6 +78,18 @@ async function writeTaxonomy(value: unknown, update: boolean, actor: string) {
   if (entity !== "officialExamBlueprints" && !update && parsed.data.id) throw new TypeError("Entity id cannot be supplied when creating");
   const id = entity === "officialExamBlueprints" ? undefined : parsed.data.id;
   return webbPrisma.$transaction(async (tx) => {
+    if (entity === "subjectName") {
+      const subject = await tx.webbSubject.findUnique({
+        where: { id: id!, family: { code: { in: [...SUBJECT_CATALOG_FAMILY_CODES, "A-LEVEL"], mode: "insensitive" } } },
+      });
+      if (!subject) throw new Error("WEBB_TAXONOMY_SUBJECT_NOT_FOUND");
+      if (subject.name === data.name) return subject;
+      const saved = await tx.webbSubject.update({ where: { id: subject.id }, data: { name: data.name } });
+      await tx.webbAuditLog.create({ data: {
+        time: new Date().toISOString(), actor, action: "Renamed WebB exam subject", target: subject.id,
+      } });
+      return saved;
+    }
     if (entity === "officialExamBlueprints") {
       const created: { families: number; groups: number; subjects: number } = { families: 0, groups: 0, subjects: 0 };
       for (const [familyPosition, blueprint] of OFFICIAL_EXAM_FAMILY_BLUEPRINTS.entries()) {
@@ -139,10 +156,21 @@ async function writeTaxonomy(value: unknown, update: boolean, actor: string) {
     }
     let saved;
     if (entity === "family") {
-      const payload = { ...data, description: data.description || null };
+      const { purchaseDisplay, ...familyData } = data;
+      const payload = { ...familyData, description: data.description || null };
+      const previous = update ? await tx.webbExamFamily.findUnique({ where: { id: id! }, select: { code: true } }) : null;
+      const isTgat = payload.code.toUpperCase() === "TGAT";
+      if (previous && (previous.code.toUpperCase() === "TGAT") !== isTgat && !canPublish) {
+        throw new ExamDurationSettingsError(403, "ไม่มีสิทธิ์เปลี่ยนประเภทที่ใช้เวลาสอบกลาง TGAT");
+      }
       saved = update
         ? await tx.webbExamFamily.update({ where: { id: id! }, data: payload })
         : await tx.webbExamFamily.create({ data: { id: randomUUID(), ...payload } });
+      if (purchaseDisplay) {
+        const key = examFamilyDisplaySettingKey(saved);
+        if (isTgat) await validateTgatDurationChange(tx, purchaseDisplay.durationMinutes, canPublish);
+        await tx.webbSystemSetting.upsert({ where: { settingKey: key }, create: { settingKey: key, value: purchaseDisplay, updatedById: actor }, update: { value: purchaseDisplay, updatedById: actor } });
+      }
     } else if (entity === "group") {
       const { familyId, ...fields } = data;
       const payload = { ...fields, description: fields.description || null };
@@ -167,10 +195,13 @@ async function mutate(request: Request, update: boolean) {
   if (!access.ok) return Response.json({ ok: false, error: access.error }, { status: access.status });
   const body = await request.json().catch(() => null);
   try {
-    const data = await writeTaxonomy(body, update, access.userId);
+    const canPublish = body?.entity === "family" && (await authorizeWebbAdmin("exam.publish")).ok;
+    const data = await writeTaxonomy(body, update, access.userId, canPublish);
     return Response.json({ ok: true, data }, { status: update ? 200 : 201 });
   } catch (error) {
+    if (error instanceof ExamDurationSettingsError) return Response.json({ ok: false, error: error.message }, { status: error.status });
     if (error instanceof TypeError) return Response.json({ ok: false, error: error.message }, { status: 400 });
+    if (error instanceof Error && error.message === "WEBB_TAXONOMY_SUBJECT_NOT_FOUND") return Response.json({ ok: false, error: "ไม่พบวิชาย่อย" }, { status: 404 });
     if (error instanceof Error && error.message === "WEBB_TAXONOMY_FAMILY_NOT_FOUND") return Response.json({ ok: false, error: "Family not found" }, { status: 422 });
     if (error instanceof Error && error.message === "WEBB_TAXONOMY_GROUP_NOT_FOUND") return Response.json({ ok: false, error: "Subject group does not belong to this family" }, { status: 422 });
     if (typeof error === "object" && error !== null && "code" in error && error.code === "P2025") return Response.json({ ok: false, error: "Taxonomy entity not found" }, { status: 404 });

@@ -3,11 +3,12 @@ import { authorizeWebbAdmin } from "@/server/webb/permissions";
 import { hasWebbSameOrigin } from "@/server/webb/request-security";
 import { webbPrisma } from "@/server/webb/prisma";
 import { webbHomeSettingsSchema as homePageSettingsSchema } from "@/components/webb/webb-home-settings-contract";
-import { webbSocialSettingsSchema } from "@/components/webb/webb-social-settings-contract";
+import { webbBrandingSettingsSchema, webbSocialSettingsSchema } from "@/components/webb/webb-social-settings-contract";
 
 const mutation = z.discriminatedUnion("key", [
   z.object({ key: z.literal("sales"), value: z.object({ openSales: z.boolean() }).strict() }).strict(),
   z.object({ key: z.literal("social"), value: webbSocialSettingsSchema }).strict(),
+  z.object({ key: z.literal("branding"), value: webbBrandingSettingsSchema }).strict(),
   z.object({ key: z.literal("homePage"), value: homePageSettingsSchema }).strict(),
 ]);
 

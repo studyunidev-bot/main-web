@@ -84,8 +84,18 @@ export const WEBB_PRODUCTS: ExamProduct[] = [
 
 export const WEBB_MOCK_IMAGE = "/images/webb/students-demo.png";
 
-export function getProduct(id?: string | null) {
-  return WEBB_PRODUCTS.find((product) => product.id === id) ?? WEBB_PRODUCTS[4];
+export function getProduct(id?: string | null, titleHint?: string | null) {
+  if (id) {
+    const direct = WEBB_PRODUCTS.find((product) => product.id === id || product.id === id.toLowerCase());
+    if (direct) return direct;
+  }
+  const text = `${id || ""} ${titleHint || ""}`.toLowerCase();
+  if (text.includes("tgat1")) return WEBB_PRODUCTS.find((p) => p.id === "tgat1") || WEBB_PRODUCTS[0];
+  if (text.includes("tgat23") || text.includes("tgat2 + tgat3") || text.includes("tgat2+tgat3")) return WEBB_PRODUCTS.find((p) => p.id === "tgat23") || WEBB_PRODUCTS[3];
+  if (text.includes("tgat2")) return WEBB_PRODUCTS.find((p) => p.id === "tgat2") || WEBB_PRODUCTS[1];
+  if (text.includes("tgat3")) return WEBB_PRODUCTS.find((p) => p.id === "tgat3") || WEBB_PRODUCTS[2];
+  if (text.includes("tgat-full") || text.includes("full tgat") || text.includes("tgat รวม")) return WEBB_PRODUCTS.find((p) => p.id === "tgat-full") || WEBB_PRODUCTS[4];
+  return WEBB_PRODUCTS.find((product) => product.id === "tgat1") ?? WEBB_PRODUCTS[0];
 }
 
 export function formatBaht(value: number) {

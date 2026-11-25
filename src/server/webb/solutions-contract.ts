@@ -1,0 +1,101 @@
+import { createHash } from "node:crypto";
+import type { Prisma } from "@prisma/client";
+import { parseExamVersionManifest } from "../../components/webb/student/exam-version-contract.ts";
+
+type Row = Record<string, unknown>;
+
+function row(value: unknown): Row | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Row : null;
+}
+
+export const currentSolutionAttemptQuery = {
+  orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+  take: 1,
+  select: { status: true, examVersionId: true, manifestHash: true, versionBindingStatus: true },
+} satisfies Prisma.WebbPurchase$attemptsArgs;
+
+export function canReadWebbPurchaseSolutions(purchaseValue: unknown, versionValue: unknown): boolean {
+  const purchase = row(purchaseValue);
+  const version = row(versionValue);
+  const order = row(purchase?.order);
+  // Callers provide the most recent Attempt first.
+  const attempt = Array.isArray(purchase?.attempts) ? row(purchase.attempts[0]) : null;
+  return Boolean(purchase && version && attempt && !purchase.revocation && order?.status === "PAID" &&
+    purchase.examStatus === "submitted" && attempt.status === "submitted" &&
+    version.status === "PUBLISHED" && version.publishedAt instanceof Date &&
+    typeof version.id === "string" && typeof version.manifestHash === "string" && version.manifestHash.length > 0 &&
+    purchase.examVersionId === version.id && purchase.manifestHash === version.manifestHash &&
+    attempt.examVersionId === version.id && attempt.manifestHash === version.manifestHash &&
+    purchase.versionBindingStatus === "KNOWN" && attempt.versionBindingStatus === "KNOWN");
+}
+
+export function canReadWebbSolution(input: unknown): boolean {
+  const value = row(input);
+  const solution = row(value?.solution);
+  const version = row(value?.version);
+  const purchase = row(value?.purchase);
+  const studentId = value?.studentId;
+  const partIds = Array.isArray(purchase?.requiredPartIds) ? purchase.requiredPartIds : [];
+  const solutionInScope = !partIds.length || (typeof solution?.partId === "string"
+    ? partIds.includes(solution.partId)
+    : Boolean(parseExamVersionManifest(version?.manifest)?.parts?.every((part) => partIds.includes(part.partId))));
+  return Boolean(solutionInScope && solution && version && purchase && typeof studentId === "string" && studentId.length > 0 &&
+    purchase.studentId === studentId && canReadWebbPurchaseSolutions(purchase, version) && solution.status === "RELEASED" &&
+    typeof solution.id === "string" && solution.examVersionId === version.id &&
+    typeof solution.contentHash === "string" && isValidWebbSolutionContent(solution.content) &&
+    solution.contentHash === hashWebbSolutionContent(solution.content) &&
+    solution.manifestHash === version.manifestHash);
+}
+
+export function projectWebbSolutionForStudent(value: unknown) {
+  const solution = row(value);
+  if (!solution || typeof solution.id !== "string" || typeof solution.examVersionId !== "string" ||
+    typeof solution.contentHash !== "string" || solution.content === null || solution.content === undefined) {
+    throw new Error("WEBB_SOLUTION_INVALID");
+  }
+  return {
+    id: solution.id,
+    examVersionId: solution.examVersionId,
+    partId: typeof solution.partId === "string" ? solution.partId : null,
+    content: solution.content,
+    contentHash: solution.contentHash,
+    releasedAt: solution.releasedAt instanceof Date ? solution.releasedAt.toISOString() : null,
+    updatedAt: solution.updatedAt instanceof Date ? solution.updatedAt.toISOString() : null,
+  };
+}
+
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  const object = value as Record<string, unknown>;
+  return `{${Object.keys(object).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(object[key])}`).join(",")}}`;
+}
+
+export function hashWebbSolutionContent(value: unknown): string {
+  return createHash("sha256").update(canonicalJson(value)).digest("hex");
+}
+
+export function isValidWebbSolutionContent(value: unknown): boolean {
+  const content = row(value);
+  if (!content) return false;
+  const serialized = JSON.stringify(content);
+  return typeof serialized === "string" && Buffer.byteLength(serialized, "utf8") <= 100_000;
+}
+
+export function isValidWebbSolutionVideoChoice(value: unknown): boolean {
+  const content = row(value);
+  if (!content) return false;
+  const url = typeof content.videoUrl === "string" ? content.videoUrl.trim() : "";
+  const hasUpload = content.videoObjectId !== undefined || content.videoSha256 !== undefined ||
+    content.videoMimeType !== undefined || content.videoName !== undefined;
+  if (url && hasUpload) return false;
+  if (hasUpload) {
+    return typeof content.videoSha256 === "string" && /^[a-f0-9]{64}$/.test(content.videoSha256) &&
+      content.videoObjectId === content.videoSha256 &&
+      (content.videoMimeType === "video/mp4" || content.videoMimeType === "video/webm") &&
+      typeof content.videoName === "string" && content.videoName.length > 0 && content.videoName.length <= 180;
+  }
+  if (!url) return content.kind !== "Video";
+  try { return new URL(url).protocol === "https:"; }
+  catch { return false; }
+}

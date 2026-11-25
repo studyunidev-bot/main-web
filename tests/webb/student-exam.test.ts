@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { Client } from "pg";
 import * as dotenv from "dotenv";
 import * as path from "path";
+import { isWebbLocalDbTestEnabled } from './local-db-test-gate';
 import { buildWebbAttemptDeadline, getWebbAttemptDeadlineState } from "@/server/webb/exam-attempt-deadline";
 import { scoreWebbVersionedAnswers } from "@/server/webb/versioned-scoring";
 
@@ -66,10 +67,7 @@ test("Task 8: scoreWebbVersionedAnswers computes correct score and handles wrong
   assert.equal(wrongResult.maxScore, 10);
 });
 
-test("Task 8: student exam attempt persistence and deadline rollback check in isolated DB", async () => {
-  if (!process.env.WEBB_RUN_LOCAL_DB_TESTS) {
-    return;
-  }
+test("Task 8: student exam attempt persistence and deadline rollback check in isolated DB", { skip: !isWebbLocalDbTestEnabled() }, async () => {
   assert.ok(dbUrl, "DATABASE_URL required");
 
   const client = new Client({ connectionString: dbUrl });

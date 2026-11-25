@@ -36,19 +36,26 @@ export async function confirmWebBAction({
 
 export async function inputWebBValue({
   title,
+  text,
   value = "",
   placeholder = "",
   input = "text",
   options,
+  minLength,
+  maxLength,
 }: {
   title: string;
+  text?: string;
   value?: string;
   placeholder?: string;
   input?: "text" | "email" | "number" | "select";
   options?: Record<string, string>;
+  minLength?: number;
+  maxLength?: number;
 }) {
   const result = await Swal.fire({
     title,
+    text,
     input,
     inputValue: value,
     inputPlaceholder: placeholder,
@@ -71,6 +78,8 @@ export async function inputWebBValue({
     inputValidator: (resultValue) => {
       const value = String(resultValue || "").trim();
       if (!value) return "กรุณากรอกข้อมูล";
+      if (minLength && value.length < minLength) return `กรุณากรอกอย่างน้อย ${minLength} ตัวอักษร`;
+      if (maxLength && value.length > maxLength) return `กรุณากรอกไม่เกิน ${maxLength} ตัวอักษร`;
       if (input === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return "กรุณากรอกอีเมลให้ถูกต้อง";
       if (input === "number" && (!Number.isFinite(Number(value)) || Number(value) < 0)) return "กรุณากรอกตัวเลขตั้งแต่ 0 ขึ้นไป";
       return undefined;

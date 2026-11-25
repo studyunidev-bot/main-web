@@ -1,11 +1,18 @@
 "use client";
 
+import { isStudentSignedIn } from "./student/mock-session";
+import { fetchWebbStudentSession, isLiveWebbApi } from "./webb-client-api";
+
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { FaFacebookF, FaInstagram, FaLine, FaTiktok, FaYoutube } from "react-icons/fa6";
-import { LuMapPin, LuMessageCircle, LuPhone, LuX } from "react-icons/lu";
+import { LuMail, LuMessageCircle, LuX } from "react-icons/lu";
 import { DEMO_AUTH_KEY, defaultSocialSettings, readDemoAccount, readSocialSettings, type SocialSettings } from "./demo-store";
+import { fetchPublicWebBSiteSettings } from "./social-settings-client";
+import { emptyWebBBrandingSettings, emptyWebBSocialSettings, getWebBSupportChannels, type WebBBrandingSettings } from "./webb-social-settings-contract";
+import { WebBImage } from "./WebBImage";
+import WebBSupportLinks from "./WebBSupportLinks";
 
 const mainLinks = [
   { label: "ทำไมต้องสอบกับเรา", href: "/webb#why" },
@@ -14,11 +21,19 @@ const mainLinks = [
   { label: "ขั้นตอนการสมัคร", href: "/webb#steps" },
 ];
 
-export function WebBBrand({ onClick }: { onClick?: () => void } = {}) {
+export function WebBBrand({ onClick, studentLoggedIn, logo }: { onClick?: () => void; studentLoggedIn?: boolean; logo?: string } = {}) {
   const pathname = usePathname();
   const [loggedIn, setLoggedIn] = useState(false);
   useEffect(() => {
-    const checkLogin = () => setLoggedIn(window.localStorage.getItem(DEMO_AUTH_KEY) === "true");
+    if (studentLoggedIn !== undefined) return;
+    if (isLiveWebbApi()) {
+      let active = true;
+      fetchWebbStudentSession()
+        .then((response) => { if (active) setLoggedIn(response.ok); })
+        .catch(() => { if (active) setLoggedIn(false); });
+      return () => { active = false; };
+    }
+    const checkLogin = () => setLoggedIn(isStudentSignedIn());
     checkLogin();
     window.addEventListener("storage", checkLogin);
     window.addEventListener("webb-demo-auth-updated", checkLogin);
@@ -26,10 +41,10 @@ export function WebBBrand({ onClick }: { onClick?: () => void } = {}) {
       window.removeEventListener("storage", checkLogin);
       window.removeEventListener("webb-demo-auth-updated", checkLogin);
     };
-  }, []);
+  }, [studentLoggedIn]);
 
   const isStudentArea = pathname?.startsWith("/webb/student");
-  const isAuthenticated = loggedIn || isStudentArea;
+  const isAuthenticated = (studentLoggedIn ?? loggedIn) || isStudentArea;
 
   return (
     <Link
@@ -38,33 +53,41 @@ export function WebBBrand({ onClick }: { onClick?: () => void } = {}) {
       aria-label="เรียนต่อมหาลัย TCAS Mock Exam หน้าแรก"
       onClick={onClick}
     >
-      <span className="wb-brand-symbol" aria-hidden="true">
-        <span className="wb-brand-person wb-brand-yellow">
-          <i />
-          <b />
-        </span>
-        <span className="wb-brand-person wb-brand-orange">
-          <i />
-          <b />
-        </span>
-        <span className="wb-brand-person wb-brand-blue">
-          <i />
-          <b />
-        </span>
-      </span>
-      <span className="wb-brand-copy">
-        <strong>เรียนต่อมหาลัย</strong>
-        <small>TCAS MOCK EXAM</small>
-      </span>
+      {logo ? <WebBImage src={logo} alt="" className="wb-brand-uploaded" /> : (
+        <>
+          <span className="wb-brand-symbol" aria-hidden="true">
+            <span className="wb-brand-person wb-brand-yellow"><i /><b /></span>
+            <span className="wb-brand-person wb-brand-orange"><i /><b /></span>
+            <span className="wb-brand-person wb-brand-blue"><i /><b /></span>
+          </span>
+          <span className="wb-brand-copy">
+            <strong>เรียนต่อมหาลัย</strong>
+            <small>TCAS MOCK EXAM</small>
+          </span>
+        </>
+      )}
     </Link>
   );
 }
 
-export function PublicFooter() {
-  const [social, setSocial] = useState<SocialSettings>(defaultSocialSettings);
+type PublicSiteSettings = {
+  social: SocialSettings & { facebookName?: string };
+  branding: WebBBrandingSettings;
+};
+
+export function usePublicSiteSettings() {
+  const [settings, setSettings] = useState<PublicSiteSettings>(() => ({
+    social: isLiveWebbApi() ? emptyWebBSocialSettings : defaultSocialSettings,
+    branding: emptyWebBBrandingSettings,
+  }));
   useEffect(() => {
-    setSocial(readSocialSettings());
-    const refresh = () => setSocial(readSocialSettings());
+    if (isLiveWebbApi()) {
+      let active = true;
+      void fetchPublicWebBSiteSettings().then((value) => { if (active) setSettings(value); });
+      return () => { active = false; };
+    }
+    const refresh = () => setSettings((current) => ({ ...current, social: readSocialSettings() }));
+    refresh();
     window.addEventListener("storage", refresh);
     window.addEventListener("webb-demo-social-updated", refresh);
     return () => {
@@ -72,8 +95,14 @@ export function PublicFooter() {
       window.removeEventListener("webb-demo-social-updated", refresh);
     };
   }, []);
+  return settings;
+}
+
+export function PublicFooter({ settings }: { settings: PublicSiteSettings }) {
+  const { social, branding } = settings;
+  const lineHref = social.lineUrl || (social.lineId ? `https://line.me/R/ti/p/${encodeURIComponent(social.lineId)}` : "");
   const footerSocials = [
-    { label: "LINE", href: social.lineUrl, icon: <FaLine /> },
+    { label: "LINE", href: lineHref, icon: <FaLine /> },
     { label: "Facebook", href: social.facebookUrl, icon: <FaFacebookF /> },
     { label: "Instagram", href: social.instagramUrl, icon: <FaInstagram /> },
     { label: "TikTok", href: social.tiktokUrl, icon: <FaTiktok /> },
@@ -84,12 +113,12 @@ export function PublicFooter() {
       <div className="wb-container " id="site-map">
         <div className="wb-footer-grid ">
           <div className="wb-footer-company">
-            <WebBBrand />
-            <p>
-              <b>Corporate Head Office:</b> 3787 Jerry Dove Drive, Florence,
-              <br className="wb-desktop-only" /> South Carolina, 29501, United
-              States.
-            </p>
+            <WebBBrand logo={branding.logo} />
+            {(branding.companyName || branding.companyDescription) && <p>
+              {branding.companyName && <b>{branding.companyName}</b>}
+              {branding.companyName && branding.companyDescription && <>{" "}<br className="wb-desktop-only" /></>}
+              {branding.companyDescription}
+            </p>}
           </div>
           <div className="wb-footer-column">
             <h2>เกี่ยวกับเรา</h2>
@@ -102,14 +131,18 @@ export function PublicFooter() {
           <div className="wb-footer-column">
             <h2>ติดต่อเรา</h2>
             <p>
-              <b>Phone:</b> 02-235-2451 ต่อ 2308
-              <br />
-              <small>(จันทร์ - อังคารเท่านั้น)</small>
+              <b>Email:</b>{" "}
+              {social.supportEmail ? <a href={`mailto:${social.supportEmail}`}>{social.supportEmail}</a> : "—"}
             </p>
             <p>
-              <b>Line:</b> {social.lineId || "ตั้งค่า LINE ในระบบหลังบ้าน"}
-              <br />
-              <small>(จันทร์ - อังคารเท่านั้น)</small>
+              <b>Line:</b>{" "}
+              {lineHref ? <a href={lineHref} target="_blank" rel="noreferrer">{social.lineId || "LINE"}</a> : "—"}
+            </p>
+            <p>
+              <b>Facebook:</b>{" "}
+              {social.facebookUrl
+                ? <a href={social.facebookUrl} target="_blank" rel="noreferrer">{social.facebookName || social.facebookUrl}</a>
+                : social.facebookName || "—"}
             </p>
           </div>
           <div className="wb-footer-column">
@@ -120,7 +153,7 @@ export function PublicFooter() {
           </div>
         </div>
         <div className="wb-footer-bottom">
-          <span>© 2569 บริษัท เรียนต่อมหาลัย จำกัด</span>
+          {branding.companyName && <span>© 2569 {branding.companyName}</span>}
           <FooterLegalLinks />
         </div>
       </div>
@@ -133,6 +166,7 @@ const legalLinks = [
   { label: "แผนผังเว็บไซต์", href: "/webb/sitemap" },
   { label: "นโยบายความเป็นส่วนตัว", href: "/webb/policies/privacy" },
   { label: "ข้อตกลงและเงื่อนไขการใช้บริการ", href: "/webb/policies/terms" },
+  { label: "นโยบายการยกเลิกและการคืนเงิน", href: "/webb/policies/refund" },
 ];
 
 function FooterLegalLinks() {
@@ -147,79 +181,63 @@ function FooterLegalLinks() {
   );
 }
 
-export function PublicShell({ children }: { children: ReactNode }) {
+export type PublicStudentSession = "loading" | "guest" | "student" | "unavailable";
+
+export function PublicShell({ children, onStudentSessionChange }: {
+  children: ReactNode;
+  onStudentSessionChange?: (session: PublicStudentSession) => void;
+}) {
   const pathname = usePathname();
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuToggleRef = useRef<HTMLButtonElement>(null);
   const [studentLoggedIn, setStudentLoggedIn] = useState(false);
   const [registered, setRegistered] = useState(false);
   const [accountLabel, setAccountLabel] = useState("บัญชีผู้เรียน");
+  const [accountAvatar, setAccountAvatar] = useState<string | null>(null);
   const [helpOpen, setHelpOpen] = useState(false);
   const [socialOpen, setSocialOpen] = useState(false);
   const socialWidgetRef = useRef<HTMLDivElement>(null);
-  const [social, setSocial] = useState<SocialSettings>(defaultSocialSettings);
-  const socialLinks = useMemo(() => [
-    { label: "LINE", href: social.lineUrl, handle: social.lineId, icon: <FaLine /> },
-    { label: "Facebook", href: social.facebookUrl, handle: "", icon: <span>f</span> },
-    { label: "Instagram", href: social.instagramUrl, handle: "", icon: <FaInstagram /> },
-    { label: "TikTok", href: social.tiktokUrl, handle: "", icon: <FaTiktok /> },
-    { label: "YouTube", href: social.youtubeUrl, handle: "", icon: <FaYoutube /> },
-  ].filter((item) => item.href), [social]);
+  const siteSettings = usePublicSiteSettings();
+  const { social, branding } = siteSettings;
 
+  const floatingActions = getWebBSupportChannels(social).filter(({ id }) => id === "line" || id === "email");
   const showFloatingSocial =
+    floatingActions.length > 0 &&
     Boolean(pathname?.startsWith("/webb")) &&
     !pathname?.includes("/exam");
-
-  const floatingActions = useMemo(() => [
-    {
-      id: "line",
-      label: "LINE",
-      href: social.lineUrl || "https://line.me/",
-      icon: <FaLine aria-hidden="true" />,
-      bg: "#06c755",
-      isExternal: true,
-    },
-    {
-      id: "phone",
-      label: "โทร 02-235-2451",
-      href: "tel:022352451",
-      icon: <LuPhone aria-hidden="true" />,
-      bg: "#00b074",
-      isExternal: false,
-    },
-    {
-      id: "location",
-      label: "ที่อยู่สำนักงาน",
-      href: "#footer",
-      onClick: (e: React.MouseEvent) => {
-        e.preventDefault();
-        setSocialOpen(false);
-        setHelpOpen(true);
-      },
-      icon: <LuMapPin aria-hidden="true" />,
-      bg: "#ef4444",
-      isExternal: false,
-    },
-    {
-      id: "tiktok",
-      label: "TikTok",
-      href: social.tiktokUrl || "https://www.tiktok.com/",
-      icon: <FaTiktok aria-hidden="true" />,
-      bg: "#000000",
-      isExternal: true,
-    },
-    {
-      id: "youtube",
-      label: "YouTube",
-      href: social.youtubeUrl || "https://www.youtube.com/",
-      icon: <FaYoutube aria-hidden="true" />,
-      bg: "#ff0000",
-      isExternal: true,
-    },
-  ], [social]);
   useEffect(() => {
+    if (isLiveWebbApi()) {
+      let active = true;
+      fetchWebbStudentSession()
+        .then(async (response) => {
+          if (!active) return;
+          if (!response.ok) {
+            setStudentLoggedIn(false);
+            setRegistered(false);
+            onStudentSessionChange?.(response.status === 401 ? "guest" : "unavailable");
+            return;
+          }
+          const result = await response.json();
+          if (!active) return;
+          const student = result.student;
+          if (result.ok !== true || !student) throw new Error("Invalid student session response");
+          setStudentLoggedIn(true);
+          setRegistered(true);
+          onStudentSessionChange?.("student");
+          setAccountLabel(student?.displayName || [student?.firstName, student?.lastName].filter(Boolean).join(" ") || "บัญชีผู้เรียน");
+          setAccountAvatar(typeof student?.avatar === "string" ? student.avatar : null);
+        })
+        .catch(() => {
+          if (!active) return;
+          setStudentLoggedIn(false);
+          setRegistered(false);
+          onStudentSessionChange?.("unavailable");
+        });
+      return () => { active = false; };
+    }
     const syncLogin = () => {
       const account = readDemoAccount();
-      setStudentLoggedIn(window.localStorage.getItem(DEMO_AUTH_KEY) === "true");
+      setStudentLoggedIn(isStudentSignedIn());
       setRegistered(!!account);
       setAccountLabel(account ? [account.firstName, account.lastName].filter(Boolean).join(" ") || account.username : "sss");
     };
@@ -230,20 +248,16 @@ export function PublicShell({ children }: { children: ReactNode }) {
       window.removeEventListener("storage", syncLogin);
       window.removeEventListener("webb-demo-auth-updated", syncLogin);
     };
-  }, []);
-  useEffect(() => {
-    const refresh = () => setSocial(readSocialSettings());
-    window.addEventListener("storage", refresh);
-    window.addEventListener("webb-demo-social-updated", refresh);
-    return () => {
-      window.removeEventListener("storage", refresh);
-      window.removeEventListener("webb-demo-social-updated", refresh);
-    };
-  }, []);
+  }, [onStudentSessionChange]);
   useEffect(() => {
     if (!menuOpen && !helpOpen && !socialOpen) return;
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { setMenuOpen(false); setHelpOpen(false); setSocialOpen(false); }
+      if (event.key === "Escape") {
+        if (menuOpen) menuToggleRef.current?.focus();
+        setMenuOpen(false);
+        setHelpOpen(false);
+        setSocialOpen(false);
+      }
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
@@ -278,7 +292,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
         onClick={() => mobile && setMenuOpen(false)}
         aria-label={`บัญชี ${accountLabel} · ไปหน้าหลักผู้เรียน`}
       >
-        <span className="wb-account-avatar" aria-hidden="true">{accountLabel.slice(0, 1).toUpperCase()}</span>
+        <span className="wb-account-avatar" aria-hidden="true">{accountAvatar ? <img src={accountAvatar} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", borderRadius: "50%" }} onError={() => setAccountAvatar(null)} /> : accountLabel.slice(0, 1).toUpperCase()}</span>
         <span className="wb-account-copy"><b>{accountLabel}</b><small>บัญชีผู้เรียน</small></span>
       </Link>
     );
@@ -288,7 +302,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
     <div className="webb-site wb-shell">
       <header className="wb-header">
         <div className="wb-container wb-header-inner">
-          <WebBBrand />
+          <WebBBrand studentLoggedIn={studentLoggedIn} logo={branding.logo} />
           <nav className="wb-desktop-nav" aria-label="เมนูหลัก">
             {mainLinks.map((link) => (
               <Link key={link.href} href={link.href}>
@@ -302,6 +316,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
           </div>
           <button
             className="wb-menu-toggle"
+            ref={menuToggleRef}
             type="button"
             aria-label={menuOpen ? "ปิดเมนู" : "เปิดเมนู"}
             aria-expanded={menuOpen}
@@ -323,8 +338,8 @@ export function PublicShell({ children }: { children: ReactNode }) {
           <button
             className="wb-mobile-backdrop"
             type="button"
-            aria-label="ปิดเมนู"
-            tabIndex={menuOpen ? 0 : -1}
+            aria-hidden="true"
+            tabIndex={-1}
             onClick={() => setMenuOpen(false)}
           />
           <nav
@@ -335,14 +350,6 @@ export function PublicShell({ children }: { children: ReactNode }) {
             inert={!menuOpen}
           >
             <div className="wb-mobile-drawer-inner">
-              <button
-                className="wb-mobile-drawer-close"
-                type="button"
-                aria-label="ปิดเมนู"
-                onClick={() => setMenuOpen(false)}
-              >
-                <LuX aria-hidden="true" className="size-6" />
-              </button>
               <div className="wb-mobile-links">
                 {mainLinks.map((link) => (
                   <Link
@@ -364,7 +371,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
         </div>
       </header>
       {children}
-      <PublicFooter />
+      <PublicFooter settings={siteSettings} />
       {showFloatingSocial && (
         <div className={`wb-social-widget${socialOpen ? " is-open" : ""}`} ref={socialWidgetRef}>
           {socialOpen && (
@@ -374,46 +381,28 @@ export function PublicShell({ children }: { children: ReactNode }) {
               role="group"
               aria-label="ช่องทาง Social & ติดต่อ"
             >
-              {floatingActions.map((item, index) => {
+              {floatingActions.map(({ id, label, href }, index) => {
+                const isLine = id === "line";
+                const Icon = isLine ? FaLine : LuMail;
                 const style = {
                   "--item-index": index,
-                  backgroundColor: item.bg,
+                  backgroundColor: isLine ? "#06c755" : "#2563eb",
                 } as CSSProperties & Record<string, string | number>;
-
-                if (item.onClick) {
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className="wb-social-float-btn"
-                      style={style}
-                      aria-label={item.label}
-                      title={item.label}
-                      onClick={item.onClick}
-                    >
-                      <span className="wb-social-tip">{item.label}</span>
-                      <i className="wb-social-icon" aria-hidden="true">
-                        {item.icon}
-                      </i>
-                    </button>
-                  );
-                }
-
                 return (
                   <a
-                    key={item.id}
-                    href={item.href}
+                    key={id}
+                    href={href}
                     className="wb-social-float-btn"
                     style={style}
-                    aria-label={item.label}
-                    title={item.label}
-                    target={item.isExternal ? "_blank" : undefined}
-                    rel={item.isExternal ? "noreferrer" : undefined}
+                    aria-label={label}
+                    title={label}
+                    target={isLine ? "_blank" : undefined}
+                    rel={isLine ? "noreferrer" : undefined}
                     onClick={() => setSocialOpen(false)}
                   >
-                    <span className="wb-social-tip">{item.label}</span>
+                    <span className="wb-social-tip">{label}</span>
                     <i className="wb-social-icon" aria-hidden="true">
-                      {item.icon}
+                      <Icon />
                     </i>
                   </a>
                 );
@@ -443,11 +432,7 @@ export function PublicShell({ children }: { children: ReactNode }) {
           </button>
           <span className="webb-kicker">STUDY UNITH · SUPPORT</span>
           <h2 id="wb-contact-title">เราพร้อมช่วยเหลือ</h2>
-          <p>ติดต่อทีมงานผ่านช่องทางด้านล่าง</p>
-          <div className="wb-contact-links">{socialLinks.map((item) => <a href={item.href} target="_blank" rel="noreferrer" key={item.label}><i>{item.icon}</i><span><b>{item.label}</b>{item.handle && <small>{item.handle}</small>}</span><strong>↗</strong></a>)}
-            {social.supportEmail && <a href={`mailto:${social.supportEmail}`}><i>✉</i><span><b>อีเมลช่วยเหลือ</b><small>{social.supportEmail}</small></span><strong>↗</strong></a>}
-          </div>
-          {socialLinks.length === 0 && !social.supportEmail && <p className="wb-contact-empty">ยังไม่มีช่องทางติดต่อ กรุณาตรวจสอบอีกครั้งภายหลัง</p>}
+          <WebBSupportLinks settings={social} />
         </section>
       </div>}
     </div>

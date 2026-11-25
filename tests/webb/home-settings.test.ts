@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseWebBSocialSettings, emptyWebBSocialSettings, webbSocialSettingsSchema } from "@/components/webb/webb-social-settings-contract";
+import { parseWebBSocialSettings, emptyWebBSocialSettings, getWebBSupportChannels, webbSocialSettingsSchema } from "@/components/webb/webb-social-settings-contract";
 import { parseWebBHomeSettings, emptyWebBHomeSettings, webbHomeSettingsSchema } from "@/components/webb/webb-home-settings-contract";
 
 test("Task 11: social settings HTTPS validation", () => {
@@ -23,8 +23,21 @@ test("Task 11: social settings HTTPS validation", () => {
     lineUrl: "https://line.me/ti/p/@studyunith",
     facebookUrl: "https://facebook.com/studyunith",
   };
-  const parsedHttps = webbSocialSettingsSchema.safeParse(httpsPayload);
-  assert.equal(parsedHttps.success, true);
+  assert.deepEqual(parseWebBSocialSettings(httpsPayload), {
+    ...httpsPayload,
+    facebookName: "",
+    shopeeUrl: "",
+  });
+
+  const contactSettings = {
+    ...httpsPayload,
+    facebookName: "StudyUni",
+    shopeeUrl: "https://shopee.co.th/studyunith",
+  };
+  assert.deepEqual(parseWebBSocialSettings(contactSettings), contactSettings);
+  for (const shopeeUrl of ["http://shopee.co.th/studyunith", "https://example.com/studyunith"]) {
+    assert.equal(webbSocialSettingsSchema.safeParse({ ...contactSettings, shopeeUrl }).success, false);
+  }
 
   // Invalid email rejected
   const badEmail = { ...httpsPayload, supportEmail: "not-an-email" };
@@ -36,9 +49,11 @@ test("Task 11: social settings HTTPS validation", () => {
     lineId: "",
     lineUrl: "",
     facebookUrl: "",
+    facebookName: "",
     instagramUrl: "",
     tiktokUrl: "",
     youtubeUrl: "",
+    shopeeUrl: "",
     supportEmail: "",
   });
 });
@@ -89,4 +104,17 @@ test("Task 11: home settings image source validation", () => {
     tcasMockCover: "",
     benefits: [],
   });
+});
+test("support channels only expose configured LINE, Facebook, and email", () => {
+  const channels = getWebBSupportChannels({
+    lineId: "@webb", lineUrl: "", facebookUrl: "https://facebook.com/webb",
+    facebookName: "StudyUni", instagramUrl: "https://instagram.com/webb",
+    tiktokUrl: "https://www.tiktok.com/@webb", youtubeUrl: "https://www.youtube.com/@webb", shopeeUrl: "https://shopee.co.th/webb",
+    supportEmail: "help@example.com",
+  });
+  assert.deepEqual(channels.map(({ id, label, href, handle }) => [id, label, href, handle]), [
+    ["line", "LINE", "https://line.me/R/ti/p/%40webb", "@webb"],
+    ["facebook", "Facebook", "https://facebook.com/webb", "StudyUni"],
+    ["email", "อีเมลช่วยเหลือ", "mailto:help@example.com", "help@example.com"],
+  ]);
 });

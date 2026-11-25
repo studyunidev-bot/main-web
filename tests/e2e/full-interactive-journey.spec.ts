@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 import * as dotenv from "dotenv";
 import * as path from "path";
+import { registerFreshStudent } from "./support/register-fresh-student";
 
 dotenv.config({ path: path.resolve(process.cwd(), ".env.e2e.local") });
 dotenv.config({ path: path.resolve(process.cwd(), ".env.local") });
@@ -60,15 +61,9 @@ test.describe("WEBB Interactive Full Lifecycle Journeys", () => {
     console.log("Journey 1 ผ่าน: หลังบ้านแก้ไขการตั้งค่า -> หน้าบ้านเปลี่ยนแปลงทันที");
   });
 
-  test("Journey 2: นักเรียนซื้อข้อสอบ -> ทำข้อสอบ -> ส่งตรวจได้คะแนน -> ดูเฉลย (Solutions)", async ({ playwright, page }) => {
-    const studentContext = await playwright.request.newContext({ baseURL });
-
-    // 1. Student login
-    const loginRes = await studentContext.post("/api/webb/auth/student/login", {
-      headers: { origin: baseURL },
-      data: { identifier: studentUsername, password: studentPassword },
-    });
-    expect(loginRes.status()).toBe(200);
+  test("Journey 2: นักเรียนซื้อข้อสอบ -> ทำข้อสอบ -> ส่งตรวจได้คะแนน -> ดูเฉลย (Solutions)", async ({ page }) => {
+    const studentContext = page.request;
+    await registerFreshStudent(studentContext, baseURL);
 
     // 2. สั่งซื้อข้อสอบผ่าน Checkout
     const catalogRes = await studentContext.get("/api/webb/catalog");
@@ -137,6 +132,7 @@ test.describe("WEBB Interactive Full Lifecycle Journeys", () => {
     // 8. เปิดหน้าจอเฉลยในเบราว์เซอร์
     await page.goto(`${baseURL}/webb/solutions`, { waitUntil: "domcontentloaded" });
     await expect(page).toHaveTitle(/เฉลย/);
+    await expect(page.getByRole("heading", { name: "เฉลยข้อสอบ", exact: true })).toBeVisible();
     console.log("Journey 2 ผ่าน: ซื้อข้อสอบ -> ทำข้อสอบ -> ส่งตรวจได้คะแนน -> เปิดดูเฉลยสำเร็จ");
   });
 

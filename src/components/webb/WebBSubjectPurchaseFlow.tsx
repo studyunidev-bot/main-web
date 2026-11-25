@@ -1,20 +1,29 @@
 "use client";
 
+import { readPurchasedSets, savePurchasedSets, saveOrderSummary } from "./student/mock-checkout";
+import { checkoutProfileSnapshot } from "./student/checkout-profile";
+
+import { isStudentSignedIn } from "./student/mock-session";
+import { fetchWebbOrdersApi, isLiveWebbApi } from "./webb-client-api";
+import { LivePublicCatalog } from "./student/LivePublicCatalog";
+
+import { readIntendedSubject, clearIntendedSubject } from "./student/mock-registration";
+
 import Link from "next/link";
-import { useEffect, useState, useMemo, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { toast } from "react-toastify";
 import WebBPaymentQrModal from "./WebBPaymentQrModal";
 import WebBPaymentSuccess from "./WebBPaymentSuccess";
 import { getExamPlan } from "./exam-documents";
+import { familySets, readCatalog } from "./webb-exam-catalog-data";
 import {
   createDemoOrder,
   DEMO_ACCOUNT_KEY,
   DEMO_AUTH_KEY,
   DEMO_PROFILE_KEY,
   getProductPrice,
-  isDemoSalesOpen,
-  isDemoContentPublished,
+  getCatalogOfferState,
   isDemoStudentSuspended,
-  productAvailability,
   readDemoOrders,
   readDemoAccount,
   readCurrentDemoPurchases,
@@ -60,7 +69,7 @@ function UnavailableSubjectGroup({
   </section>;
 }
 
-export default function WebBSubjectPurchaseFlow({
+function WebBSubjectPurchaseFlowMock({
   isExistingUser = true,
   onBackToSignupStep,
   onProgressChange,
@@ -92,6 +101,7 @@ export default function WebBSubjectPurchaseFlow({
     tpat3: [],
     tpat4: [],
   });
+  const [selectedComponentOffers, setSelectedComponentOffers] = useState<{ productId: string; examSet: string }[]>([]);
 
   const [otherSelected, setOtherSelected] = useState<Record<string, boolean>>({
     alevel: false,
@@ -100,15 +110,27 @@ export default function WebBSubjectPurchaseFlow({
 
   const [notice, setNotice] = useState("");
   const [checkoutRef, setCheckoutRef] = useState(() => `DO-${new Date().getFullYear() + 543}-${String(Date.now()).slice(-6)}`);
-  const tgatSetPrice = getProductPrice("tgat-full");
-  const tgatAvailable = isDemoSalesOpen() && productAvailability().get("tgat-full") !== false && isDemoContentPublished("tgat-full");
+  const catalog = readCatalog();
+  const tgatFamily = catalog.find((family) => family.id === "tgat");
+  const tgatOffers = tgatFamily ? familySets(tgatFamily).flatMap((examSet) => examSet.offers.map((offer) => ({
+    offer,
+    productId: offer.productId || offer.id,
+    examSet: examSet.name,
+    examSetId: examSet.id,
+    ...getCatalogOfferState(offer.productId || offer.id, examSet.name),
+  }))) : [];
+  const fullTgatState = getCatalogOfferState("tgat-full", "A");
+  const tgatAvailable = fullTgatState.readiness.purchasable;
+  const tgatSetPrice = fullTgatState.offer?.price || getProductPrice("tgat-full");
 
   useEffect(() => {
     const refreshCatalog = () => setCatalogRevision((revision) => revision + 1);
     window.addEventListener("webb-demo-products-updated", refreshCatalog);
+    window.addEventListener("webb-catalog-updated", refreshCatalog);
     window.addEventListener("storage", refreshCatalog);
     return () => {
       window.removeEventListener("webb-demo-products-updated", refreshCatalog);
+      window.removeEventListener("webb-catalog-updated", refreshCatalog);
       window.removeEventListener("storage", refreshCatalog);
     };
   }, []);
@@ -118,16 +140,17 @@ export default function WebBSubjectPurchaseFlow({
     const pending = [...readDemoOrders()].find((order) => order.status === "รอชำระ" && (!account || order.profileSnapshot.username.toLowerCase() === account.username.toLowerCase()));
     if (!pending) return;
     if (pending.expiresAt <= Date.now()) {
-      setDemoOrderStatus(pending.ref, "หมดอายุ");
+      void setDemoOrderStatus(pending.ref, "หมดอายุ").catch(() => toast.error("ไม่สามารถบันทึกสถานะได้"));
       return;
     }
     setCheckoutRef(pending.ref);
     setPaymentDeadline(pending.expiresAt);
     setPaymentSecondsRemaining(Math.ceil((pending.expiresAt - Date.now()) / 1000));
     const restoredSets = pending.items.reduce<Record<string, string[]>>((sets, item) => {
-      if (item.examSet) sets.tgat = [...(sets.tgat || []), item.examSet];
+      if (item.examSet && item.productId === "tgat-full") sets.tgat = [...(sets.tgat || []), item.examSet];
       return sets;
     }, {});
+    setSelectedComponentOffers(pending.items.filter((item) => item.productId !== "tgat-full" && item.examSet).map((item) => ({ productId: item.productId, examSet: item.examSet! })));
     setSelectedSets((current) => ({ ...current, ...restoredSets }));
     if (restoredSets.tgat?.length) setSelectedSubjects((current) => current.includes("tgat") ? current : [...current, "tgat"]);
     setShowPaymentQR(true);
@@ -140,7 +163,7 @@ export default function WebBSubjectPurchaseFlow({
       const seconds = Math.max(0, Math.ceil((paymentDeadline - Date.now()) / 1000));
       setPaymentSecondsRemaining(seconds);
       if (seconds === 0) {
-        setDemoOrderStatus(checkoutRef, "หมดอายุ");
+        void setDemoOrderStatus(checkoutRef, "หมดอายุ").catch(() => toast.error("ไม่สามารถบันทึกสถานะได้"));
         window.clearInterval(timer);
       }
     };
@@ -169,7 +192,7 @@ export default function WebBSubjectPurchaseFlow({
   }, [checkoutRef, subStep, completedOrder]);
 
   useEffect(() => {
-    const isAuth = localStorage.getItem(DEMO_AUTH_KEY) === "true";
+    const isAuth = isStudentSignedIn();
     setLoggedIn(isAuth);
 
     // Read incoming subject and set from URL query params or localStorage
@@ -182,15 +205,10 @@ export default function WebBSubjectPurchaseFlow({
       targetSet = params.get("set")?.toUpperCase() || null;
 
       if (!targetSubject) {
-        try {
-          const saved = localStorage.getItem("webb-intended-subject");
-          if (saved) {
-            const parsed = JSON.parse(saved);
-            targetSubject = parsed.subject?.toLowerCase() || null;
-            targetSet = parsed.set?.toUpperCase() || null;
-          }
-        } catch {
-          /* ignore */
+        const saved = readIntendedSubject();
+        if (saved) {
+          targetSubject = saved.subject?.toLowerCase() || null;
+          targetSet = saved.set?.toUpperCase() || null;
         }
       }
     }
@@ -199,15 +217,41 @@ export default function WebBSubjectPurchaseFlow({
     const chosenSet = targetSet && validSets.includes(targetSet) ? targetSet : "A";
 
     if (isExistingUser) {
+      if (isLiveWebbApi()) {
+        void fetchWebbOrdersApi().then((result) => {
+          if (!result?.data || !Array.isArray(result.data)) return;
+          const liveOwned: Record<string, string[]> = {};
+          result.data.forEach((ord: any) => {
+            if (ord.status === "PAID" && Array.isArray(ord.items)) {
+              ord.items.forEach((item: any) => {
+                const prod = String(item.productId || "").toLowerCase();
+                const set = String(item.setId || "A");
+                if (["tgat", "tgat-full", "tgat1", "tgat2", "tgat3", "tgat23"].includes(prod)) {
+                  liveOwned.tgat = Array.from(new Set([...(liveOwned.tgat || []), set]));
+                } else if (prod.startsWith("tpat")) {
+                  liveOwned[prod] = Array.from(new Set([...(liveOwned[prod] || []), set]));
+                }
+              });
+            }
+          });
+          setOwnedSets((prev) => {
+            const merged = { ...prev };
+            Object.keys(liveOwned).forEach((key) => {
+              merged[key] = Array.from(new Set([...(merged[key] || []), ...liveOwned[key]]));
+            });
+            return merged;
+          });
+        }).catch(() => { /* ignore */ });
+      }
+
       // Build owned sets from purchases and localStorage
       const currentPurchases = readCurrentDemoPurchases();
       const owned: Record<string, string[]> = {};
       const otherOwned: Record<string, boolean> = { alevel: false, netsat: false };
 
       try {
-        const customOwned = localStorage.getItem("webb-demo-purchased-sets");
-        if (customOwned) {
-          const parsed = JSON.parse(customOwned);
+        const parsed = readPurchasedSets();
+        if (parsed) {
           Object.keys(parsed).forEach((key) => {
             if (Array.isArray(parsed[key])) {
               owned[key] = Array.from(new Set([...(owned[key] || []), ...parsed[key]]));
@@ -234,12 +278,6 @@ export default function WebBSubjectPurchaseFlow({
         if (id.includes("netsat")) otherOwned.netsat = true;
       });
 
-      // If user navigated specifically to buy targetSubject and chosenSet,
-      // it must not be marked as owned or disabled so they can purchase it
-      if (targetSubject && owned[targetSubject]) {
-        owned[targetSubject] = owned[targetSubject].filter((s) => s !== chosenSet);
-      }
-
       setOwnedSets(owned);
       setOwnedOther(otherOwned);
     }
@@ -253,16 +291,11 @@ export default function WebBSubjectPurchaseFlow({
           [targetSubject]: [chosenSet],
         }));
       }
-      try {
-        localStorage.removeItem("webb-intended-subject");
-      } catch {
-        /* ignore */
-      }
+      clearIntendedSubject();
     }
   }, [isExistingUser]);
 
   const isSetOwned = (subjectId: string, set: string) => {
-    if (subjectId === "tgat" && set === "A") return false;
     if (!isExistingUser) return false;
     return (ownedSets[subjectId] || []).includes(set);
   };
@@ -290,7 +323,7 @@ export default function WebBSubjectPurchaseFlow({
     if (wasSelected) setSelectedSets((sets) => ({ ...sets, [subjectId]: [] }));
   };
 
-  const tgatCount = selectedSets["tgat"]?.length || 0;
+  const tgatCount = (selectedSets["tgat"]?.length || 0) + selectedComponentOffers.length;
   const tpat1Count = selectedSets["tpat1"]?.length || 0;
   const tpat2Count = selectedSets["tpat2"]?.length || 0;
   const tpat3Count = selectedSets["tpat3"]?.length || 0;
@@ -300,13 +333,19 @@ export default function WebBSubjectPurchaseFlow({
 
   const tpatTotalCount = tpat1Count + tpat2Count + tpat3Count + tpat4Count;
   const totalItems = tgatCount + tpatTotalCount + alevelCount + netsatCount;
-  const totalPrice = tgatCount * tgatSetPrice + tpat1Count * getProductPrice("tpat1") + tpat2Count * getProductPrice("tpat2") + tpat3Count * getProductPrice("tpat3") + tpat4Count * getProductPrice("tpat4") + (alevelCount + netsatCount) * 179;
-  const selectedOrderItems = Object.entries(selectedSets).flatMap(([subjectId, sets]) =>
-    subjectId === "tgat"
-      ? sets.filter((examSet) => getExamPlan("tgat-full", examSet).hasSuppliedExam).map((examSet) => ({ productId: "tgat-full", examSet, baseAmount: tgatSetPrice, amount: tgatSetPrice }))
-      : [],
-  );
-  const selectedSubjectCount = selectedSubjects.length + alevelCount + netsatCount;
+  const selectedOrderItems = [
+    ...(selectedSets.tgat || []).map((examSet) => {
+      const state = getCatalogOfferState("tgat-full", examSet);
+      return state.readiness.purchasable && state.offer ? { productId: "tgat-full", offerId: state.offer.id, examSetId: state.examSetId, catalogSetId: state.catalogSetId, examSet, baseAmount: state.offer.price, amount: state.offer.price } : null;
+    }),
+    ...selectedComponentOffers.map(({ productId, examSet }) => {
+      const state = getCatalogOfferState(productId, examSet);
+      return state.readiness.purchasable && state.offer ? { productId, offerId: state.offer.id, examSetId: state.examSetId, catalogSetId: state.catalogSetId, examSet, baseAmount: state.offer.price, amount: state.offer.price } : null;
+    }),
+  ].filter((item): item is { productId: string; offerId: string; examSetId: string | undefined; catalogSetId: string | undefined; examSet: string; baseAmount: number; amount: number } => item !== null);
+  const tgatTotalPrice = selectedOrderItems.reduce((total, item) => total + item.amount, 0);
+  const totalPrice = tgatTotalPrice + tpat1Count * getProductPrice("tpat1") + tpat2Count * getProductPrice("tpat2") + tpat3Count * getProductPrice("tpat3") + tpat4Count * getProductPrice("tpat4") + (alevelCount + netsatCount) * 179;
+  const selectedSubjectCount = (tgatCount > 0 ? 1 : 0) + alevelCount + netsatCount;
   const selectedTpatSubjects = [
     { id: "tpat1", title: "TPAT1 ความถนัดแพทย์" },
     { id: "tpat2", title: "TPAT2 ความถนัดศิลปกรรมศาสตร์" },
@@ -343,32 +382,8 @@ export default function WebBSubjectPurchaseFlow({
     );
   }
 
-  function renderSetButtons(subjectId: string) {
-    return (
-      <div className="wb-pick-pills">
-        {["A"].map((set) => {
-          const available = subjectId === "tgat" && tgatAvailable && getExamPlan("tgat-full", set).hasSuppliedExam;
-          const owned = available && isSetOwned(subjectId, set);
-          const selected = (selectedSets[subjectId] || []).includes(set);
-          return (
-            <button
-              type="button"
-              key={set}
-              disabled={owned || !available}
-              title={owned ? "คุณมีสิทธิ์ในชุดนี้แล้ว ไม่สามารถซื้อซ้ำได้" : !available ? "ยังไม่มีไฟล์ข้อสอบชุดนี้" : undefined}
-              className={`wb-pick-pill${selected ? " is-on" : ""}${owned ? " is-owned" : ""}${!available ? " is-unavailable" : ""}`}
-              onClick={() => toggleSet(subjectId, set)}
-            >
-              ชุด {set}{owned && <small> (มีสิทธิ์แล้ว)</small>}{!available && <small> (ยังไม่เปิดให้บริการ)</small>}
-            </button>
-          );
-        })}
-      </div>
-    );
-  }
-
   function renderExamBlock(id: string, title: string, nested = false, detail = "") {
-    const available = id === "tgat" && tgatAvailable && getExamPlan("tgat-full", "A").hasSuppliedExam;
+    const available = id === "tgat" && tgatOffers.some((item) => item.readiness.purchasable);
     const selected = available && selectedSubjects.includes(id);
     const sets = selectedSets[id] || [];
     const block = (
@@ -395,10 +410,36 @@ export default function WebBSubjectPurchaseFlow({
           </div>
           <b className="wb-pick-price">{available ? (sets.length > 0 ? `${sets.length * tgatSetPrice} บาท` : `${tgatSetPrice} บาท/ชุด`) : ""}</b>
         </div>
-        {selected && <>
+        {id === "tgat" && <>
           <hr className="wb-pick-divider" />
-          <p className="wb-pick-hint">เลือกชุดข้อสอบ <span>(มีไฟล์พร้อมสอบเฉพาะชุด A)</span></p>
-          {renderSetButtons(id)}
+          <p className="wb-pick-hint">เลือก Offer และชุดข้อสอบที่เปิดขายได้</p>
+          <div className="grid gap-3">
+            {tgatOffers.map(({ offer, productId, examSet, examSetId, readiness }) => {
+              const selectedOffer = productId === "tgat-full"
+                ? (selectedSets.tgat || []).includes(examSet)
+                : selectedComponentOffers.some((item) => item.productId === productId && item.examSet === examSet);
+              const description = offer.parts.length ? `ครอบคลุม: ${offer.parts.join(" · ")}` : "ยังไม่ได้กำหนด Part ที่ครอบคลุม";
+              return <button
+                type="button"
+                key={`${examSetId}:${offer.id}`}
+                disabled={!readiness.purchasable}
+                aria-pressed={selectedOffer}
+                title={readiness.purchasable ? undefined : readiness.reasons.join(" · ")}
+                className={`rounded-xl border px-4 py-3 text-left transition-colors ${selectedOffer ? "border-indigo-500 bg-indigo-50" : "border-slate-200 bg-white"} ${!readiness.purchasable ? "cursor-not-allowed opacity-75" : "hover:border-indigo-300"}`}
+                onClick={() => {
+                  if (!readiness.purchasable) return;
+                  if (productId === "tgat-full") toggleSet("tgat", examSet);
+                  else setSelectedComponentOffers((current) => selectedOffer
+                    ? current.filter((item) => item.productId !== productId || item.examSet !== examSet)
+                    : [...current, { productId, examSet }]);
+                }}
+              >
+                <span className="flex items-center justify-between gap-3"><strong>{offer.name}</strong><b>{offer.price} บาท</b></span>
+                <span className="mt-1 block text-sm text-slate-600">ชุด {examSet} · {description}</span>
+                {!readiness.purchasable && <span className="mt-1 block text-xs text-amber-800">ยังไม่พร้อมขาย: {readiness.reasons.join(" · ")}</span>}
+              </button>;
+            })}
+          </div>
         </>}
       </>
     );
@@ -435,21 +476,11 @@ export default function WebBSubjectPurchaseFlow({
       safeWrite(DEMO_AUTH_KEY, true);
       window.dispatchEvent(new Event("webb-demo-auth-updated"));
     }
-    return {
-      username: account.username,
-      citizenId: account.citizenId,
-      firstName: account.firstName,
-      lastName: account.lastName,
-      phone: account.phone,
-      email: account.email,
-      province: account.province,
-      school: account.school,
-      education: account.education,
-    };
+    return checkoutProfileSnapshot(account);
   }
 
-  function openPaymentModal() {
-    if (!tgatAvailable || selectedOrderItems.length === 0 || !isDemoSalesOpen()) {
+  async function openPaymentModal() {
+    if (selectedOrderItems.length === 0) {
       setNotice("ชุดข้อสอบนี้ปิดขายหรือไม่มีรายการที่พร้อมซื้อแล้ว กรุณาตรวจสอบรายการอีกครั้ง");
       return;
     }
@@ -463,8 +494,10 @@ export default function WebBSubjectPurchaseFlow({
       ? `DO-${new Date().getFullYear() + 543}-${String(Date.now()).slice(-6)}`
       : checkoutRef;
     const expiresAt = Date.now() + (59 * 60 + 24) * 1000;
-    const order = createDemoOrder({
+    try {
+    const order = await createDemoOrder({
       ref: orderRef,
+      ...(existingRef?.status === "รอชำระ" && existingRef.id ? { id: existingRef.id } : {}),
       profileSnapshot,
       items: selectedOrderItems,
       amount: totalPrice,
@@ -477,40 +510,55 @@ export default function WebBSubjectPurchaseFlow({
     setPaymentDeadline(order.expiresAt);
     setPaymentSecondsRemaining(Math.max(0, Math.ceil((order.expiresAt - Date.now()) / 1000)));
     setShowPaymentQR(true);
+    } catch {
+      setNotice("ไม่สามารถบันทึกคำสั่งซื้อได้ กรุณาลองอีกครั้ง");
+    }
   }
 
-  function handleCompletePayment() {
+  async function handleCompletePayment() {
     if (paymentDeadline === null || Date.now() >= paymentDeadline || paymentSecondsRemaining === null || paymentSecondsRemaining <= 0) return;
-    if (!tgatAvailable || !isDemoSalesOpen()) {
+    if (selectedOrderItems.length === 0) {
       setShowPaymentQR(false);
       setNotice("ชุดข้อสอบนี้ปิดขายแล้ว กรุณาตรวจสอบรายการอีกครั้ง");
       return;
     }
-    const completed = setDemoOrderStatus(checkoutRef, "สำเร็จ");
-    if (!completed) return;
+    const completed = await setDemoOrderStatus(checkoutRef, "สำเร็จ").catch(() => null);
+    if (!completed) { setNotice("ไม่สามารถบันทึกสถานะชำระเงินได้ กรุณาลองอีกครั้ง"); return; }
     setShowPaymentQR(false);
     try {
       const nextOwned = { ...ownedSets };
       selectedOrderItems.forEach(({ examSet }) => {
         if (examSet) nextOwned.tgat = Array.from(new Set([...(nextOwned.tgat || []), examSet]));
       });
-      localStorage.setItem("webb-demo-purchased-sets", JSON.stringify({ ...nextOwned, ...ownedOther }));
+      savePurchasedSets({ ...nextOwned, ...ownedOther });
       setOwnedSets(nextOwned);
     } catch { /* The purchase record remains the source of truth. */ }
     const firstPurchase = readDemoPurchases().find((purchase) => purchase.orderRef === checkoutRef);
     if (!firstPurchase) return;
     const purchaseRow = { ...firstPurchase, ref: checkoutRef, amount: totalPrice, baseAmount: totalPrice };
-    localStorage.setItem("webb-demo-order", JSON.stringify({
+    saveOrderSummary({
       ref: checkoutRef,
       product: selectedOrderItems[0]?.productId || "tgat-full",
       amount: totalPrice,
       payment: completed.method,
       date: completed.paidAt,
       status: "ชำระเงินสำเร็จ (Demo)",
-    }));
+    });
     setCompletedOrder(purchaseRow);
     setSubStep(6);
     window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  async function handlePaymentTestOutcome(outcome: "สำเร็จ" | "ไม่สำเร็จ" | "ยกเลิก" | "หมดอายุ") {
+    if (outcome === "สำเร็จ") { await handleCompletePayment(); return; }
+    const status = outcome === "ไม่สำเร็จ" ? "ไม่สำเร็จ" : outcome === "ยกเลิก" ? "ยกเลิก" : "หมดอายุ";
+    const updated = await setDemoOrderStatus(checkoutRef, status).catch(() => null);
+    if (!updated) { setNotice("ไม่สามารถบันทึกสถานะชำระเงินได้ กรุณาลองอีกครั้ง"); return; }
+    setShowPaymentQR(false);
+    setPaymentDeadline(null);
+    setPaymentSecondsRemaining(null);
+    setSubStep(6);
+    setNotice(`ทดสอบผลชำระเงิน: ${outcome} (Demo)`);
   }
 
   function downloadDemoQr() {
@@ -553,6 +601,44 @@ export default function WebBSubjectPurchaseFlow({
           homeHref="/webb"
           examHref="/webb/student?view=exam#exam-list"
         />
+      </div>
+    );
+  }
+
+  if (subStep === 6) {
+    return (
+      <div className="wb-pick-wrap">
+        <section className="wb-registration-step-extra" aria-labelledby="wb-payment-outcome-title">
+          <h1 id="wb-payment-outcome-title" className="wb-pick-title">ผลการชำระเงิน</h1>
+          <p className="wb-pick-notice" role="status" aria-live="polite">
+            {notice || "คำสั่งซื้อยังไม่สำเร็จ และยังไม่มีสิทธิ์สอบ"}
+          </p>
+          <p className="wb-registration-lead">หมายเลขคำสั่งซื้อ {checkoutRef}</p>
+          <div className="wb-registration-actions" style={{ display: "flex", gap: "16px", marginTop: "24px" }}>
+            <button
+              type="button"
+              className="wb-registration-back"
+              onClick={() => {
+                setNotice("");
+                setSubStep(5);
+                onProgressChange?.(100);
+              }}
+            >
+              กลับไปตรวจสอบและชำระใหม่
+            </button>
+            <button
+              type="button"
+              className="wb-registration-next"
+              onClick={() => {
+                setNotice("");
+                setSubStep(3);
+                onProgressChange?.(75);
+              }}
+            >
+              กลับไปเลือกชุดข้อสอบ
+            </button>
+          </div>
+        </section>
       </div>
     );
   }
@@ -707,7 +793,7 @@ export default function WebBSubjectPurchaseFlow({
                 <div className="wb-review-line" style={{ marginBottom: "20px" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
                     <strong style={{ fontSize: "15px" }}>TGAT ความถนัดทั่วไป</strong>
-                    <span style={{ fontSize: "15px", fontWeight: 700 }}>{tgatCount * tgatSetPrice} บาท</span>
+                    <span style={{ fontSize: "15px", fontWeight: 700 }}>{tgatTotalPrice} บาท</span>
                   </div>
                   <div style={{ fontSize: "12px", color: "#666", marginBottom: "8px" }}>⏱ 180 นาที 📝 200 ข้อ</div>
                   <button type="button" className="wb-review-detail-toggle" aria-expanded={isReviewExpanded("tgat")} onClick={() => toggleReview("tgat")}>
@@ -779,7 +865,10 @@ export default function WebBSubjectPurchaseFlow({
           </div>
 
           <p style={{ textAlign: "center", fontSize: "12px", color: "#666", marginTop: "24px" }}>
-            🔒 ข้อมูลของคุณถูกจัดเก็บอย่างปลอดภัย ชำระผ่าน QR Promptpay
+            🔒 ข้อมูลของคุณถูกจัดเก็บอย่างปลอดภัย · การชำระเงินถือว่าท่านยอมรับ{" "}
+            <Link href="/webb/policies/terms" target="_blank" style={{ textDecoration: "underline", color: "#444" }}>ข้อกำหนด</Link>,{" "}
+            <Link href="/webb/policies/privacy" target="_blank" style={{ textDecoration: "underline", color: "#444" }}>นโยบายความเป็นส่วนตัว</Link> และ{" "}
+            <Link href="/webb/policies/refund" target="_blank" style={{ textDecoration: "underline", color: "#444" }}>นโยบายการยกเลิกและคืนเงิน</Link>
           </p>
 
           <div className="wb-registration-actions" style={{ display: "flex", gap: "16px", marginTop: "24px" }}>
@@ -835,9 +924,14 @@ export default function WebBSubjectPurchaseFlow({
           remainingSeconds={paymentSecondsRemaining ?? 59 * 60 + 24}
           onClose={() => setShowPaymentQR(false)}
           onDownload={downloadDemoQr}
-          onSimulatePaid={handleCompletePayment}
+          onTestOutcome={handlePaymentTestOutcome}
         />
       )}
     </div>
   );
+}
+
+export default function WebBSubjectPurchaseFlow(props: WebBSubjectPurchaseFlowProps) {
+  if (isLiveWebbApi()) return <LivePublicCatalog {...props} />;
+  return <WebBSubjectPurchaseFlowMock {...props} />;
 }

@@ -8,16 +8,17 @@ declare module "next-auth" {
       role: string;
       role_id: number | string;
       siteKey: string;
+      authIssuedAt?: number | null;
     } & DefaultSession["user"];
     accessToken?: string;
     error?: string;
-    refreshToken?: string;
   }
 
   interface User extends DefaultUser {
     role: string;
     role_id: number | string;
     siteKey: string;
+    authIssuedAt?: number | null;
   }
 }
 
@@ -27,8 +28,8 @@ declare module "next-auth/jwt" {
     role_id: number | string;
     id: string;
     siteKey: string;
+    authIssuedAt?: number;
     accessToken?: string;
-    refreshToken?: string;
     accessTokenExpires?: number;
     error?: string;
   }

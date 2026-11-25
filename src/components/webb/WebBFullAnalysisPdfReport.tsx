@@ -1,19 +1,23 @@
 "use client";
 
 import React from "react";
+import { LuArrowRight } from "react-icons/lu";
 import WebBModalPortal from "./WebBModalPortal";
 import {
   examPartReports,
-  maskCitizenId,
   TGAT1_SPEAKING_QUESTIONS,
   TGAT1_READING_QUESTIONS,
   TGAT3_SKILL1_QUESTIONS,
   TGAT3_SKILL2_QUESTIONS,
   TGAT3_SKILL3_QUESTIONS,
   TGAT3_SKILL4_QUESTIONS,
-  getSubResultQuestions,
   type QuestionResult,
-} from "./WebBStudentArea";
+} from "./student/student-fixtures";
+import { maskCitizenId, getSubResultQuestions } from "./student/result-model";
+import { StudentResultOverview } from "./student/StudentResultOverview";
+import { countTgat3ResultQuestions, formatResultAnswer, isTgat3ResultPart, RESULT_PART_COLORS, type ResultCategoryScore } from "./student/result-types";
+import { isLiveWebbApi } from "./webb-client-api";
+import { selectStudentResultRows } from "./student/student-results-state";
 
 export type StudentPdfInfo = {
   name: string;
@@ -26,50 +30,223 @@ export type StudentPdfInfo = {
   studentCode?: string;
 };
 
+export type AnalysisPdfPart = {
+  id: string;
+  name: string;
+  score: number;
+  maxScore: number;
+  color: string;
+  desc?: string;
+  questions?: Array<{
+    questionIndex: number;
+    questionNumber: string;
+    answer: string;
+    earned: number;
+    maximum: number;
+    correct: boolean;
+  }>;
+};
+
+export type WebBFullAnalysisPdfReportProps = {
+  student: StudentPdfInfo;
+  displayScore?: number;
+  maxScore?: number;
+  subjectTitle?: string;
+  setName?: string;
+  totalQuestions?: number;
+  durationMinutes?: number;
+  choiceType?: string;
+  examDateText?: string;
+  timeSpentText?: string;
+  rankPosition?: number | null;
+  rankTotal?: number | null;
+  parts?: AnalysisPdfPart[];
+  liveResult?: any;
+  isPreview?: boolean;
+  onClose?: () => void;
+};
+
+function ReportCheckIcon() {
+  return <svg width="18" height="18" viewBox="0 0 18 18" fill="none" aria-hidden="true">
+    <rect width="18" height="18" rx="4" fill="#22c55e" />
+    <path d="M5 9.2L7.6 11.8L13 6.4" stroke="white" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>;
+}
+
+function ReportCrossIcon() {
+  return <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+    <path d="M4 4L12 12M12 4L4 12" stroke="#ef4444" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>;
+}
+
 export default function WebBFullAnalysisPdfReport({
   student,
   displayScore = 60.7,
-}: {
-  student: StudentPdfInfo;
-  displayScore?: number;
-  onClose?: () => void;
-}) {
-  const roundedScore = displayScore.toFixed(1);
+  maxScore,
+  subjectTitle,
+  setName,
+  totalQuestions,
+  durationMinutes,
+  choiceType,
+  examDateText,
+  timeSpentText,
+  rankPosition,
+  rankTotal,
+  parts,
+  liveResult,
+  isPreview = false,
+}: WebBFullAnalysisPdfReportProps) {
+  const allowDemoReportData = !isLiveWebbApi();
+  const resolvedSubjectTitle = subjectTitle || liveResult?.purchase?.subjectTitle || (allowDemoReportData ? "TGAT ความถนัดทั่วไป" : "—");
+  const resolvedSetName = setName || liveResult?.purchase?.setName || (allowDemoReportData ? "A" : "—");
+  const resolvedTotalQuestions = totalQuestions ?? liveResult?.examStats?.totalQuestions ?? (allowDemoReportData ? 200 : null);
+  const resolvedDurationMinutes = durationMinutes ?? liveResult?.examStats?.durationMinutes ?? (allowDemoReportData ? 180 : null);
+  const resolvedChoiceType = choiceType || liveResult?.examStats?.choiceType || (allowDemoReportData ? "ปรนัย 4-5 ตัวเลือก" : "—");
+  const resolvedMaxScore = maxScore || liveResult?.maxScore || (allowDemoReportData ? 100 : 0);
+  const resolvedExamDate = examDateText || "—";
+  const resolvedTimeSpent = timeSpentText || liveResult?.attempt?.timeSpentText || "—";
+  const resolvedRankPos = rankPosition ?? liveResult?.rankPosition;
+  const resolvedRankTotal = rankTotal ?? liveResult?.rankTotal;
+  const numericScore = displayScore ?? (allowDemoReportData ? 60.7 : 0);
+  const roundedScore = numericScore.toFixed(1);
 
-  // TGAT1 questions 1-60 directly from mock data
-  const tgat1Q1to30 = TGAT1_SPEAKING_QUESTIONS.map((q) => ({
+  const isSinglePart = resolvedSubjectTitle.toLowerCase().includes("tgat1") || (parts && parts.length === 1);
+  const liveParts = Array.isArray(liveResult?.parts) ? liveResult.parts : [];
+  const reportParts = parts ?? liveParts.map((part: any, index: number) => ({
+    id: part.partId,
+    name: part.title,
+    score: part.score,
+    maxScore: part.maxScore,
+    color: RESULT_PART_COLORS[index % RESULT_PART_COLORS.length],
+  }));
+  const livePartSections = liveParts.flatMap((part: any) => {
+    const questions = Array.isArray(part.questions) ? part.questions : [];
+    const categories = Array.isArray(part.categories) ? part.categories : [];
+    const categoryGroups = categories.map((category: any) => ({
+      categoryId: category.categoryId,
+      categoryTitle: category.title,
+      questions: questions.filter((question: any) => question.categoryId === category.categoryId),
+    })).filter((group: any) => group.questions.length > 0);
+    const categorizedIds = new Set(categoryGroups.map((group: any) => group.categoryId));
+    const uncategorized = questions.filter((question: any) => !categorizedIds.has(question.categoryId));
+    if (uncategorized.length > 0) categoryGroups.push({ categoryId: "__uncategorized", categoryTitle: "ไม่ระบุหมวด", questions: uncategorized });
+    if (categoryGroups.length === 0) categoryGroups.push({ categoryId: "__uncategorized", categoryTitle: "ไม่ระบุหมวด", questions });
+
+    const sections = [{ part, groups: categoryGroups, isAnalysis: false }];
+    if (categoryGroups.length > 1) sections.push({ part, groups: [], isAnalysis: true });
+    return sections;
+  });
+  const totalPages = allowDemoReportData && !isSinglePart ? 4 : 2;
+
+  // TGAT1 questions 1-60 directly from mock data as fallback
+  const tgat1Q1to30 = allowDemoReportData ? TGAT1_SPEAKING_QUESTIONS.map((q) => ({
     no: q.no,
     ans: q.ans,
     correct: q.correct,
     score: q.score,
-  }));
-  const tgat1Q31to60 = TGAT1_READING_QUESTIONS.map((q, idx) => ({
+  })) : [];
+  const tgat1Q31to60 = allowDemoReportData ? TGAT1_READING_QUESTIONS.map((q, idx) => ({
     no: idx + 31,
     ans: q.ans,
     correct: q.correct,
     score: q.score,
-  }));
+  })) : [];
   const tgat1AllQuestions = [...tgat1Q1to30, ...tgat1Q31to60];
 
+  const hasRealQuestions = Array.isArray(liveResult?.parts?.[0]?.questions) && liveResult.parts[0].questions.length > 0;
+  const persistedQuestions = hasRealQuestions
+    ? liveResult.parts[0].questions.map((q: any) => ({
+        no: Number(q.questionNumber || q.questionIndex + 1),
+        ans: formatResultAnswer(q.answer) ?? "—",
+        correct: Boolean(q.correct),
+        score: typeof q.earned === "number" ? q.earned : (q.correct ? 1 : 0),
+      }))
+    : undefined;
+  const realQuestionsList = selectStudentResultRows(isLiveWebbApi(), persistedQuestions, tgat1AllQuestions);
+
   // TGAT2 questions 1-80 directly from getSubResultQuestions
-  const tgat2Part = examPartReports.tgat2;
+  const tgat2Part = allowDemoReportData ? examPartReports.tgat2 : null;
   const tgat2AllQuestions: QuestionResult[] = [];
-  tgat2Part.skills.forEach((skill, idx) => {
-    const skillQuestions = getSubResultQuestions("tgat2", skill.name, idx, skill);
-    tgat2AllQuestions.push(...skillQuestions);
-  });
+  tgat2Part?.skills.forEach((skill, idx) => {
+      const skillQuestions = getSubResultQuestions("tgat2", skill.name, idx, skill);
+      tgat2AllQuestions.push(...skillQuestions);
+    });
 
   // TGAT3 questions 1-60 directly from TGAT3 mock question lists
-  const tgat3AllQuestions: QuestionResult[] = [
+  const tgat3AllQuestions: QuestionResult[] = allowDemoReportData ? [
     ...TGAT3_SKILL1_QUESTIONS,
     ...TGAT3_SKILL2_QUESTIONS,
     ...TGAT3_SKILL3_QUESTIONS,
     ...TGAT3_SKILL4_QUESTIONS,
-  ];
+  ] : [];
+
+  const firstPart = parts?.[0] || (liveResult?.parts?.[0] ? {
+    id: liveResult.parts[0].partId,
+    name: liveResult.parts[0].title,
+    score: liveResult.parts[0].score,
+    maxScore: liveResult.parts[0].maxScore,
+    color: "#006ab5",
+    desc: liveResult.parts[0].title,
+  } : undefined);
+
+  const firstPartScoreText = typeof firstPart?.score === "number"
+    ? firstPart.score.toFixed(1)
+    : roundedScore;
+  const firstPartMaxScore = firstPart?.maxScore || resolvedMaxScore;
+
+  const correctQuestionsCount = realQuestionsList.filter((q) => q.correct).length;
+  const wrongQuestionsCount = realQuestionsList.length - correctQuestionsCount;
+
+  const speakingList = realQuestionsList.slice(0, 30);
+  const readingList = realQuestionsList.slice(30, 60);
+  const speakingCorrect = speakingList.filter((q) => q.correct).length;
+  const speakingEarned = speakingList.reduce((sum, q) => sum + (typeof q.score === "number" ? q.score : 0), 0);
+  const readingCorrect = readingList.filter((q) => q.correct).length;
+  const readingEarned = readingList.reduce((sum, q) => sum + (typeof q.score === "number" ? q.score : 0), 0);
 
   return (
     <WebBModalPortal lockScroll={false}>
-      <div id="wb-print-container" aria-hidden="true">
+      <div id="wb-print-container" className={isLiveWebbApi() ? "wb-live-print-report" : undefined} aria-hidden="true">
+        {isLiveWebbApi() && (
+          <section className="wb-print-sheet wb-report-sheet wb-report-overview-sheet" id="wb-print-page-1">
+            <StudentResultOverview
+              student={{ name: student.name || "—", citizenId: student.citizenId }}
+              subjectTitle={resolvedSubjectTitle}
+              subtitle={isPreview ? `ทดลองตรวจข้อสอบ · ${resolvedSubjectTitle}` : undefined}
+              setName={resolvedSetName}
+              totalQuestions={resolvedTotalQuestions ?? undefined}
+              durationMinutes={resolvedDurationMinutes ?? undefined}
+              choiceType={resolvedChoiceType}
+              examDateText={resolvedExamDate}
+              timeSpentText={resolvedTimeSpent}
+              displayScore={numericScore}
+              maxScore={resolvedMaxScore}
+              rankPlaceText={resolvedRankPos && resolvedRankTotal ? `${resolvedRankPos}/${resolvedRankTotal}` : "—"}
+              rankNote={isPreview ? "ผลจาก Preview ไม่ถูกนำไปจัดอันดับ" : undefined}
+              rankAction={!isPreview && typeof liveResult?.id === "string" && (
+                <a href={`/webb/ranking?result=${encodeURIComponent(liveResult.id)}`}>
+                  🏆 จัดคะแนนอันดับ <LuArrowRight aria-hidden="true" />
+                </a>
+              )}
+              parts={reportParts}
+              partAction={(part) => {
+                const index = livePartSections.findIndex(({ part: pagePart }: { part: { partId: string } }) => pagePart.partId === part.id);
+                return index >= 0 && (
+                  <a href={`#wb-print-page-${index + 2}`} style={{ background: part.color }}>
+                    ดูรายละเอียดรายข้อ
+                  </a>
+                );
+              }}
+              printBrandSession={!isPreview}
+            />
+            <footer className="wb-report-footer">
+              <span>{resolvedSubjectTitle} · รายงานผลสอบฉบับสมบูรณ์</span>
+            </footer>
+          </section>
+        )}
+
+        {!isLiveWebbApi() && (
+        <>
         {/* ========================================================================= */}
         {/* PAGE 1: ข้อมูลทั้งหมดจากหน้า view=detail (ภาพรวมและผลการสอบฉบับสมบูรณ์)     */}
         {/* ========================================================================= */}
@@ -79,33 +256,33 @@ export default function WebBFullAnalysisPdfReport({
             <div className="wb-print-brand">
               <div className="wb-print-logo-box">TGAT</div>
               <div>
-                <h1 className="wb-print-title">TGAT ความถนัดทั่วไป</h1>
-                <p className="wb-print-subtitle">THAI GENERAL APTITUDE TEST · รายการผลการสอบฉบับสมบูรณ์</p>
+                <h1 className="wb-print-title">{resolvedSubjectTitle}</h1>
+                <p className="wb-print-subtitle">{resolvedSubjectTitle} · รายการผลการสอบฉบับสมบูรณ์</p>
               </div>
             </div>
             <div className="wb-print-doc-meta">
-              <span className="wb-print-page-badge">หน้าที่ 1 จาก 4</span>
-              <p className="wb-print-ref">ชุดข้อสอบ A</p>
+              <span className="wb-print-page-badge">หน้าที่ 1 จาก {totalPages}</span>
+              <p className="wb-print-ref">ชุดข้อสอบ {resolvedSetName}</p>
             </div>
           </div>
 
-          {/* Exam Specs Bar (จาก Mockup view=detail) */}
+          {/* Exam Specs Bar */}
           <div className="wb-print-specs-bar">
             <div className="wb-print-spec-item">
               <span>ชุดข้อสอบ</span>
-              <strong>A</strong>
+              <strong>{resolvedSetName}</strong>
             </div>
             <div className="wb-print-spec-item">
               <span>จำนวนข้อสอบ</span>
-              <strong>200 ข้อ</strong>
+              <strong>{resolvedTotalQuestions} ข้อ</strong>
             </div>
             <div className="wb-print-spec-item">
               <span>ระยะเวลาสอบ</span>
-              <strong>180 นาที</strong>
+              <strong>{resolvedDurationMinutes} นาที</strong>
             </div>
             <div className="wb-print-spec-item">
               <span>ประเภทข้อสอบ</span>
-              <strong>ปรนัย 4-5 ตัวเลือก</strong>
+              <strong>{resolvedChoiceType}</strong>
             </div>
             <div className="wb-print-spec-item">
               <span>คะแนนเต็ม</span>
@@ -120,23 +297,23 @@ export default function WebBFullAnalysisPdfReport({
               <dl className="wb-print-dl">
                 <div>
                   <dt>ชื่อ-นามสกุล</dt>
-                  <dd><strong>{student.name || "สมชาย ศิริกุล"}</strong></dd>
+                <dd><strong>{student.name || (allowDemoReportData ? "สมชาย ศิริกุล" : "—")}</strong></dd>
                 </div>
                 <div>
                   <dt>เลขบัตรประชาชน</dt>
-                  <dd>{maskCitizenId(student.citizenId)}</dd>
+                <dd>{student.citizenId ? maskCitizenId(student.citizenId) : allowDemoReportData ? maskCitizenId() : "—"}</dd>
                 </div>
                 <div>
                   <dt>วันที่สอบ</dt>
-                  <dd>15 ก.ค. 2569</dd>
+                  <dd>{resolvedExamDate}</dd>
                 </div>
                 <div>
                   <dt>เวลาที่ใช้ทำข้อสอบ</dt>
-                  <dd>2 ชั่วโมง 41 นาที</dd>
+                  <dd>{resolvedTimeSpent}</dd>
                 </div>
                 <div>
                   <dt>ระดับชั้น / โรงเรียน</dt>
-                  <dd>{student.grade || "ม.6"} · {student.school || "โรงเรียนตัวอย่างวิทยา"} ({student.province || "ขอนแก่น"})</dd>
+                  <dd>{[student.grade, student.school].filter(Boolean).join(" · ") || (allowDemoReportData ? "ม.6 · โรงเรียนตัวอย่างวิทยา" : "—")}{student.province ? ` (${student.province})` : ""}</dd>
                 </div>
               </dl>
             </div>
@@ -151,7 +328,8 @@ export default function WebBFullAnalysisPdfReport({
                 <div className="wb-print-rank-placebox">
                   <span className="wb-print-label">ลำดับที่ของคุณ</span>
                   <div className="wb-print-rank-num">
-                    <strong>415</strong> <small>/ 2709 คน</small>
+                    <strong>{resolvedRankPos && resolvedRankTotal ? `${resolvedRankPos}` : "—"}</strong>
+                    {resolvedRankTotal ? <small>/ {resolvedRankTotal} คน</small> : null}
                   </div>
                   <small className="wb-print-rank-note">*คิดจากการสอบครั้งที่ 1 เท่านั้น</small>
                 </div>
@@ -162,13 +340,13 @@ export default function WebBFullAnalysisPdfReport({
           {/* Total Score Scale Bar */}
           <div className="wb-print-card wb-print-total-card">
             <div className="wb-print-total-head">
-              <span className="wb-print-total-title">TGAT ความถนัดทั่วไป รวม</span>
+              <span className="wb-print-total-title">{resolvedSubjectTitle} รวม</span>
               <strong className="wb-print-total-score">{roundedScore} / 100</strong>
             </div>
             <div className="wb-print-bar-bg" style={{ height: 12 }}>
               <div
                 className="wb-print-bar-fill"
-                style={{ width: `${Math.min(100, Math.max(0, displayScore))}%`, background: "#2563eb" }}
+                style={{ width: `${Math.min(100, Math.max(0, Number(roundedScore)))}%`, background: "#2563eb" }}
               />
             </div>
             <div className="wb-print-scale-labels">
@@ -178,52 +356,216 @@ export default function WebBFullAnalysisPdfReport({
             </div>
           </div>
 
-          {/* 3 Main Parts (TGAT1, TGAT2, TGAT3) from seededScores */}
+          {/* Parts breakdown: Dynamic if parts supplied, else fallback to 3 TGAT parts */}
           <div className="wb-print-card">
-            <h3 className="wb-print-section-title">คะแนนแยกตาม 3 วิชาหลัก (TGAT 1-2-3)</h3>
+            <h3 className="wb-print-section-title">คะแนนแยกตามวิชา/พาร์ท</h3>
             <div className="wb-print-parts-grid">
-              <div className="wb-print-part-box" style={{ borderLeftColor: "#006ab5" }}>
-                <div className="wb-print-part-title-row">
-                  <span className="wb-print-part-name" style={{ color: "#006ab5" }}>TGAT1 การสื่อสารภาษาอังกฤษ</span>
-                  <b>60.7/100</b>
-                </div>
-                <div className="wb-print-bar-bg">
-                  <div className="wb-print-bar-fill" style={{ width: "60.7%", background: "#006ab5" }} />
-                </div>
-                <small className="wb-print-part-desc">Speaking 31.7/50 · Reading 29/50</small>
-              </div>
+              {parts && parts.length > 0 ? (
+                parts.map((p) => {
+                  const pct = Math.min(100, Math.max(0, p.score));
+                  return (
+                    <div key={p.id} className="wb-print-part-box" style={{ borderLeftColor: p.color }}>
+                      <div className="wb-print-part-title-row">
+                        <span className="wb-print-part-name" style={{ color: p.color }}>{p.name}</span>
+                        <b>{p.score.toFixed(1)}/100</b>
+                      </div>
+                      <div className="wb-print-bar-bg">
+                        <div className="wb-print-bar-fill" style={{ width: `${pct}%`, background: p.color }} />
+                      </div>
+                      {p.desc && <small className="wb-print-part-desc">{p.desc}</small>}
+                    </div>
+                  );
+                })
+              ) : isLiveWebbApi() ? (
+                <p role="status">ไม่พบข้อมูลคะแนนแยกตามพาร์ท</p>
+              ) : (
+                <>
+                  <div className="wb-print-part-box" style={{ borderLeftColor: "#006ab5" }}>
+                    <div className="wb-print-part-title-row">
+                      <span className="wb-print-part-name" style={{ color: "#006ab5" }}>TGAT1 การสื่อสารภาษาอังกฤษ</span>
+                      <b>60.7/100</b>
+                    </div>
+                    <div className="wb-print-bar-bg">
+                      <div className="wb-print-bar-fill" style={{ width: "60.7%", background: "#006ab5" }} />
+                    </div>
+                    <small className="wb-print-part-desc">Speaking 31.7/50 · Reading 29/50</small>
+                  </div>
 
-              <div className="wb-print-part-box" style={{ borderLeftColor: "#ff6638" }}>
-                <div className="wb-print-part-title-row">
-                  <span className="wb-print-part-name" style={{ color: "#ff6638" }}>TGAT2 การคิดอย่างมีเหตุผล</span>
-                  <b>67.4/100</b>
-                </div>
-                <div className="wb-print-bar-bg">
-                  <div className="wb-print-bar-fill" style={{ width: "67.4%", background: "#ff6638" }} />
-                </div>
-                <small className="wb-print-part-desc">ภาษา 15/20 · ตัวเลข 14/20 · มิติสัมพันธ์ 14/20 · เหตุผล 13/20</small>
-              </div>
+                  <div className="wb-print-part-box" style={{ borderLeftColor: "#ff6638" }}>
+                    <div className="wb-print-part-title-row">
+                      <span className="wb-print-part-name" style={{ color: "#ff6638" }}>TGAT2 การคิดอย่างมีเหตุผล</span>
+                      <b>67.4/100</b>
+                    </div>
+                    <div className="wb-print-bar-bg">
+                      <div className="wb-print-bar-fill" style={{ width: "67.4%", background: "#ff6638" }} />
+                    </div>
+                    <small className="wb-print-part-desc">ภาษา 15/20 · ตัวเลข 14/20 · มิติสัมพันธ์ 14/20 · เหตุผล 13/20</small>
+                  </div>
 
-              <div className="wb-print-part-box" style={{ borderLeftColor: "#3b66ff" }}>
-                <div className="wb-print-part-title-row">
-                  <span className="wb-print-part-name" style={{ color: "#3b66ff" }}>TGAT3 สมรรถนะการทำงาน</span>
-                  <b>54.6/100</b>
-                </div>
-                <div className="wb-print-bar-bg">
-                  <div className="wb-print-bar-fill" style={{ width: "54.6%", background: "#3b66ff" }} />
-                </div>
-                <small className="wb-print-part-desc">นวัตกรรม 15.42/25 · ปัญหา 7.50/25 · อารมณ์ 15/25 · สังคม 16.67/25</small>
-              </div>
+                  <div className="wb-print-part-box" style={{ borderLeftColor: "#3b66ff" }}>
+                    <div className="wb-print-part-title-row">
+                      <span className="wb-print-part-name" style={{ color: "#3b66ff" }}>TGAT3 สมรรถนะการทำงาน</span>
+                      <b>54.6/100</b>
+                    </div>
+                    <div className="wb-print-bar-bg">
+                      <div className="wb-print-bar-fill" style={{ width: "54.6%", background: "#3b66ff" }} />
+                    </div>
+                    <small className="wb-print-part-desc">นวัตกรรม 15.42/25 · ปัญหา 7.50/25 · อารมณ์ 15/25 · สังคม 16.67/25</small>
+                  </div>
+                </>
+              )}
             </div>
           </div>
 
           {/* Footer */}
           <div className="wb-print-footer">
             <span>เอกสารรายงานผลคะแนนสอบจำลอง TCAS · Web B (Study Unith)</span>
-            <span>หน้าที่ 1 จาก 4 (ข้อมูลจากหน้า รายละเอียดผลสอบ view=detail)</span>
+            <span>หน้าที่ 1 จาก {totalPages} (ข้อมูลจากหน้า รายละเอียดผลสอบ view=detail)</span>
           </div>
         </section>
+        </>
+        )}
 
+        {isLiveWebbApi() && livePartSections.map(({ part, groups, isAnalysis }, index) => {
+          const questions = Array.isArray(part.questions) ? part.questions : [];
+          const isTgat3 = isTgat3ResultPart(part);
+          const tgat3Counts = isTgat3 ? countTgat3ResultQuestions(questions) : null;
+          const unansweredCount = isTgat3 ? 0 : questions.filter((question: any) => formatResultAnswer(question.answer) === undefined).length;
+          const correctCount = tgat3Counts?.correct ?? questions.filter((question: any) => question.correct).length;
+          const wrongCount = tgat3Counts?.wrong ?? Math.max(0, questions.length - correctCount - unansweredCount);
+          const partColor = reportParts.find((entry) => entry.id === part.partId)?.color || RESULT_PART_COLORS[0];
+          const partLabel = typeof part.partCode === "string" ? part.partCode : "";
+          const categories: ResultCategoryScore[] = Array.isArray(part.categories) ? part.categories : [];
+          const weighted = part.categoryScoring === true;
+          const analysisCategories = categories.map((category) => {
+            const rows = questions.filter((question: any) => question.categoryId === category.categoryId);
+            const earned = weighted ? category.score : rows.reduce((sum: number, question: any) => sum + Number(question.earned || 0), 0);
+            const maximum = weighted ? category.maxScore : rows.reduce((sum: number, question: any) => sum + Number(question.maximum || 0), 0);
+            return { id: category.categoryId, name: category.title, earned, maximum, pct: maximum > 0 ? earned / maximum * 100 : 0 };
+          }).filter((category) => category.maximum > 0);
+          const hasChart = !weighted || analysisCategories.length === 2 || analysisCategories.length === 4;
+          return (
+            <section className="wb-print-sheet wb-report-sheet wb-report-detail-sheet" id={`wb-print-page-${index + 2}`} key={`${part.partId}-${isAnalysis ? "analysis" : "questions"}`}>
+              <div className="wb-subresults-page">
+                <header className="wb-subresults-header" style={{ background: partColor }}>
+                  <div className="wb-subresults-header-info">
+                    {partLabel && <span className="wb-subresults-pill">{partLabel}</span>}
+                    <h1 className="wb-subresults-title">{part.title}</h1>
+                  </div>
+                  <div className="wb-subresults-header-score">
+                    <div className="wb-subresults-score-num"><strong>{Number(part.score || 0).toFixed(1)}</strong><span>/{part.maxScore || 100}</span></div>
+                    <div className="wb-subresults-meta-desktop">· ถูก {correctCount} · ผิด {wrongCount}{!isTgat3 && ` · ยังไม่ตอบ ${unansweredCount}`} / {questions.length} ข้อ</div>
+                  </div>
+                </header>
+
+                {groups.length > 0 && <div className={`wb-subresults-grid is-${groups.length}-skills`}>
+                  {groups.map((group: any) => {
+                    const groupQuestions = group.questions;
+                    const tgat3GroupCounts = isTgat3 ? countTgat3ResultQuestions(groupQuestions) : null;
+                    const fullCreditCount = groupQuestions.filter((question: any) => question.correct).length;
+                    const groupCorrect = tgat3GroupCounts?.correct ?? fullCreditCount;
+                    const groupWrong = tgat3GroupCounts?.wrong ?? groupQuestions.filter((question: any) => !question.correct && formatResultAnswer(question.answer) !== undefined).length;
+                    const category = weighted ? analysisCategories.find((entry) => entry.id === group.categoryId) : undefined;
+                    const groupEarned = category?.earned ?? groupQuestions.reduce((sum: number, question: any) => sum + Number(question.earned || 0), 0);
+                    const groupMaximum = category?.maximum ?? groupQuestions.reduce((sum: number, question: any) => sum + Number(question.maximum || 0), 0);
+                    const groupCountText = `${groupQuestions.length} ข้อ · ${weighted ? groupMaximum : groupMaximum.toFixed(0)} คะแนน`;
+                    const progress = category?.pct ?? (groupQuestions.length ? fullCreditCount / groupQuestions.length * 100 : 0);
+                    return <div className="wb-subresults-card is-open" key={`${group.categoryId}-${group.categoryTitle}`}>
+                      <div className="wb-subresults-card-header">
+                        <div className="wb-subresults-card-title-row">
+                          <h3 className="wb-subresults-card-name">{group.categoryTitle}</h3>
+                          <span className="wb-subresults-count-text wb-count-desktop-2skills">{groupCountText}</span>
+                        </div>
+                        <div className="wb-subresults-count-row"><span className="wb-subresults-count-text">{groupCountText}</span></div>
+                        <div className="wb-subresults-card-sub-row">
+                          <div className="wb-subresults-skill-badges">
+                            <span className="wb-subresults-badge-correct"><ReportCheckIcon /><span>ถูก {groupCorrect}</span></span>
+                            <span className="wb-subresults-dot">·</span>
+                            <span className="wb-subresults-badge-wrong"><ReportCrossIcon /><span>ผิด {groupWrong}</span></span>
+                          </div>
+                          <div className="wb-subresults-card-score"><strong>{groupEarned.toFixed(1)}</strong><span>/{groupMaximum.toFixed(1)}</span></div>
+                        </div>
+                        <div className="wb-subresults-progress-bar"><div className="wb-subresults-progress-fill" style={{ width: `${progress}%`, background: `linear-gradient(90deg, ${partColor} 0%, #38bdf8 100%)` }} /></div>
+                      </div>
+                      <div className="wb-subresults-table-wrap is-open">
+                        <table className="wb-subresults-table">
+                          <thead><tr><th>ข้อ</th><th>คำตอบ</th><th>ผล</th><th>{weighted ? "คะแนนดิบ" : "คะแนน"}</th></tr></thead>
+                          <tbody>{group.questions.map((question: any, questionIndex: number) => {
+                            const earned = Number(question.earned || 0);
+                            const maximum = Number(question.maximum || 0);
+                            const scoreClass = earned === 0 ? "is-wrong-score" : earned < maximum ? "is-amber-score" : "is-correct-score";
+                            return <tr key={`${question.questionNumber}-${questionIndex}`}>
+                              <td className="wb-col-no">{question.questionNumber}</td>
+                              <td className="wb-col-ans">{formatResultAnswer(question.answer) ?? "ไม่ได้ตอบ"}</td>
+                              <td className="wb-col-result">{question.correct ? <ReportCheckIcon /> : earned > 0 ? <span className="wb-badge-partial" role="img" aria-label="ถูกบางส่วน">ถูก<br />บางส่วน</span> : <ReportCrossIcon />}</td>
+                              <td className={`wb-col-score ${scoreClass}`}><div className="wb-score-val">{earned.toFixed(2)} / {maximum.toFixed(2)}</div></td>
+                            </tr>;
+                          })}</tbody>
+                        </table>
+                      </div>
+                    </div>;
+                  })}
+                </div>}
+                {questions.length === 0 && <p>ไม่มีข้อมูลคำตอบรายข้อ</p>}
+
+                {isAnalysis && <section className="wb-subresults-radar-section">
+                  <div className="wb-subresults-radar-header">
+                    <h2>โปรไฟล์ความถนัดโดยรวม (Competency Radar)</h2>
+                    <p>เทียบสัดส่วน % ของคะแนนแต่ละพาร์ทย่อย</p>
+                  </div>
+                  <div className={`wb-subresults-radar-layout${hasChart ? "" : " is-list-only"}`}>
+                    {hasChart && <div className="wb-subresults-radar-chart-box">
+                      {analysisCategories.length === 2 ? <div className="wb-subresults-vertical-axis">
+                        <div className="wb-axis-point-top"><span className="wb-axis-label">{analysisCategories[0].name}</span><strong className="wb-axis-val">{analysisCategories[0].earned.toFixed(1)}</strong></div>
+                        <div className="wb-axis-line-container"><svg width="24" height="110" viewBox="0 0 24 110" fill="none" aria-hidden="true">
+                          <line x1="12" y1="12" x2="12" y2="98" stroke={partColor} strokeWidth="2.5" />
+                          <circle cx="12" cy="12" r="5" fill={partColor} /><circle cx="12" cy="98" r="5" fill={partColor} />
+                        </svg></div>
+                        <div className="wb-axis-point-bottom"><span className="wb-axis-label">{analysisCategories[1].name}</span><strong className="wb-axis-val">{analysisCategories[1].earned.toFixed(1)}</strong></div>
+                      </div> : (() => {
+                        const scores = [0, 1, 2, 3].map((position) => analysisCategories[position]?.pct ?? 0);
+                        const points = [
+                          [230, Math.round(135 - scores[0] / 100 * 95)],
+                          [Math.round(230 + scores[1] / 100 * 120), 135],
+                          [230, Math.round(135 + scores[2] / 100 * 95)],
+                          [Math.round(230 - scores[3] / 100 * 120), 135],
+                        ];
+                        return <div className="wb-subresults-radar-svg-wrap"><svg viewBox="0 0 460 280" role="img" aria-label="กราฟโปรไฟล์ความถนัด">
+                          <g className="wb-radar-grid">
+                            <polygon points="230,40 350,135 230,230 110,135" /><polygon points="230,70 310,135 230,200 150,135" /><polygon points="230,100 270,135 230,170 190,135" />
+                            <line x1="230" y1="40" x2="230" y2="230" /><line x1="110" y1="135" x2="350" y2="135" />
+                          </g>
+                          <polygon className="wb-radar-area" points={points.map(([x, y]) => `${x},${y}`).join(" ")} style={{ stroke: partColor, fill: `${partColor}20` }} />
+                          {points.map(([x, y], pointIndex) => <circle key={pointIndex} cx={x} cy={y} r="5" style={{ fill: partColor }} />)}
+                          <text x="230" y="18" textAnchor="middle" fontWeight="600">{analysisCategories[0]?.name}</text>
+                          <text x="230" y="32" textAnchor="middle" fontWeight="700">{analysisCategories[0]?.earned.toFixed(1)}</text>
+                          <text x="360" y="130" textAnchor="start" fontWeight="600">{analysisCategories[1]?.name}</text>
+                          <text x="360" y="145" textAnchor="start" fontWeight="700">{analysisCategories[1]?.earned.toFixed(1)}</text>
+                          <text x="230" y="252" textAnchor="middle" fontWeight="600">{analysisCategories[2]?.name}</text>
+                          <text x="230" y="266" textAnchor="middle" fontWeight="700">{analysisCategories[2]?.earned.toFixed(1)}</text>
+                          <text x="100" y="130" textAnchor="end" fontWeight="600">{analysisCategories[3]?.name}</text>
+                          <text x="100" y="145" textAnchor="end" fontWeight="700">{analysisCategories[3]?.earned.toFixed(1)}</text>
+                        </svg></div>;
+                      })()}
+                    </div>}
+                    <div className="wb-subresults-ranking-box">
+                      <h3 className="wb-subresults-ranking-title">เรียงจากพาร์ทที่ทำได้ดีที่สุด → ควรพัฒนา</h3>
+                      <div className="wb-subresults-ranking-list">
+                        {[...analysisCategories].sort((left, right) => right.pct - left.pct).map((category, rank) => <div key={category.id} className="wb-subresults-ranking-item">
+                          <div className="wb-subresults-ranking-item-head"><span className="wb-subresults-ranking-item-name">{rank + 1}. {category.name}</span><span className="wb-subresults-ranking-item-score"><strong>{category.earned.toFixed(1)}</strong> /{weighted ? category.maximum : category.maximum.toFixed(0)}</span></div>
+                          <div className="wb-subresults-ranking-bar"><div className="wb-subresults-ranking-bar-fill" style={{ width: `${category.pct}%`, background: "linear-gradient(90deg, #0369a1 0%, #38bdf8 100%)" }} /></div>
+                        </div>)}
+                      </div>
+                    </div>
+                  </div>
+                </section>}
+              </div>
+            </section>
+          );
+        })}
+
+        {!isLiveWebbApi() && (
+        <>
         {/* ========================================================================= */}
         {/* PAGE 2: ข้อมูลทั้งหมดจากหน้า view=subresults&part=tgat1                      */}
         {/* ========================================================================= */}
@@ -231,64 +573,130 @@ export default function WebBFullAnalysisPdfReport({
           {/* Header */}
           <div className="wb-print-header">
             <div className="wb-print-brand">
-              <div className="wb-print-logo-box" style={{ background: "#006ab5" }}>91</div>
+              <div className="wb-print-logo-box" style={{ background: firstPart?.color || "#006ab5" }}>
+                {firstPart?.id ? firstPart.id.toUpperCase().slice(0, 5) : "TGAT"}
+              </div>
               <div>
-                <h2 className="wb-print-title">TGAT1 · 91 การสื่อสารภาษาอังกฤษ (English Communication)</h2>
-                <p className="wb-print-subtitle">รายงานผลคะแนนและการแจกแจงรายข้อ 1–60 (view=subresults&part=tgat1)</p>
+                <h2 className="wb-print-title">{firstPart?.name || resolvedSubjectTitle}</h2>
+                <p className="wb-print-subtitle">รายงานผลคะแนนและการแจกแจงรายข้อ 1–{realQuestionsList.length} (ชุด {resolvedSetName})</p>
               </div>
             </div>
             <div className="wb-print-doc-meta">
-              <span className="wb-print-page-badge">หน้าที่ 2 จาก 4</span>
+              <span className="wb-print-page-badge">หน้าที่ 2 จาก {totalPages}</span>
               <p className="wb-print-ref">ผู้สอบ: {student.name || "สมชาย ศิริกุล"}</p>
             </div>
           </div>
 
-          {/* Header Score Strip (ตรงตาม Mockup) */}
-          <div className="wb-print-subresults-head-banner" style={{ background: "#006ab5" }}>
+          {/* Header Score Strip */}
+          <div className="wb-print-subresults-head-banner" style={{ background: firstPart?.color || "#006ab5" }}>
             <div>
-              <span className="wb-print-head-pill">TGAT1 · 91</span>
-              <h3 className="wb-print-head-title">การสื่อสารภาษาอังกฤษ (English Communication)</h3>
-              <p className="wb-print-head-meta">· ถูก 36 · ผิด 14 · 60 ข้อ</p>
+              <span className="wb-print-head-pill">{firstPart?.name || resolvedSubjectTitle}</span>
+              <h3 className="wb-print-head-title">{firstPart?.desc || firstPart?.name || resolvedSubjectTitle}</h3>
+              <p className="wb-print-head-meta">· ถูก {correctQuestionsCount} · ผิด {wrongQuestionsCount} · ทั้งหมด {realQuestionsList.length} ข้อ</p>
             </div>
             <div className="wb-print-head-scorebox">
-              <strong>60.7</strong>
-              <span>/100</span>
+              <strong>{firstPartScoreText}</strong>
+              <span>/{firstPartMaxScore}</span>
             </div>
           </div>
 
-          {/* Skills Breakdown (ตรงตาม Mockup) */}
-          <div className="wb-print-card">
-            <h3 className="wb-print-section-title">จำแนกตามทักษะ (Skill Breakdown)</h3>
-            <div className="wb-print-2col">
-              <div className="wb-print-skill-card">
-                <div className="wb-print-skill-head">
-                  <strong>Speaking Skill</strong>
-                  <span className="wb-print-skill-score" style={{ color: "#006ab5" }}>31.7/50</span>
+          {/* Skills Breakdown */}
+          {realQuestionsList.length >= 60 ? (
+            <div className="wb-print-card">
+              <h3 className="wb-print-section-title">จำแนกตามทักษะ (Skill Breakdown)</h3>
+              <div className="wb-print-2col">
+                <div className="wb-print-skill-card">
+                  <div className="wb-print-skill-head">
+                    <strong>Speaking Skill</strong>
+                    <span className="wb-print-skill-score" style={{ color: firstPart?.color || "#006ab5" }}>
+                      {speakingEarned.toFixed(1)}/50
+                    </span>
+                  </div>
+                  <div className="wb-print-bar-bg">
+                    <div className="wb-print-bar-fill" style={{ width: `${Math.min(100, Math.max(0, (speakingEarned / 50) * 100))}%`, background: firstPart?.color || "#006ab5" }} />
+                  </div>
+                  <div className="wb-print-skill-meta">ข้อ 1–30 · ถูก {speakingCorrect} ข้อ · ผิด {speakingList.length - speakingCorrect} ข้อ</div>
                 </div>
-                <div className="wb-print-bar-bg">
-                  <div className="wb-print-bar-fill" style={{ width: "63.4%", background: "#006ab5" }} />
-                </div>
-                <div className="wb-print-skill-meta">ข้อ 1–30 · ถูก 19 ข้อ · ผิด 11 ข้อ</div>
-              </div>
 
-              <div className="wb-print-skill-card">
-                <div className="wb-print-skill-head">
-                  <strong>Reading Skill</strong>
-                  <span className="wb-print-skill-score" style={{ color: "#006ab5" }}>29/50</span>
+                <div className="wb-print-skill-card">
+                  <div className="wb-print-skill-head">
+                    <strong>Reading Skill</strong>
+                    <span className="wb-print-skill-score" style={{ color: firstPart?.color || "#006ab5" }}>
+                      {readingEarned.toFixed(1)}/50
+                    </span>
+                  </div>
+                  <div className="wb-print-bar-bg">
+                    <div className="wb-print-bar-fill" style={{ width: `${Math.min(100, Math.max(0, (readingEarned / 50) * 100))}%`, background: firstPart?.color || "#006ab5" }} />
+                  </div>
+                  <div className="wb-print-skill-meta">ข้อ 31–60 · ถูก {readingCorrect} ข้อ · ผิด {readingList.length - readingCorrect} ข้อ</div>
                 </div>
-                <div className="wb-print-bar-bg">
-                  <div className="wb-print-bar-fill" style={{ width: "58%", background: "#006ab5" }} />
-                </div>
-                <div className="wb-print-skill-meta">ข้อ 31–60 · ถูก 17 ข้อ · ผิด 13 ข้อ</div>
               </div>
             </div>
-          </div>
+          ) : hasRealQuestions ? (
+            <div className="wb-print-card">
+              <h3 className="wb-print-section-title">สรุปภาพรวมการทำข้อสอบ</h3>
+              <div className="wb-print-2col">
+                <div className="wb-print-skill-card">
+                  <div className="wb-print-skill-head">
+                    <strong>ความถูกต้อง (Accuracy)</strong>
+                    <span className="wb-print-skill-score" style={{ color: firstPart?.color || "#006ab5" }}>
+                      {realQuestionsList.length > 0 ? ((correctQuestionsCount / realQuestionsList.length) * 100).toFixed(1) : 0}%
+                    </span>
+                  </div>
+                  <div className="wb-print-bar-bg">
+                    <div className="wb-print-bar-fill" style={{ width: `${realQuestionsList.length > 0 ? (correctQuestionsCount / realQuestionsList.length) * 100 : 0}%`, background: firstPart?.color || "#006ab5" }} />
+                  </div>
+                  <div className="wb-print-skill-meta">ถูก {correctQuestionsCount} จาก {realQuestionsList.length} ข้อ</div>
+                </div>
 
-          {/* Question-by-Question Diagnostics (1-60) ตรงตาม TGAT1_SPEAKING_QUESTIONS + TGAT1_READING_QUESTIONS */}
+                <div className="wb-print-skill-card">
+                  <div className="wb-print-skill-head">
+                    <strong>สัดส่วนคะแนนที่ได้</strong>
+                    <span className="wb-print-skill-score" style={{ color: firstPart?.color || "#006ab5" }}>
+                      {firstPartScoreText}/{firstPartMaxScore}
+                    </span>
+                  </div>
+                  <div className="wb-print-bar-bg">
+                    <div className="wb-print-bar-fill" style={{ width: `${Math.min(100, Math.max(0, (displayScore / firstPartMaxScore) * 100))}%`, background: firstPart?.color || "#006ab5" }} />
+                  </div>
+                  <div className="wb-print-skill-meta">คะแนนเต็ม {firstPartMaxScore} คะแนน</div>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="wb-print-card">
+              <h3 className="wb-print-section-title">จำแนกตามทักษะ (Skill Breakdown)</h3>
+              <div className="wb-print-2col">
+                <div className="wb-print-skill-card">
+                  <div className="wb-print-skill-head">
+                    <strong>Speaking Skill</strong>
+                    <span className="wb-print-skill-score" style={{ color: "#006ab5" }}>31.7/50</span>
+                  </div>
+                  <div className="wb-print-bar-bg">
+                    <div className="wb-print-bar-fill" style={{ width: "63.4%", background: "#006ab5" }} />
+                  </div>
+                  <div className="wb-print-skill-meta">ข้อ 1–30 · ถูก 19 ข้อ · ผิด 11 ข้อ</div>
+                </div>
+
+                <div className="wb-print-skill-card">
+                  <div className="wb-print-skill-head">
+                    <strong>Reading Skill</strong>
+                    <span className="wb-print-skill-score" style={{ color: "#006ab5" }}>29/50</span>
+                  </div>
+                  <div className="wb-print-bar-bg">
+                    <div className="wb-print-bar-fill" style={{ width: "58%", background: "#006ab5" }} />
+                  </div>
+                  <div className="wb-print-skill-meta">ข้อ 31–60 · ถูก 17 ข้อ · ผิด 13 ข้อ</div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Question-by-Question Diagnostics */}
           <div className="wb-print-card" style={{ flex: 1 }}>
-            <h3 className="wb-print-section-title">ตารางแจกแจงรายข้อ 1–60 (Speaking Skill 1–30, Reading Skill 31–60)</h3>
-            <div className="wb-print-grid-6">
-              {tgat1AllQuestions.map((q) => (
+            <h3 className="wb-print-section-title">ตารางแจกแจงรายข้อ 1–{realQuestionsList.length}</h3>
+            <div className={realQuestionsList.length > 60 ? "wb-print-grid-8" : "wb-print-grid-6"}>
+              {realQuestionsList.map((q) => (
                 <div
                   key={q.no}
                   className={`wb-print-q-cell ${q.correct ? "is-correct" : "is-wrong"}`}
@@ -299,19 +707,22 @@ export default function WebBFullAnalysisPdfReport({
                   <span className="wb-print-q-score">{q.score}</span>
                 </div>
               ))}
+              {realQuestionsList.length === 0 && <p role="status">ไม่มีข้อมูลคำตอบรายข้อในผลสอบนี้</p>}
             </div>
           </div>
 
           {/* Footer */}
           <div className="wb-print-footer">
-            <span>TGAT1 (91) การสื่อสารภาษาอังกฤษ · ข้อมูลจาก Mockup view=subresults&part=tgat1</span>
-            <span>หน้าที่ 2 จาก 4</span>
+            <span>{firstPart?.name || resolvedSubjectTitle} · ข้อมูลจากระบบวิเคราะห์ผลสอบฉบับสมบูรณ์</span>
+            <span>หน้าที่ 2 จาก {totalPages}</span>
           </div>
         </section>
 
-        {/* ========================================================================= */}
-        {/* PAGE 3: ข้อมูลทั้งหมดจากหน้า view=subresults&part=tgat2                      */}
-        {/* ========================================================================= */}
+        {!isSinglePart && !isLiveWebbApi() && (
+          <>
+            {/* ========================================================================= */}
+            {/* PAGE 3: ข้อมูลทั้งหมดจากหน้า view=subresults&part=tgat2                      */}
+            {/* ========================================================================= */}
         <section className="wb-print-sheet" id="wb-print-page-3">
           {/* Header */}
           <div className="wb-print-header">
@@ -527,9 +938,22 @@ export default function WebBFullAnalysisPdfReport({
             <span>หน้าที่ 4 จาก 4 (สิ้นสุดเอกสาร)</span>
           </div>
         </section>
+        </>
+      )}
+        </>
+        )}
 
         {/* Global Print Stylesheet */}
         <style jsx global>{`
+          .wb-report-sheet {
+            justify-content: flex-start !important;
+            gap: 3.5mm;
+            color: #1f2937 !important;
+            font-size: 9.5px !important;
+          }
+
+          .wb-report-footer { display: flex; justify-content: space-between; gap: 4mm; border-top: 1px solid #dbe5eb; padding-top: 2mm; color: #64748b; font-size: 8px; }
+
           @media screen {
             #wb-print-container {
               display: none !important;
@@ -540,6 +964,21 @@ export default function WebBFullAnalysisPdfReport({
             @page {
               size: A4 portrait;
               margin: 8mm 10mm;
+            }
+
+            @page wb-live-report {
+              @bottom-left {
+                content: "อ้างอิง Version ที่ใช้สอบ";
+                padding-left: 6mm;
+                color: #64748b;
+                font: 8px sans-serif;
+              }
+              @bottom-right {
+                content: "หน้า " counter(page) " / " counter(pages);
+                padding-right: 6mm;
+                color: #64748b;
+                font: 8px sans-serif;
+              }
             }
 
             *, *::before, *::after {
@@ -573,7 +1012,9 @@ export default function WebBFullAnalysisPdfReport({
               background: #ffffff !important;
             }
 
-            /* Exact 4-page containment */
+            .wb-live-print-report { page: wb-live-report; }
+
+            /* Overview and legacy sheets use the fixed A4 layout. */
             .wb-print-sheet {
               width: 100% !important;
               max-width: 190mm !important;
@@ -594,7 +1035,97 @@ export default function WebBFullAnalysisPdfReport({
               overflow: hidden !important;
             }
 
-            .wb-print-sheet:last-child {
+            .wb-print-sheet.wb-report-sheet {
+              justify-content: flex-start !important;
+              gap: 5mm !important;
+            }
+
+            .wb-report-sheet .wb-report-footer {
+              margin-top: auto;
+            }
+
+            .wb-print-sheet.wb-report-detail-sheet {
+              display: block !important;
+              height: auto !important;
+              max-height: none !important;
+              min-height: 0 !important;
+              break-inside: auto !important;
+              overflow: visible !important;
+            }
+
+            .wb-report-overview-sheet .wb-detail-exam-head { padding: 4mm; }
+            .wb-report-overview-sheet .wb-detail-exam-head > div { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2mm; }
+            .wb-report-overview-sheet .wb-detail-exam-head article { padding: 2mm; overflow-wrap: anywhere; }
+            .wb-report-overview-sheet .wb-detail-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3mm; }
+            .wb-report-overview-sheet .wb-dashboard-card,
+            .wb-report-overview-sheet .wb-detail-rank { padding: 4mm; box-shadow: none; }
+            .wb-report-overview-sheet .wb-detail-columns dl { grid-template-columns: auto minmax(0, 1fr); gap: 2mm; font-size: 11px; }
+            .wb-report-overview-sheet .wb-detail-columns dd { overflow-wrap: anywhere; }
+            .wb-report-overview-sheet .wb-detail-rank h2 a {
+              display: inline-flex;
+              align-items: center;
+              gap: 4px;
+              border-radius: 99px;
+              padding: 1.5mm 2.5mm;
+              background: white;
+              color: #111;
+              font-size: 10px;
+              text-decoration: none;
+            }
+            .wb-report-overview-sheet .wb-detail-rank h2 a svg { width: 12px; height: 12px; }
+            .wb-report-overview-sheet .wb-score-detail-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2mm; }
+            .wb-report-overview-sheet .wb-score-detail-grid article {
+              display: flex;
+              flex-direction: column;
+              gap: 2mm;
+              padding: 3mm;
+            }
+            .wb-report-overview-sheet .wb-score-detail-grid article h3 {
+              margin: 0;
+              font-size: 10px;
+              overflow-wrap: anywhere;
+            }
+            .wb-report-overview-sheet .wb-score-detail-grid article h3 i { flex: none; }
+            .wb-report-overview-sheet .wb-score-detail-grid article > a {
+              margin-top: auto;
+              border-radius: 99px;
+              padding: 1.5mm 2mm;
+              color: white;
+              font-size: 10px;
+              text-align: center;
+              text-decoration: none;
+            }
+
+            .wb-report-detail-sheet .wb-subresults-page { display: block; }
+            .wb-report-detail-sheet .wb-subresults-header { min-height: 0; margin-bottom: 3mm; padding: 4mm 5mm; border-radius: 3mm; box-shadow: none; break-after: avoid; }
+            .wb-report-detail-sheet .wb-subresults-title { font-size: 15px; }
+            .wb-report-detail-sheet .wb-subresults-score-num strong { font-size: 22px; }
+            .wb-report-detail-sheet .wb-subresults-score-num span { font-size: 11px; }
+            .wb-report-detail-sheet .wb-subresults-meta-desktop { font-size: 8px; }
+            .wb-report-detail-sheet .wb-subresults-grid { gap: 3mm; }
+            .wb-report-detail-sheet .wb-subresults-grid:not(.is-1-skills) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .wb-report-detail-sheet .wb-subresults-card { border-radius: 2.5mm; box-shadow: none; overflow: visible; break-inside: avoid-page; }
+            .wb-report-detail-sheet .wb-subresults-card-header { padding: 2.5mm; gap: 1.5mm; break-inside: avoid; break-after: avoid; }
+            .wb-report-detail-sheet .wb-subresults-card-name { font-size: 10px; white-space: normal; }
+            .wb-report-detail-sheet .wb-subresults-count-text,
+            .wb-report-detail-sheet .wb-subresults-skill-badges { font-size: 8px; }
+            .wb-report-detail-sheet .wb-subresults-card-score strong { font-size: 12px; }
+            .wb-report-detail-sheet .wb-subresults-card-score span { font-size: 8px; }
+            .wb-report-detail-sheet .wb-subresults-table-wrap { padding: 0 2mm 2mm; }
+            .wb-report-detail-sheet .wb-subresults-table { margin-top: 1mm; font-size: 8px; }
+            .wb-report-detail-sheet .wb-subresults-table th,
+            .wb-report-detail-sheet .wb-subresults-table td { padding: 1.2mm 1mm; font-size: 8px; overflow-wrap: anywhere; }
+            .wb-report-detail-sheet .wb-subresults-table tr { break-inside: avoid; }
+            .wb-report-detail-sheet .wb-score-val { font-size: 8px; }
+            .wb-report-detail-sheet .wb-subresults-radar-section { padding: 4mm; gap: 3mm; box-shadow: none; }
+            .wb-report-detail-sheet .wb-subresults-radar-header h2 { font-size: 13px; }
+            .wb-report-detail-sheet .wb-subresults-radar-header p { font-size: 9px; }
+            .wb-report-detail-sheet .wb-subresults-radar-layout { gap: 4mm; }
+            .wb-report-detail-sheet .wb-subresults-radar-chart-box { min-height: 70mm; padding: 3mm; }
+            .wb-report-detail-sheet .wb-subresults-ranking-title { font-size: 11px; }
+            .wb-report-detail-sheet .wb-subresults-ranking-item-head { font-size: 9px; }
+
+            .wb-print-sheet:last-of-type {
               page-break-after: auto !important;
               break-after: auto !important;
             }

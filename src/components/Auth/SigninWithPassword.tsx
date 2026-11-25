@@ -1,8 +1,11 @@
 "use client";
 
+import { setAdminSignedIn } from "@/components/webb/admin/mock-access";
+
 import { getSession, signIn } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import { resolvePostSignInDestination } from "@/lib/auth-redirect";
 
 type SigninWithPasswordProps = {
   callbackUrl?: string;
@@ -31,6 +34,8 @@ export default function SigninWithPassword({
   const webBDemoPassword = "WebB-Demo-2570";
   const adminDemoUsername = "aaa";
   const adminDemoPassword = "aaa";
+  // WebB no longer accepts local/demo credentials; WebA's existing sign-in remains untouched.
+  const useWebbMockLogin = false;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -47,24 +52,19 @@ export default function SigninWithPassword({
           ? "aaa@studyunith.local"
           : normalizedEmail;
 
-      // Route the shared admin demo account into Web B only when the request
-      // originated from the Web B admin area. Web A keeps its existing login.
-      if (
-        normalizedEmail === adminDemoUsername &&
-        password === adminDemoPassword &&
-        callbackUrl.startsWith("/webb/admin/")
-      ) {
-        window.localStorage.setItem("webb-admin-demo-auth", "true");
-        router.push(callbackUrl);
-        return;
-      }
-
       // =========================
       // Web B Demo
       // =========================
-      if (normalizedEmail === webBDemoEmail && password === webBDemoPassword) {
-        window.localStorage.setItem("webb-admin-demo-auth", "true");
-        router.push("/webb/admin/dashboard");
+      if (
+        useWebbMockLogin &&
+        ((normalizedEmail === webBDemoEmail && password === webBDemoPassword) ||
+          (normalizedEmail === adminDemoUsername && password === adminDemoPassword && callbackUrl.startsWith("/webb/admin/")))
+      ) {
+        setAdminSignedIn(true);
+        const destination = callbackUrl.startsWith("/webb/admin/")
+          ? callbackUrl
+          : "/webb/admin/dashboard";
+        window.location.href = destination;
         return;
       }
 
@@ -100,17 +100,10 @@ export default function SigninWithPassword({
         ),
       ]);
 
-      const role = session?.user?.role;
-
-      // =========================
-      // Redirect ตาม Role
-      // =========================
-      const destination =
-        role === "CHECKIN" || role === "STAFF"
-          ? "/gatpat/admin/checkin"
-          : callbackUrl.startsWith("/gatpat/")
-            ? callbackUrl
-            : "/gatpat/admin/dashboard";
+      const destination = resolvePostSignInDestination(callbackUrl, {
+        role: session?.user?.role,
+        siteKey: session?.user?.siteKey,
+      });
 
       router.push(destination);
       router.refresh();

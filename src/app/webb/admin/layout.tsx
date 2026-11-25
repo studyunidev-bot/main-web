@@ -1,7 +1,9 @@
 import "flatpickr/dist/flatpickr.min.css";
+import "react-toastify/dist/ReactToastify.css";
 import "@/css/style.css";
 import { ToastContainer } from "react-toastify";
 import type { ReactNode } from "react";
+import { Sarabun } from "next/font/google";
 import { Providers } from "@/components/providers";
 import SessionProvider from "@/components/session-provider";
 import { Sidebar } from "@/components/Layouts/sidebar";
@@ -9,17 +11,33 @@ import { Header } from "@/components/Layouts/header";
 import NextTopLoader from "nextjs-toploader";
 import { ThemeProvider } from "@wrksz/themes/next";
 import WebBAdminAccess from "@/components/webb/WebBAdminAccess";
+import WebBAdminScrollRecovery from "@/components/webb/WebBAdminScrollRecovery";
 
 export const metadata = { title: "ระบบจัดการ Web B · Study Unith" };
 
+const sarabun = Sarabun({
+  subsets: ["thai", "latin"],
+  weight: ["300", "400", "500", "600", "700"],
+  variable: "--font-sarabun",
+});
+
 export default function WebBAdminLayout({ children }: { children: ReactNode }) {
   return (
-    <div lang="th">
-      <ToastContainer autoClose={2000} theme="colored" />
+    <div
+      lang="th"
+      className={`webb-demo ${sarabun.className} ${sarabun.variable}`}
+      style={{ fontFamily: "var(--font-sarabun), sans-serif" }}
+    >
+      <ToastContainer
+        autoClose={2500}
+        theme="colored"
+        style={{ zIndex: 11000, fontFamily: "var(--font-sarabun), sans-serif" }}
+      />
       <ThemeProvider defaultTheme="light" attribute="class">
         <SessionProvider>
           <Providers>
             <NextTopLoader color="#5750F1" showSpinner={false} />
+            <WebBAdminScrollRecovery />
             <WebBAdminAccess>
               <div className="flex min-h-screen">
                 <Sidebar demoSite="webb" />

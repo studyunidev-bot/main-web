@@ -1,21 +1,26 @@
 "use client";
 
+import { saveOrderSummary } from "./student/mock-checkout";
+import { checkoutProfileSnapshot } from "./student/checkout-profile";
+
+import { isStudentSignedIn } from "./student/mock-session";
+
 import Link from "next/link";
+import { toast } from "react-toastify";
 import { useEffect, useState } from "react";
 import { formatBaht, type ExamProduct } from "./data";
 import { PublicShell } from "./PublicShell";
 import { WebBImage } from "./WebBImage";
 import WebBPaymentSuccess from "./WebBPaymentSuccess";
 import WebBPaymentQrModal from "./WebBPaymentQrModal";
-import { getExamPlan } from "./exam-documents";
+import { isLiveWebbApi } from "./webb-client-api";
+import { LiveCheckout } from "./student/LiveCheckout";
 import {
   createDemoOrder,
+  getCatalogOfferState,
   DEMO_AUTH_KEY,
   getProductPrice,
-  isDemoContentPublished,
-  isDemoSalesOpen,
   isDemoStudentSuspended,
-  productAvailability,
   productIsOwnedOrOverlapping,
   readDemoAccount,
   readCurrentDemoPurchases,
@@ -26,7 +31,7 @@ import {
   type DemoStudentProfile,
 } from "./demo-store";
 
-export default function WebBCheckout({ product }: { product: ExamProduct }) {
+function WebBCheckoutMock({ product }: { product: ExamProduct }) {
   const [payment, setPayment] = useState<"qr" | "card">("qr");
   const [account, setAccount] = useState<DemoStudentProfile | null>(null);
   const [purchases, setPurchases] = useState<DemoPurchase[]>([]);
@@ -38,21 +43,28 @@ export default function WebBCheckout({ product }: { product: ExamProduct }) {
   const [checkoutRef, setCheckoutRef] = useState(() => `DO-${new Date().getFullYear() + 543}-${String(Date.now()).slice(-6)}`);
   const [paymentDeadline, setPaymentDeadline] = useState<number | null>(null);
   const [remainingSeconds, setRemainingSeconds] = useState(0);
-  const total = basePrice + Math.ceil(basePrice * 0.1);
+  const offerState = getCatalogOfferState(product.id, "A");
+  const total = offerState.offer?.payPrice || basePrice + Math.ceil(basePrice * 0.1);
+
+  function isProductReadyForSale() {
+    return getCatalogOfferState(product.id, "A").readiness.purchasable;
+  }
 
   useEffect(() => {
     setAccount(readDemoAccount());
     setPurchases(readCurrentDemoPurchases());
-    setLoggedIn(localStorage.getItem(DEMO_AUTH_KEY) === "true");
+    setLoggedIn(isStudentSignedIn());
     const refreshCatalog = () => {
-      setAvailable(isDemoSalesOpen() && productAvailability().get(product.id) !== false && isDemoContentPublished(product.id));
-      setBasePrice(getProductPrice(product.id));
+      setAvailable(isProductReadyForSale());
+      setBasePrice(getCatalogOfferState(product.id, "A").offer?.price ?? getProductPrice(product.id));
     };
     refreshCatalog();
     window.addEventListener("webb-demo-products-updated", refreshCatalog);
+    window.addEventListener("webb-catalog-updated", refreshCatalog);
     window.addEventListener("storage", refreshCatalog);
     return () => {
       window.removeEventListener("webb-demo-products-updated", refreshCatalog);
+      window.removeEventListener("webb-catalog-updated", refreshCatalog);
       window.removeEventListener("storage", refreshCatalog);
     };
   }, [product.id]);
@@ -68,7 +80,7 @@ export default function WebBCheckout({ product }: { product: ExamProduct }) {
     const pending = orders.find((order) => order.status === "รอชำระ");
     if (!pending) return;
     if (pending.expiresAt <= Date.now()) {
-      setDemoOrderStatus(pending.ref, "หมดอายุ");
+      void setDemoOrderStatus(pending.ref, "หมดอายุ").catch(() => toast.error("ไม่สามารถบันทึกสถานะได้"));
       return;
     }
     setCheckoutRef(pending.ref);
@@ -81,7 +93,7 @@ export default function WebBCheckout({ product }: { product: ExamProduct }) {
       const seconds = Math.max(0, Math.ceil((paymentDeadline - Date.now()) / 1000));
       setRemainingSeconds(seconds);
       if (seconds === 0) {
-        setDemoOrderStatus(checkoutRef, "หมดอายุ");
+        void setDemoOrderStatus(checkoutRef, "หมดอายุ").catch(() => toast.error("ไม่สามารถบันทึกสถานะได้"));
         window.clearInterval(timer);
       }
     };
@@ -110,37 +122,33 @@ export default function WebBCheckout({ product }: { product: ExamProduct }) {
   }, [checkoutRef, completed]);
 
   const duplicate = productIsOwnedOrOverlapping(product.id, purchases);
-  const hasExamFile = getExamPlan(product.id, "A").hasSuppliedExam && isDemoContentPublished(product.id);
+  const hasExamFile = offerState.readiness.examContentReadiness;
   const suspended = !!account && isDemoStudentSuspended(account.username, account.email);
   const canPay = !!account && loggedIn && available && hasExamFile && !duplicate && !suspended;
 
-  function payDemo() {
-    if (!canPay || !account || isDemoStudentSuspended(account.username, account.email) || !isDemoSalesOpen() || productAvailability().get(product.id) === false || !getExamPlan(product.id, "A").hasSuppliedExam) return;
+  async function payDemo() {
+    if (!canPay || !account || isDemoStudentSuspended(account.username, account.email) || !isProductReadyForSale()) return;
     const now = new Date();
     const existingPending = readDemoOrders().find((order) => order.status === "รอชำระ" && order.profileSnapshot.username.toLowerCase() === account.username.toLowerCase() && order.items.some((item) => item.productId === product.id));
     if (existingPending && existingPending.expiresAt > now.getTime()) {
       setCheckoutRef(existingPending.ref);
-      finishPayment(existingPending.ref);
+      setPaymentDeadline(existingPending.expiresAt);
+      setRemainingSeconds(Math.max(0, Math.ceil((existingPending.expiresAt - now.getTime()) / 1000)));
+      setShowPaymentQR(true);
       return;
     }
-    if (existingPending) setDemoOrderStatus(existingPending.ref, "หมดอายุ");
+    if (existingPending) {
+      const expired = await setDemoOrderStatus(existingPending.ref, "หมดอายุ").catch(() => null);
+      if (!expired) { toast.error("ไม่สามารถบันทึกสถานะได้ กรุณาลองอีกครั้ง"); return; }
+    }
     const ref = `DO-${now.getFullYear() + 543}-${String(Date.now()).slice(-6)}`;
-    const profileSnapshot = {
-      username: account.username,
-      citizenId: account.citizenId,
-      firstName: account.firstName,
-      lastName: account.lastName,
-      phone: account.phone,
-      email: account.email,
-      province: account.province,
-      school: account.school,
-      education: account.education,
-    };
+    const profileSnapshot = checkoutProfileSnapshot(account);
     const method = payment === "qr" ? "QR Payment · Demo" : "Credit card · Demo";
-    const order = createDemoOrder({
+    try {
+    const order = await createDemoOrder({
       ref,
       profileSnapshot,
-      items: [{ productId: product.id, baseAmount: basePrice, amount: total }],
+      items: [{ productId: product.id, offerId: offerState.offer?.id, examSetId: offerState.examSetId, catalogSetId: offerState.catalogSetId, examSet: "A", baseAmount: basePrice, amount: total }],
       amount: total,
       method,
       status: "รอชำระ",
@@ -148,18 +156,36 @@ export default function WebBCheckout({ product }: { product: ExamProduct }) {
       expiresAt: now.getTime() + (59 * 60 + 24) * 1000,
     });
     setCheckoutRef(order.ref);
-    finishPayment(order.ref);
+    setPaymentDeadline(order.expiresAt);
+    setRemainingSeconds(Math.max(0, Math.ceil((order.expiresAt - now.getTime()) / 1000)));
+    setShowPaymentQR(true);
+    } catch {
+      toast.error("ไม่สามารถบันทึกคำสั่งซื้อได้ กรุณาลองอีกครั้ง");
+    }
   }
 
-  function finishPayment(ref: string) {
-    const order = setDemoOrderStatus(ref, "สำเร็จ");
-    if (!order) return;
+  async function finishPayment(ref: string) {
+    const order = await setDemoOrderStatus(ref, "สำเร็จ").catch(() => null);
+    if (!order) { toast.error("ไม่สามารถบันทึกสถานะชำระเงินได้ กรุณาลองอีกครั้ง"); return; }
     const row = readDemoPurchases().find((purchase) => purchase.orderRef === ref);
     if (!row) return;
     setPurchases(readCurrentDemoPurchases());
     const orderItem = order.items.find((item) => item.productId === product.id);
     setCompleted({ ...row, ref, amount: order.amount, baseAmount: orderItem?.baseAmount ?? row.baseAmount });
-    localStorage.setItem("webb-demo-order", JSON.stringify({ ref, product: product.id, amount: order.amount, payment: order.method, date: order.paidAt, status: "ชำระเงินสำเร็จ (Demo)" }));
+    saveOrderSummary({ ref, product: product.id, amount: order.amount, payment: order.method, date: order.paidAt, status: "ชำระเงินสำเร็จ (Demo)" });
+  }
+
+  async function testPaymentOutcome(outcome: "สำเร็จ" | "ไม่สำเร็จ" | "ยกเลิก" | "หมดอายุ") {
+    if (outcome === "สำเร็จ") {
+      if (paymentDeadline && Date.now() < paymentDeadline) { setShowPaymentQR(false); await finishPayment(checkoutRef); }
+      return;
+    }
+    const status = outcome === "ไม่สำเร็จ" ? "ไม่สำเร็จ" : outcome === "ยกเลิก" ? "ยกเลิก" : "หมดอายุ";
+    const updated = await setDemoOrderStatus(checkoutRef, status).catch(() => null);
+    if (!updated) { toast.error("ไม่สามารถบันทึกสถานะชำระเงินได้ กรุณาลองอีกครั้ง"); return; }
+    setShowPaymentQR(false);
+    setPaymentDeadline(null);
+    toast.info(`ทดสอบผลชำระเงิน: ${outcome} (Demo)`);
   }
 
   return (
@@ -243,7 +269,7 @@ export default function WebBCheckout({ product }: { product: ExamProduct }) {
                   {suspended && <p className="wb-checkout-warning">บัญชีถูกระงับโดยผู้ดูแล จึงทำรายการซื้อไม่ได้ใน Demo</p>}
                   {duplicate && <p className="wb-checkout-warning">บัญชีนี้มีสิทธิ์ในวิชาที่รวมอยู่ในชุดนี้แล้ว <Link href="/webb/products">เลือกชุดอื่น →</Link></p>}
                   {!hasExamFile && <p className="wb-checkout-warning">ยังไม่มีไฟล์ข้อสอบและเฉลยสำหรับชุดนี้ <Link href="/webb/products">เลือก TGAT ชุดที่มีไฟล์ →</Link></p>}
-                  {!available && <p className="wb-checkout-warning">สินค้านี้ยังไม่เปิดขาย <Link href="/webb/products">ดูสินค้าทั้งหมด →</Link></p>}
+                  {!available && <p className="wb-checkout-warning">สินค้านี้ยังไม่พร้อมขาย: {offerState.readiness.reasons.join(" · ")} <Link href="/webb/products">ดูสินค้าทั้งหมด →</Link></p>}
                   <button className="webb-button webb-button-primary webb-full" disabled={!canPay} onClick={payDemo}>{payment === "qr" ? "สร้าง QR และชำระเงินจำลอง" : `จำลองชำระ ${formatBaht(total)}`}</button>
                   {!available && <small className="wb-demo-only-note">ปิดการขายโดยผู้ดูแลระบบ</small>}
                 </section>
@@ -260,9 +286,14 @@ export default function WebBCheckout({ product }: { product: ExamProduct }) {
               examHref="/webb/student?view=exam#exam-list"
             />
           )}
-          {showPaymentQR && <WebBPaymentQrModal checkoutRef={checkoutRef} totalPrice={total} remainingSeconds={remainingSeconds} onClose={() => setShowPaymentQR(false)} onDownload={() => { const svg = document.getElementById("webb-demo-order-qr"); if (!svg) return; const url = URL.createObjectURL(new Blob([svg.outerHTML], { type: "image/svg+xml;charset=utf-8" })); const anchor = document.createElement("a"); anchor.href = url; anchor.download = `${checkoutRef}-demo-qr.svg`; anchor.click(); URL.revokeObjectURL(url); }} onSimulatePaid={() => { if (paymentDeadline && Date.now() < paymentDeadline) { setShowPaymentQR(false); finishPayment(checkoutRef); } }} />}
+          {showPaymentQR && <WebBPaymentQrModal checkoutRef={checkoutRef} totalPrice={total} remainingSeconds={remainingSeconds} onClose={() => setShowPaymentQR(false)} onDownload={() => { const svg = document.getElementById("webb-demo-order-qr"); if (!svg) return; const url = URL.createObjectURL(new Blob([svg.outerHTML], { type: "image/svg+xml;charset=utf-8" })); const anchor = document.createElement("a"); anchor.href = url; anchor.download = `${checkoutRef}-demo-qr.svg`; anchor.click(); URL.revokeObjectURL(url); }} onTestOutcome={testPaymentOutcome} />}
         </div>
       </main>
     </PublicShell>
   );
+}
+
+export default function WebBCheckout({ product, requestedProductId, requestedSet, orderRef }: { product: ExamProduct; requestedProductId?: string; requestedSet?: string; orderRef?: string }) {
+  if (isLiveWebbApi()) return <LiveCheckout productId={requestedProductId ?? product.id} set={requestedSet} orderRef={orderRef} />;
+  return <WebBCheckoutMock product={product} />;
 }

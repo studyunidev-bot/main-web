@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { Client } from "pg";
 import * as dotenv from "dotenv";
 import * as path from "path";
+import { isWebbLocalDbTestEnabled } from './local-db-test-gate';
 import { evaluateWebbRevokeEligibility, evaluateWebbRefundEligibility } from "@/server/webb/refund-revoke-policy";
 
 dotenv.config({ path: path.resolve(process.cwd(), ".env.e2e.local") });
@@ -68,10 +69,22 @@ test("Task 10: evaluateWebbRefundEligibility rejects touched purchases", () => {
   assert.equal(untouched.allowed, true);
 });
 
-test("Task 10: entitlement revocation validation and audit log in isolated DB with ROLLBACK", async () => {
-  if (!process.env.WEBB_RUN_LOCAL_DB_TESTS) {
-    return;
+test("refund eligibility accepts satang amounts with up to two decimal places", () => {
+  const request = { purchases: [{ attemptsUsed: 0, attempts: [] }], alreadyAuthorized: false, entitlementMappingValid: true };
+  for (const chargedAmount of [0.29, 315.35]) {
+    assert.deepEqual(evaluateWebbRefundEligibility({
+      ...request, order: { status: "PAID", chargedAmount, currencyCode: "THB" },
+    }), { allowed: true, amount: chargedAmount, currencyCode: "THB" });
   }
+  assert.deepEqual(evaluateWebbRefundEligibility({
+    ...request, order: { status: "PAID", chargedAmount: 315.351, currencyCode: "THB" },
+  }), { allowed: false });
+  assert.deepEqual(evaluateWebbRefundEligibility({
+    ...request, order: { status: "PAID", chargedAmount: 315.35, currencyCode: null },
+  }), { allowed: false });
+});
+
+test("Task 10: entitlement revocation validation and audit log in isolated DB with ROLLBACK", { skip: !isWebbLocalDbTestEnabled() }, async () => {
   assert.ok(dbUrl, "DATABASE_URL required");
 
   const client = new Client({ connectionString: dbUrl });

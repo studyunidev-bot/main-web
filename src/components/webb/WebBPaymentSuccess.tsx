@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { formatBaht, formatThaiDateTime } from "./data";
+import { formatThaiDateTimeValue } from "./data";
 
 export type WebBPaymentSuccessProps = {
   orderRef: string;
@@ -16,20 +16,19 @@ export type WebBPaymentSuccessProps = {
 export default function WebBPaymentSuccess({
   orderRef,
   paidDate,
-  paymentMethod = "QR Payment",
-  subjectsSummary = "1 วิชา",
+  paymentMethod,
+  subjectsSummary,
   totalAmount,
   homeHref = "/webb",
   examHref = "/webb/student?view=exam#exam-list",
 }: WebBPaymentSuccessProps) {
-  const isDemoOrder = paymentMethod.toLowerCase().includes("demo");
+  const isDemoOrder = paymentMethod?.toLowerCase().includes("demo");
   const displayRef = orderRef.startsWith("#") ? orderRef : `#${orderRef}`;
-  const displayDate =
-    paidDate ||
-    formatThaiDateTime();
+  const displayDate = paidDate ? formatThaiDateTimeValue(paidDate) : "—";
+  const title = isDemoOrder ? "ทดสอบชำระเงินสำเร็จ" : "ชำระเงินสำเร็จ";
 
   return (
-    <section className="wb-payment-success-card" aria-label="ชำระเงินสำเร็จ">
+    <section className="wb-payment-success-card" aria-label={title}>
       {/* Figma Illustration: Document with green check badge & sparkle stars */}
       <div className="wb-payment-success-icon-wrap" aria-hidden="true">
         <svg
@@ -132,7 +131,7 @@ export default function WebBPaymentSuccess({
         </svg>
       </div>
 
-      <h1 className="wb-payment-success-title">ชำระเงินสำเร็จ</h1>
+      <h1 className="wb-payment-success-title">{title}</h1>
       <p className="wb-payment-success-sub">
         {isDemoOrder ? "บันทึกรายการทดลองแล้ว ไม่มีการชำระเงินจริงหรือเชื่อมต่อธนาคาร" : "การสมัครสอบเสร็จสมบูรณ์แล้ว คุณสามารถเข้าสู่ห้องสอบได้ทันที"}
       </p>
@@ -149,17 +148,17 @@ export default function WebBPaymentSuccess({
         </div>
         <div className="wb-payment-summary-row">
           <span className="wb-summary-label">ช่องทางชำระ</span>
-          <span className="wb-summary-value">{paymentMethod}</span>
+          <span className="wb-summary-value">{paymentMethod || "—"}</span>
         </div>
         <div className="wb-payment-summary-row">
           <span className="wb-summary-label">วิชาที่สมัคร</span>
-          <span className="wb-summary-value">{subjectsSummary}</span>
+          <span className="wb-summary-value">{subjectsSummary || "—"}</span>
         </div>
         <div className="wb-payment-summary-divider" />
         <div className="wb-payment-summary-row wb-payment-summary-total">
-          <span className="wb-summary-label">{isDemoOrder ? "ยอดตัวอย่าง" : "ยอดชำระ"}</span>
+          <span className="wb-summary-label">{isDemoOrder ? "ยอดคำสั่งซื้อ (Demo)" : "ยอดชำระ"}</span>
           <span className="wb-summary-value wb-total-amount">
-            {formatBaht(totalAmount)}
+            {totalAmount.toLocaleString("th-TH", { maximumFractionDigits: 2 })} บาท
           </span>
         </div>
       </div>

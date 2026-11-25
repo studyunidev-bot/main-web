@@ -1,7 +1,7 @@
 "use client";
 
 import Select from "react-select";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 type ProvinceOption = { value: string; label: string };
 
@@ -37,6 +37,8 @@ export default function WebBProvinceSelect({
   value,
   defaultValue,
   onChange,
+  onBlur,
+  errorMessageId,
   name = "province",
   inputId = "webb-province",
   required = false,
@@ -44,19 +46,30 @@ export default function WebBProvinceSelect({
   value?: string;
   defaultValue?: string;
   onChange?: (province: string) => void;
+  onBlur?: () => void;
+  errorMessageId?: string;
   name?: string;
   inputId?: string;
   required?: boolean;
 }) {
   const [internalValue, setInternalValue] = useState(defaultValue ?? "");
-  const currentValue = value ?? internalValue;
+
+  useEffect(() => {
+    if (defaultValue !== undefined) {
+      setInternalValue(defaultValue);
+    }
+  }, [defaultValue]);
+
+  const currentValue = value !== undefined ? value : internalValue;
   return (
     <Select<ProvinceOption, false>
       inputId={inputId}
       instanceId={inputId}
       name={name}
-      className="wb-province-select"
+      className={`wb-province-select${errorMessageId ? " wb-select-invalid" : ""}`}
       classNamePrefix="wb-province"
+      aria-invalid={errorMessageId ? true : undefined}
+      aria-errormessage={errorMessageId}
       options={WEBB_PROVINCES}
       value={WEBB_PROVINCES.find((province) => province.value === currentValue) || null}
       onChange={(option) => {
@@ -64,6 +77,7 @@ export default function WebBProvinceSelect({
         setInternalValue(nextValue);
         onChange?.(nextValue);
       }}
+      onBlur={onBlur}
       placeholder="พิมพ์ค้นหาจังหวัด..."
       noOptionsMessage={() => "ไม่พบจังหวัด"}
       isSearchable

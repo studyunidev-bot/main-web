@@ -1,6 +1,7 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import WebBAdminDemo from "@/components/webb/WebBAdminDemo";
 import WebBExamCatalog from "@/components/webb/WebBExamCatalog";
+import { parseCatalogManagementTab } from "@/components/webb/admin/catalog-route-model";
 
 const screens = new Set([
   "orders",
@@ -27,17 +28,31 @@ export default async function WebBAdminScreenPage({
   searchParams,
 }: {
   params: Promise<{ screen: string }>;
-  searchParams: Promise<{ tab?: string; product?: string; family?: string }>;
+  searchParams: Promise<{ tab?: string; product?: string; family?: string; set?: string; view?: string }>;
 }) {
   const { screen } = await params;
   if (!screens.has(screen)) notFound();
+  const { tab, product, family, set, view } = await searchParams;
   if (screen === "exam-catalog") return <WebBExamCatalog />;
-  const { tab, product, family } = await searchParams;
   if (screen === "exam-management") {
-    const initialTab = ["overview", "content", "offers", "access", "activity", "results"].includes(tab || "")
-      ? tab as "overview" | "content" | "offers" | "access" | "activity" | "results"
-      : "overview";
-    return <WebBExamCatalog focusFamilyId="tgat" focusSetId="tgat-a" initialTab={initialTab} initialProductId={product} />;
+    if (tab === "activity") {
+      const query = new URLSearchParams({ tab: "access" });
+      if (product) query.set("product", product);
+      if (family) query.set("family", family);
+      if (set) query.set("set", set);
+      return redirect(`/webb/admin/exam-management?${query}`);
+    }
+    const initialTab = parseCatalogManagementTab(tab) || (["overview", "content", "offers", "access", "results", "solutions"].includes(tab || "")
+      ? (tab as "overview" | "content" | "offers" | "access" | "results" | "solutions")
+      : "overview");
+    return (
+      <WebBExamCatalog
+        focusFamilyId={family || "tgat"}
+        focusSetId={set || "tgat-a"}
+        initialTab={initialTab}
+        initialProductId={product}
+      />
+    );
   }
-  return <WebBAdminDemo activeScreen={screen} initialExamTab={tab} initialProductId={product} initialFamilyId={family} />;
+  return <WebBAdminDemo activeScreen={screen} initialExamTab={tab} initialProductId={product} initialFamilyId={family} initialSetId={screen === "products" ? set : undefined} initialExamView={screen === "products" ? view : undefined} />;
 }

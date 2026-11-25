@@ -5,6 +5,8 @@ import { getExamPlan } from "./exam-documents";
 import {
   TOTAL_MOCK_QUESTIONS,
 } from "./mock-exam-questions";
+import { isLiveWebbAdmin } from "./admin/webb-admin-api";
+import type { DemoExamSet, DemoProduct } from "./admin/admin-domain-types";
 
 type ReferenceSection = "overview" | "content" | "results" | "solutions";
 
@@ -19,12 +21,33 @@ export default function WebBAdminClientReference({
   examSet,
   trial,
   section,
+  liveProduct,
+  liveSet,
 }: {
   productId: string;
   examSet: string;
   trial: boolean;
   section: ReferenceSection;
+  liveProduct?: DemoProduct | null;
+  liveSet?: DemoExamSet | null;
 }) {
+  if (isLiveWebbAdmin()) {
+    return (
+      <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4">
+        <h3 className="font-bold text-slate-900">{section === "content" ? "เอกสารและโครงสร้างชุดที่หน้าบ้านใช้" : "เส้นทางที่ผู้เรียนเห็นในหน้าบ้าน"}</h3>
+        {section === "overview" && <>
+          <p className="mt-1 text-xs text-slate-600">ข้อมูลอ้างอิงสำหรับนำเสนอ UX/UI · การแก้ข้อมูลในหน้าจอนี้ไม่เปลี่ยนหน้าบ้าน</p>
+          <ol className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-5">
+            {(trial ? ["กดทดลองระบบสอบฟรี", "อ่านกติกาและเริ่มจับเวลา", "ทำข้อสอบตัวอย่าง", "ส่งหรือหมดเวลา", "กลับแท็บห้องสอบโดยไม่แสดงคะแนน"] : ["เลือกสินค้าและชำระเงินจำลอง", "ได้รับสิทธิ์สอบ", "อ่านกติกาและเริ่มจับเวลา", "ส่งคำตอบหรือส่งอัตโนมัติเมื่อหมดเวลา", "ดูผลสอบและเฉลยหลังส่ง"]).map((step, index) => <li key={step} className="rounded-lg border border-blue-100 bg-white p-3 text-sm text-slate-800"><b className="mr-2 text-blue-700">{index + 1}.</b>{step}</li>)}
+          </ol>
+        </>}
+        <p className="mt-1 text-xs text-slate-600">{liveProduct?.name || "—"} · ชุด {liveSet?.name || "—"}</p>
+        {liveSet?.parts?.length ? <div className="mt-3 grid gap-2 lg:grid-cols-3">{liveSet.parts.map((part) => (
+          <article key={part.id} className="rounded-lg border border-blue-100 bg-white p-3 text-sm"><b>{part.title}</b></article>
+        ))}</div> : <p className="mt-3 text-sm text-slate-600">ยังไม่มีข้อมูลพาร์ทในชุดนี้</p>}
+      </div>
+    );
+  }
   const product = getProduct(productId);
   const plan = getExamPlan(productId, examSet);
   const isClientProduct = product.id === productId;

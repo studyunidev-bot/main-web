@@ -37,6 +37,22 @@ main:has([aria-modal="true"]) {
   z-index: 100 !important;
 }
 
+/* Webb Admin font & toast styling: Match frontend Sarabun font */
+.webb-demo,
+.webb-demo * {
+  font-family: var(--font-sarabun), "Sarabun", sans-serif !important;
+}
+
+.Toastify__toast,
+.Toastify__toast * {
+  font-family: var(--font-sarabun), "Sarabun", sans-serif !important;
+}
+
+.Toastify__toast {
+  border-radius: 14px !important;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1) !important;
+}
+
 @layer utilities {
   /* Chrome, Safari and Opera */
   .no-scrollbar::-webkit-scrollbar {

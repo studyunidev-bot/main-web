@@ -85,45 +85,105 @@ export async function POST(request: Request) {
     const target = await webbPrisma.webbExamVersion.findUnique({ where: { id: examVersionId }, include: { parts: true } });
     if (!target) return Response.json({ ok: false, error: "Exam Version was not found" }, { status: 404 });
     if (target.status !== "DRAFT") return Response.json({ ok: false, error: "Artifacts can only be attached to a Draft Version" }, { status: 409 });
-    const targetPart = target.parts.find((part) => part.partId === partId);
-    if (!targetPart || targetPart.contentMode !== "PDF") return Response.json({ ok: false, error: "Part is not owned by this Version as a PDF Part" }, { status: 409 });
+    const normalizedRequestedPartId = partId.trim().toLowerCase();
+    const targetPart = target.parts.find((part) =>
+      part.partId === partId ||
+      part.partCodeSnapshot === partId ||
+      part.id === partId ||
+      part.partId.toLowerCase() === normalizedRequestedPartId ||
+      part.partCodeSnapshot.toLowerCase() === normalizedRequestedPartId,
+    );
+    if (!targetPart) return Response.json({ ok: false, error: "Part is not owned by this Version as a PDF Part" }, { status: 409 });
+    const canonicalPartId = targetPart.partId;
+    if (targetPart.contentMode !== "PDF") {
+      const existingStructuredQuestions = await webbPrisma.webbExamQuestion.count({
+        where: { examVersionId, partId: canonicalPartId },
+      });
+      if (existingStructuredQuestions > 0) {
+        return Response.json({ ok: false, error: "Part is not owned by this Version as a PDF Part" }, { status: 409 });
+      }
+    }
 
     // The object write is immutable/content-addressed. The DB binding below is atomic and retryable.
-    const artifact = await createDevelopmentExamArtifactStorage().store(file, partId, file.name);
+    const artifact = await createDevelopmentExamArtifactStorage().store(file, canonicalPartId, file.name);
     const saved = await webbPrisma.$transaction(async (tx) => {
       const current = await tx.webbExamVersion.findUnique({ where: { id: examVersionId }, include: { parts: true } });
       if (!current) throw Object.assign(new Error("Exam Version was not found"), { status: 404 });
       if (current.status !== "DRAFT") throw Object.assign(new Error("Exam Version is no longer Draft"), { status: 409 });
-      const part = current.parts.find((row) => row.partId === partId);
-      if (!part || part.contentMode !== "PDF" || part.id !== targetPart.id) {
+      const part = current.parts.find((row) => row.id === targetPart.id || row.partId === canonicalPartId);
+      if (!part || part.id !== targetPart.id) {
         throw Object.assign(new Error("Part ownership changed during upload"), { status: 409 });
       }
       const manifest = parseExamVersionManifest(restoreLegacyExamVersionPartCodes(current.manifest, current.parts));
       if (!manifest || manifest.examVersionId !== current.id || manifest.manifestHash !== current.manifestHash ||
         !await verifyExamVersionManifestHash(manifest)) throw Object.assign(new Error("Manifest identity or hash changed; reload the Version"), { status: 409 });
 
+      const upgradingToPdf = part.contentMode !== "PDF";
+      if (upgradingToPdf) {
+        const questionCount = await tx.webbExamQuestion.count({
+          where: { examVersionId, partId: canonicalPartId },
+        });
+        if (questionCount > 0) {
+          throw Object.assign(new Error("Part is not owned by this Version as a PDF Part"), { status: 409 });
+        }
+        await tx.webbExamVersionPart.update({
+          where: { id: part.id },
+          data: { contentMode: "PDF" },
+        });
+      }
+
       const existingRef = manifest.artifacts.find((row) => row.id === artifact.id);
-      if (existingRef && (existingRef.partId !== partId || existingRef.sha256 !== artifact.sha256 ||
+      if (existingRef && (existingRef.partId !== canonicalPartId || existingRef.sha256 !== artifact.sha256 ||
         existingRef.objectKey !== artifact.objectKey || existingRef.objectVersion !== artifact.objectVersion)) {
         throw Object.assign(new Error("Artifact identity is already bound to different content"), { status: 409 });
       }
       const existingRow = await tx.webbExamVersionArtifact.findUnique({
         where: { examVersionId_artifactId: { examVersionId, artifactId: artifact.id } },
       });
-      if (existingRow && (existingRow.partId !== partId || existingRow.sha256 !== artifact.sha256 ||
+      if (existingRow && (existingRow.partId !== canonicalPartId || existingRow.sha256 !== artifact.sha256 ||
         existingRow.objectKey !== artifact.objectKey || existingRow.objectVersion !== artifact.objectVersion)) {
         throw Object.assign(new Error("Artifact metadata conflicts with the requested binding"), { status: 409 });
       }
 
-      const nextManifest = existingRef ? manifest : { ...manifest, artifacts: [...manifest.artifacts, artifact] };
-      const manifestHash = existingRef ? manifest.manifestHash : await computeExamVersionManifestHash(nextManifest);
-      const verifiedManifest = existingRef ? manifest : parseExamVersionManifest({ ...nextManifest, manifestHash });
+      // Enforce 1 PDF per Part by removing previous artifacts bound to this part in this draft version
+      await tx.webbExamVersionArtifact.deleteMany({
+        where: {
+          examVersionId,
+          partId: canonicalPartId,
+          NOT: { artifactId: artifact.id },
+        },
+      });
+
+      const updatedManifestParts = upgradingToPdf && manifest.parts
+        ? manifest.parts.map((snapshot) =>
+            snapshot.partId === canonicalPartId ? { ...snapshot, contentMode: "pdf" as const } : snapshot,
+          )
+        : manifest.parts;
+
+      const otherArtifacts = manifest.artifacts.filter(
+        (row) => row.partId !== canonicalPartId && row.id !== artifact.id,
+      );
+      const isExactlySameRef = Boolean(
+        existingRef &&
+        manifest.artifacts.length === 1 &&
+        manifest.artifacts[0].id === artifact.id
+      );
+      const manifestChanged = !isExactlySameRef || upgradingToPdf || (manifest.artifacts.length !== otherArtifacts.length + 1);
+      const nextManifest = manifestChanged
+        ? {
+            ...manifest,
+            ...(updatedManifestParts ? { parts: updatedManifestParts } : {}),
+            artifacts: [...otherArtifacts, artifact],
+          }
+        : manifest;
+      const manifestHash = manifestChanged ? await computeExamVersionManifestHash(nextManifest) : manifest.manifestHash;
+      const verifiedManifest = manifestChanged ? parseExamVersionManifest({ ...nextManifest, manifestHash }) : manifest;
       if (!verifiedManifest) throw Object.assign(new Error("Artifact binding failed Manifest validation"), { status: 422 });
 
       if (!existingRow) await tx.webbExamVersionArtifact.create({ data: {
         examVersionId,
         artifactId: artifact.id,
-        partId,
+        partId: canonicalPartId,
         versionPartId: part.id,
         objectKey: artifact.objectKey,
         objectVersion: artifact.objectVersion,
@@ -131,7 +191,7 @@ export async function POST(request: Request) {
         byteLength: BigInt(file.size),
         mediaType: "application/pdf",
       } });
-      if (!existingRef) {
+      if (manifestChanged) {
         const changed = await tx.webbExamVersion.updateMany({
           where: { id: examVersionId, status: "DRAFT", manifestHash: current.manifestHash },
           data: { manifest: verifiedManifest as object, manifestHash },
@@ -139,7 +199,7 @@ export async function POST(request: Request) {
         if (changed.count !== 1) throw Object.assign(new Error("Exam Version changed during artifact binding"), { status: 409 });
         await appendDraftContentAuthor(tx, examVersionId, access.userId);
       }
-      return { artifact, examVersionId, partId, idempotent: Boolean(existingRef && existingRow) };
+      return { artifact, examVersionId, partId: canonicalPartId, idempotent: Boolean(existingRef && existingRow && !upgradingToPdf) };
     }, { isolationLevel: "Serializable" });
     return Response.json({ ok: true, data: saved }, { status: 201 });
   } catch (error) {

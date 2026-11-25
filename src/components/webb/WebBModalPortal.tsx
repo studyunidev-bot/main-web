@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { lockBodyScroll, unlockBodyScroll } from "./scroll-lock";
 
 export default function WebBModalPortal({
   children,
@@ -18,10 +19,9 @@ export default function WebBModalPortal({
     if (!enabled) return;
     setMounted(true);
     if (!lockScroll) return;
-    const originalOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    lockBodyScroll();
     return () => {
-      document.body.style.overflow = originalOverflow;
+      unlockBodyScroll();
     };
   }, [enabled, lockScroll]);
 

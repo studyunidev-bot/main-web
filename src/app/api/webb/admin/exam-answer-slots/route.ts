@@ -118,14 +118,24 @@ export async function DELETE(request: Request) {
   const id = typeof body?.id === "string" ? body.id.trim() : "";
   const examVersionId = typeof body?.examVersionId === "string" ? body.examVersionId.trim() : "";
   const partId = typeof body?.partId === "string" ? body.partId.trim() : "";
-  if (!id || !examVersionId || !partId) return Response.json({ ok: false, error: "Answer Slot, Exam Version, and Part IDs are required" }, { status: 400 });
+  const deleteAll = body?.all === true || id === "all";
+  if ((!deleteAll && !id) || !examVersionId || !partId) return Response.json({ ok: false, error: "Answer Slot, Exam Version, and Part IDs are required" }, { status: 400 });
   try {
-    await webbPrisma.$transaction(async (tx) => {
+    const data = await webbPrisma.$transaction(async (tx) => {
       const part = await tx.webbExamVersionPart.findFirst({
         where: { examVersionId, partId, examVersion: { status: "DRAFT", publishedAt: null }, contentMode: "PDF" },
         select: { id: true },
       });
       if (!part) throw Object.assign(new Error("Draft PDF Part was not found in this Exam Version"), { status: 404 });
+      if (deleteAll) {
+        const result = await tx.webbExamAnswerSlot.deleteMany({ where: { examVersionId, partId } });
+        await tx.webbAuditLog.create({ data: {
+          time: new Date().toISOString(), actor: access.userId,
+          action: "Deleted All WebB Answer Slots", target: `${examVersionId}:${partId}:${result.count}`,
+        } });
+        await appendDraftContentAuthor(tx, examVersionId, access.userId);
+        return { count: result.count };
+      }
       const result = await tx.webbExamAnswerSlot.deleteMany({ where: { id, examVersionId, partId } });
       if (result.count !== 1) throw Object.assign(new Error("Answer Slot was not found in this Version and Part"), { status: 404 });
       await tx.webbAuditLog.create({ data: {
@@ -133,8 +143,9 @@ export async function DELETE(request: Request) {
         action: "Deleted WebB Answer Slot", target: id,
       } });
       await appendDraftContentAuthor(tx, examVersionId, access.userId);
+      return { id };
     }, { isolationLevel: "Serializable" });
-    return Response.json({ ok: true, data: { id } });
+    return Response.json({ ok: true, data });
   } catch (error) {
     if (isConflict(error)) return Response.json({ ok: false, error: "Answer Slot changed concurrently; reload and retry" }, { status: 409 });
     const status = errorStatus(error);

@@ -32,6 +32,7 @@ const pageGroups = [
       ["นโยบายการใช้คุกกี้", "/webb/policies/cookies"],
       ["นโยบายความเป็นส่วนตัว", "/webb/policies/privacy"],
       ["ข้อตกลงและเงื่อนไขการใช้บริการ", "/webb/policies/terms"],
+      ["นโยบายการยกเลิกและการคืนเงิน", "/webb/policies/refund"],
       ["ติดต่อเรา", "/webb#footer"],
     ],
   },

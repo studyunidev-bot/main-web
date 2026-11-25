@@ -1,5 +1,7 @@
 "use client";
 
+import { readAdminPermissions } from "@/components/webb/admin/mock-access";
+
 import { Logo } from "@/components/logo";
 import { cn, handleLogout } from "@/lib/utils";
 import { LogOutIcon } from "@/components/Layouts/header/user-info/icons";
@@ -12,7 +14,9 @@ import { MenuItem, MenuItemList } from "./menu-item";
 import { useSidebarContext } from "./sidebar-context";
 import { DotIcon } from "@/assets/icons";
 import { useSession } from "next-auth/react";
-import { WebBAdminRoleContext } from "@/components/webb/WebBAdminAccess";
+import { WebBAdminPermissionsContext, WebBAdminRoleContext, WebBAdminRoleKeyContext } from "@/components/webb/WebBAdminAccess";
+import { canViewLiveWebbMenu } from "@/components/webb/admin/webb-menu-permissions";
+import { isLiveWebbAdmin } from "@/components/webb/admin/webb-admin-api";
 import { GoDot, GoDotFill } from "react-icons/go";
 import {
   LuChartNoAxesCombined,
@@ -33,6 +37,8 @@ export function Sidebar({ demoSite }: { demoSite?: "webb" }) {
   const { setIsOpen, isOpen, isMobile, toggleSidebar } = useSidebarContext();
   const [expandedItems, setExpandedItems] = useState<string[]>([]);
   const activeDemoRole = useContext(WebBAdminRoleContext);
+  const activeDemoRoleKey = useContext(WebBAdminRoleKeyContext);
+  const livePermissions = useContext(WebBAdminPermissionsContext);
   const [demoRolePermissions, setDemoRolePermissions] = useState<Record<string, Record<string, { view?: boolean }>>>({});
 
   const { data: session, status } = useSession();
@@ -41,8 +47,7 @@ export function Sidebar({ demoSite }: { demoSite?: "webb" }) {
     if (demoSite !== "webb") return;
     const refresh = () => {
       try {
-        const saved = localStorage.getItem("webb-admin-demo:role-permissions");
-        setDemoRolePermissions(saved ? JSON.parse(saved) : {});
+        setDemoRolePermissions(readAdminPermissions("webb-admin-demo:role-permissions") ?? {});
       } catch {
         setDemoRolePermissions({});
       }
@@ -203,16 +208,19 @@ export function Sidebar({ demoSite }: { demoSite?: "webb" }) {
       return (
         pathname === baseUrl ||
         (baseUrl === "/webb/admin/exam-catalog" &&
+          pathname.startsWith(`${baseUrl}/`)) ||
+        (baseUrl === "/webb/admin/exam-catalog-demo" &&
           pathname.startsWith(`${baseUrl}/`))
       );
     }
     return pathname.startsWith(url);
   };
   const canViewDemoMenu = (url: string) => {
+    if (isLiveWebbAdmin()) return canViewLiveWebbMenu(activeDemoRoleKey, url, livePermissions);
     if (activeDemoRole === "Super Admin") return true;
     if (url.endsWith("/manual")) return true;
     if (url.endsWith("/audit") || url.endsWith("/settings")) return false;
-    if (url.endsWith("/exam-catalog")) {
+    if (url.endsWith("/exam-catalog") || url.endsWith("/exam-catalog-demo")) {
       return ["exams", "students", "results"].some((resource) =>
         demoRolePermissions[activeDemoRole]?.[resource]?.view ??
         ({ Content: ["exams", "results"], Support: ["students"], Finance: [] }[activeDemoRole] || []).includes(resource),
@@ -228,7 +236,7 @@ export function Sidebar({ demoSite }: { demoSite?: "webb" }) {
             ? "finance"
             : url.endsWith("/results")
               ? "results"
-            : null;
+              : null;
     if (!resource) return false;
     const savedView = demoRolePermissions[activeDemoRole]?.[resource]?.view;
     if (savedView !== undefined) return savedView;
@@ -250,7 +258,7 @@ export function Sidebar({ demoSite }: { demoSite?: "webb" }) {
           !item.roles ||
           item.roles.includes(
             demoSite === "webb" ? "DEMO" : String(session?.user?.role ?? ""),
-        ) && (demoSite !== "webb" || canViewDemoMenu(item.url || "")),
+          ) && (demoSite !== "webb" || canViewDemoMenu(item.url || "")),
       ),
     }))
     .filter((section) => section.items.length > 0);
@@ -288,18 +296,18 @@ export function Sidebar({ demoSite }: { demoSite?: "webb" }) {
           demoSite === "webb"
             ? isMobile
               ? cn(
-                  "fixed bottom-0 top-0 z-50 shadow-xl",
-                  isOpen ? "w-[240px]" : "w-0 pointer-events-none border-r-0",
-                )
+                "fixed bottom-0 top-0 z-50 shadow-xl",
+                isOpen ? "w-[240px]" : "w-0 pointer-events-none border-r-0",
+              )
               : cn(
-                  "sticky top-0 h-screen",
-                  isOpen ? "w-[240px]" : "w-[68px]",
-                )
+                "sticky top-0 h-screen",
+                isOpen ? "w-[240px]" : "w-[68px]",
+              )
             : cn(
-                "max-w-[270px]",
-                isMobile ? "fixed bottom-0 top-0 z-50 shadow-xl" : "sticky top-0 h-screen",
-                isOpen ? "w-full" : "w-0 border-r-0 pointer-events-none",
-              ),
+              "max-w-[270px]",
+              isMobile ? "fixed bottom-0 top-0 z-50 shadow-xl" : "sticky top-0 h-screen",
+              isOpen ? "w-full" : "w-0 border-r-0 pointer-events-none",
+            ),
         )}
         aria-label="Main navigation"
         aria-hidden={isMobile && !isOpen}
@@ -438,7 +446,7 @@ export function Sidebar({ demoSite }: { demoSite?: "webb" }) {
                                   className={cn(
                                     "ml-auto rotate-180 transition-transform duration-200",
                                     expandedItems.includes(item.title) &&
-                                      "rotate-0",
+                                    "rotate-0",
                                   )}
                                   aria-hidden="true"
                                 />
@@ -480,12 +488,17 @@ export function Sidebar({ demoSite }: { demoSite?: "webb" }) {
                                   "flex items-center transition-all duration-200",
                                   demoSite === "webb"
                                     ? isOpen
-                                    ? "gap-3 px-3 py-2 text-sm font-medium rounded-lg justify-start"
+                                      ? "gap-3 px-3 py-2 text-sm font-medium rounded-lg justify-start"
                                       : "justify-center px-0 py-2.5 rounded-lg w-full"
                                     : "gap-3 py-2.5 px-3.5",
                                 )}
                                 as="link"
                                 href={href}
+                                onNavigate={href === "/webb/admin/trial-exams" && pathname === href ? (event) => {
+                                  if (new URLSearchParams(window.location.search).get("view") !== "detail") return;
+                                  event.preventDefault();
+                                  window.location.assign(href);
+                                } : undefined}
                                 title={!isOpen && demoSite === "webb" ? item.title : undefined}
                                 isActive={
                                   href === "/admins" || href === "/"
@@ -539,7 +552,7 @@ export function Sidebar({ demoSite }: { demoSite?: "webb" }) {
                         as="button"
                         onClick={async () => {
                           toggleSidebar();
-                          await handleLogout(session?.refreshToken ?? "");
+                          await handleLogout();
                         }}
                         isActive={false}
                         className="flex items-center gap-3 py-2.5 w-full text-left"

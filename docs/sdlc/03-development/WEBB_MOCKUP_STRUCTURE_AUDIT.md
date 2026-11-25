@@ -1,8 +1,12 @@
 # Webb Mockup Structure Audit and Refactor Plan
 
+> Current gate: Finish the Webb refactor and verify Admin and Client behavior before starting any Webb API implementation or integration. `WEBB_API_READINESS.md` is design notes for later, not authorization to begin API work.
+
+The original audit below scoped its first work to Admin. The current user request expands the ongoing refactor to all Webb code, including Client, while keeping existing behavior and the API gate above.
+
 ## Scope
 
-This work is limited to Webb Admin. Webb Client routes and UI are outside the change scope and must not be edited. The current workspace (including its existing uncommitted Webb changes) is the before-state for comparisons; do not reset or replace it with `HEAD`. The proposed Admin refactor must preserve existing screens, routes, visible information, mock records, defaults, and interactions while reducing duplication and making ownership clearer.
+The original scope was Webb Admin. The current request explicitly includes Webb Client before API work. The current workspace (including its existing uncommitted Webb changes) is the before-state for comparisons; do not reset or replace it with `HEAD`. Preserve routes, visible content, mock records, defaults, validation, permissions, and interactions while reducing duplication and clarifying ownership.
 
 ## Before-state baseline
 
@@ -40,6 +44,127 @@ Moved `Panel`, `Button`, and `Badge` with their existing props, markup, and clas
 | Browser interaction checks | Not run; this workspace has no configured browser automation. This step does not claim interaction-by-interaction certification for the full Admin product. |
 
 This is the first small structural step. Continue with one Admin workflow at a time, recording its before/after interaction checks here. Do not mark a workflow complete based only on a route response.
+
+### Step 2 — isolate Admin mock-state hook (API preparation)
+
+Moved the unchanged `useDemoData` behavior from `WebBAdminDemo.tsx` to `admin/useAdminMockData.ts` and renamed the calls to make Admin mock ownership explicit. Storage keys, seed values, normalization, same-tab and cross-tab refresh events, and fallback behavior remain the same. No API calls, routes, or Client UI changed.
+
+| Check | Result |
+| --- | --- |
+| TypeScript (`npx tsc --noEmit --incremental false`) | Passed before and after |
+| `git diff --check` | Passed |
+| Browser interaction checks | Not run; this extraction still needs an Admin workflow interaction pass before a screen is marked complete |
+
+The next boundary is a domain data contract, starting with orders and purchases. The current Admin hook still persists browser state; it is not an API adapter. Preserve the current mock behavior while defining server-owned identity, payment, entitlement, attempt, and request transitions before replacing writes.
+
+### Step 3 — first Admin domain boundary and API contract
+
+Moved Admin order/student types and seed rows into `admin/admin-types.ts` and `admin/admin-fixtures.ts`. Dashboard metrics now imports those types directly, so its type dependency no longer points back at the large screen module. Moved Audit Log table markup into `admin/AdminAuditTable.tsx`; the existing filters, CSV action, table wrapper, labels, and pagination behavior stay at the same call site. This is one screen fragment, not a completed extraction of the Audit workflow.
+
+Added `WEBB_API_READINESS.md` to define data ownership, stable IDs, transaction boundaries, access checks, and a migration order. It describes the future server contract; no Webb API or database table was created in this refactor.
+
+| Check | Result |
+| --- | --- |
+| TypeScript (`npx tsc --noEmit --incremental false`) | Passed after extraction |
+| Production build (`npm run build`) | Passed; Webb routes included |
+| `git diff --check` | Passed before build |
+| Browser interaction checks | Pending; build does not certify filters, CSV download, or mock persistence |
+
+### Step 4 — extract order and student presentation rules
+
+Moved the existing Payso fee calculation and PromptPay order normalization into `admin/order-model.ts`. Moved the existing education choices and short-grade normalization into `admin/student-model.ts`. The call sites, formulas, labels, and mock defaults remain the same. This is structural work only; no Webb API code was added.
+
+| Check | Result |
+| --- | --- |
+| TypeScript (`npx tsc --noEmit --incremental false`) | Passed after extraction |
+| `git diff --check` | Passed |
+| Browser interaction checks | Still pending for the affected Admin order, finance, student, and audit screens |
+
+### Step 5 — begin Student workflow ownership
+
+Moved the existing Student mode/view types, mode mapping, education choices, and education normalization from `WebBStudentArea.tsx` into `student/student-view-model.ts`. Routes, labels, defaults, and state transitions remain at their previous call sites. This is the first Client extraction, not completion of the Student workflow split.
+
+| Check | Result |
+| --- | --- |
+| TypeScript (`npx tsc --noEmit --incremental false`) | Passed after extraction |
+| `git diff --check` | Passed |
+| Browser interaction checks | Pending for Student navigation and profile education selection |
+
+### Step 6 — domain fixtures, section ownership, and Audit screen
+
+Moved Admin product, exam, request, attempt, admin-user, and log types and seed fixtures into `admin/admin-domain-types.ts` and `admin/admin-domain-fixtures.ts`. Moved section visibility and role permission presentation rules into `admin/AdminSection.tsx`. The Audit screen now owns its search/filter state, CSV action, and table under `admin/AdminAuditScreen.tsx`. Existing labels, filters, export format, and browser keys were retained.
+
+Moved future exam catalog sample rows into `admin/catalog-fixtures.ts`. Moved Student preview scoring and its report score type into `student/exam-scoring.ts` and `student/result-types.ts`. The scoring logic, Admin mock rule key, and call sites remain unchanged. These moves reduce file concentration but do not complete Admin, Catalog, or Student ownership.
+
+| Check | Result |
+| --- | --- |
+| TypeScript (`npx tsc --noEmit --incremental false`) | Passed after the affected extractions |
+| `git diff --check` | Passed |
+| Browser interaction checks | Still pending; no configured Playwright, Cypress, Vitest, or Jest runner is present |
+
+### Step 6 verification follow-up
+
+- `npm run build` passed after the Admin, Catalog, Student, and scoring extractions.
+- Local HTTP route checks returned 200 for `/webb/admin/audit`, `/webb/admin/orders`, `/webb/admin/students`, `/webb/admin/exam-catalog`, `/webb/student`, `/webb/exam`, and `/webb/results`.
+- These checks do not verify filtering, CSV output, modal actions, exam scoring, browser storage, or permissions. The API gate remains closed.
+
+### Step 7 — request status, Client mock bridge, and Finance screen
+
+Added `admin/request-model.ts` so the two existing pending labels (`รอตรวจ` and `รอตรวจสอบ`) share one typed pending check. The approvals screen normalizes a saved pending label for its existing presentation, and its browser read now checks the expected record shape before rendering. Catalog attention and Admin counts recognize both pending labels. Existing saved records remain supported.
+
+Moved the Client reads of Admin-managed solution previews and TGAT3 scoring rules behind `student/mock-admin-content.ts`. The bridge validates those browser records and documents the temporary mock ownership. Other legacy `webb-admin-demo:*` compatibility reads remain and are not silently removed.
+
+Moved the Finance section markup into `admin/AdminFinanceScreen.tsx`; the parent still owns shared date and order state. No visible finance labels, chart data, or table behavior were changed intentionally.
+
+| Check | Result |
+| --- | --- |
+| TypeScript (`npx tsc --noEmit --incremental false`) | Passed after these changes |
+| Headless Chromium | Passed: Audit search/empty state, Audit CSV filename, Orders, Finance table, Catalog, Approvals with a saved legacy pending status, Student overview |
+| Remaining interaction coverage | Modal actions, payment transitions, entitlement changes, full exam scoring, profile editing, and all other Webb screens remain to be checked |
+
+### Refactor acceptance status (updated after Step 9)
+
+The four requested readiness conditions are not yet complete:
+
+| Condition | Current status | Remaining evidence/work |
+| --- | --- | --- |
+| Split large Admin, Catalog, and Student workflows | Partial | Student workflow modules are split; Admin (~6,267 lines) and Catalog (~3,625 lines) still combine several screen states, handlers, and markup |
+| Consistent types and statuses | Partial | Pending request aliases and several stored Admin arrays are checked; order/purchase/result contracts and other browser records still need explicit validators |
+| Clear mock data ownership | Partial | Student's Admin-authored content reads and Client retry request storage are centralized; legacy Client reads of `webb-admin-demo:*` and result-publication cross-key behavior remain |
+| Full interaction verification | Partial | Eighteen focused Chromium checks passed; payment, entitlement, exam submission/scoring, Catalog CRUD, and most Admin actions still need before/after interaction checks |
+
+Do not start Webb API work while any row above remains partial.
+
+### Step 8 — Student fixtures/profile and Admin users
+
+Moved Student result fixtures, sample questions, and avatar presets to `student/student-fixtures.ts`. Moved result masking and sample question selection to `student/result-model.ts`, and moved the Student profile form and avatar into their own components. The PDF report now imports fixtures and result helpers directly instead of depending on the entire Student screen module. Moved Admin user/role table markup to `admin/AdminUsersScreen.tsx`. Catalog draft types, tab metadata, and non-rendering helpers moved to `admin/catalog-view-model.ts`.
+
+| Check | Result |
+| --- | --- |
+| TypeScript and production build | Passed after these extractions |
+| Headless Chromium | Passed previous seven focused checks plus Student results, Student profile, profile form collapse/expand, and Admin users/permissions view |
+| Remaining interaction coverage | Still partial: purchase/payment actions, entitlement changes, exam submission/scoring, ranking, profile save/password, and most Catalog/Admin modals require full checks |
+
+The main screen modules still contain substantial workflow code. This step does not close the four-row acceptance table above or open the API gate.
+
+### Step 9 — Student workflow split and guarded mock reads
+
+Moved Student shell, exam room, results/detail/report preview, ranking, solutions, part details, profile, fixtures, and read/score helpers into `student/` modules. `WebBStudentArea.tsx` now orchestrates those workflows in roughly 495 lines. Catalog persistence and its Admin product/set projection moved to `admin/catalog-store.ts`, preserving the existing write order and update events. The Client retry request key is owned by `student/retry-request-store.ts`; this remains separate from Admin's fixture requests.
+
+The Admin browser-state hook now rejects invalid top-level storage shapes and restores fixture state without overwriting storage. Admin mock purchase, ranking, and attempt reads check required record fields before use. These guards cover those paths only; they are not a complete runtime schema for every Webb record.
+
+Route review found that `/webb/status` redirects to `/webb/student?view=exam#exam-list`; `WebBMyPurchases` is retained in `WebBFlow` but is not reached through that route. Its retry request store is a legacy Client path and must not be treated as proof of an active Admin approval flow.
+
+| Check | Result |
+| --- | --- |
+| TypeScript (`npx tsc --noEmit --incremental false`) | Passed |
+| Production build (`npm run build`) | Passed after the final Student/Client edits |
+| Headless Chromium | 18 focused checks passed: Audit search/CSV, Orders/detail, Finance, Catalog route, legacy request status, Student overview/results/profile, profile collapse/save, exam-room rules, Ranking dialog, Admin users, student search, Admin settings, malformed Admin orders |
+| Remaining verification | Checkout/payment and entitlement changes, real exam submission/scoring, Catalog CRUD, Admin create/edit/delete and role enforcement |
+
+### Step 10 — Admin Students, Settings, and Orders screens
+
+Moved these screen sections into `admin/AdminStudentsScreen.tsx`, `admin/AdminSettingsScreen.tsx`, and `admin/AdminOrdersScreen.tsx`. Shared state and mutations remain at the existing Admin orchestration call sites. Student search/empty state, Settings controls, and order detail dialog passed focused browser checks after extraction. This does not certify the destructive order status/refund paths or all settings mutations. The Admin file still owns multiple exam, content, payment, entitlement, attempt, result, and solution workflows.
 
 ## Findings
 
@@ -82,12 +207,12 @@ The main structural issue is not that every file is too large. It is that the la
 | 4. Student workflow ownership | Split the large Student area along the existing modes and internal workflow components: overview, exam room, results/detail, ranking, solutions, profile. Keep the mode routes stable. | `WebBStudentArea.tsx`, `src/app/webb/student/page.tsx`, `profile/page.tsx`, `results/page.tsx`, `ranking/page.tsx`, `solutions/page.tsx` | Verify mode selection, exam answers/timer/navigation, result and ranking filters, solution modal, and profile editing using the same mock data. |
 | 5. Client flow cleanup | Review and extract repeated controls only where there is concrete duplication across purchase, checkout, exam, and result flows. | `WebBSubjectPurchaseFlow.tsx`, `WebBCheckout.tsx`, `WebBExam.tsx`, `WebBResultDetail.tsx`, relevant shared UI | Re-run the complete mock path from subject selection through purchase, exam completion, and result display. Keep Client routes and content unchanged. |
 
-> Stage 5 is reference-only for this task. Do not edit Client files or Client UI.
+> The current request includes Client refactor. Preserve its approved behavior and verify each affected flow before the API gate opens.
 
 ## Completion criteria for future code changes
 
 - The same Admin routes, content, mock data, defaults, and user-visible actions remain available.
-- No Client route, component, styling, or UI is changed as part of the Admin refactor.
+- Client and Admin routes and visible behavior remain available after their respective refactors.
 - The same action still affects only the intended screen, row, or item.
 - Component extraction does not silently change validation, ordering, filters, access rules, or modal behavior.
 - Shared Table/Input controls are used consistently where behavior and appearance are actually the same; intentionally different controls remain explicit.
@@ -180,10 +305,6 @@ Updated only Webb Admin mock behavior and fixtures:
 | Browser interaction checks | Not run; still requires manual verification using the paths listed in the task response |
 | Client files changed | None |
 
-### Mockup handoff readiness — Admin-only review
+### Mockup handoff readiness
 
-The Admin has mock screens and actions for each Client-facing journey in the alignment table above: student records, packages and prices, PromptPay order/payment states, access, interrupted attempts and requests, result overview/detail and Ranking, and per-question solution media. The seeded Varisara support case links purchase `DO-2570-0007`, interrupted attempt `ATT-005`, and request `TKT-2570-0001`. The seeded Somchai report uses the Client's displayed total and section scores. These are presentation fixtures; Admin actions do not update Client state by design.
-
-Before handoff, walk these checks in the Admin UI: (1) open TGAT Set A → content and inspect TGAT1–3 answer rows, including TGAT3 multi-answer, linked-question labels, and partial-score fields; (2) open package/offers and confirm included sections, 179 baht base price, and 197 baht charged example; (3) open results → overview, filter the sample submissions, and open Somchai's report and per-question examples; (4) open solutions and inspect the TGAT1 video/PDF details and add/edit/publish controls; (5) open orders and payments and inspect the paid, pending, expired, and refunded examples plus finance; (6) open access/requests and trace Varisara's order, interrupted attempt, and request decision.
-
-The mock screens cover the agreed Admin presentation flows, but do not claim synchronized data, executable payment-provider behavior, or scoring equivalence between Admin settings and Client scoring. Browser interaction checks remain a handoff verification step; TypeScript, build, and route checks alone do not certify them.
+Canonical Client orders, purchases and retry requests are projected into Admin. Legacy Admin fixtures retain mock-only actions and remain isolated; their references cannot establish a link to shared records. This boundary is limited to mock storage: it is not transactional, older Client and Admin records are not reconciled, and a real API still needs authenticated ownership and transactional commands. The claimed 22-case browser pass cannot be verified because its script and results are unavailable. A new browser interaction pass with retained evidence is required before assessing handoff readiness.

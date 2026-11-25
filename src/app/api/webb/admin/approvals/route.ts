@@ -2,6 +2,8 @@ import { authorizeWebbAdmin } from "@/server/webb/permissions";
 import { webbPrisma } from "@/server/webb/prisma";
 import { hasWebbSameOrigin } from "@/server/webb/request-security";
 import { decideRetryTicketTransition, isRetryTicketEligible, type RetryTicketAction } from "@/server/webb/retry-request-policy";
+import { resetRetriedAttempt } from "@/server/webb/reset-retried-attempt";
+import { readWebbActiveRegradeVersionIds } from "@/server/webb/active-regrade";
 import { z } from "zod";
 
 const canonicalTicketStatuses = ["รอพิจารณา", "อนุมัติแล้ว", "ปฏิเสธ"] as const;
@@ -100,8 +102,11 @@ export async function POST(request: Request) {
             attemptStatus: attempt.status,
             attemptsUsed: attempt.purchase.attemptsUsed,
             attemptsLimit: attempt.purchase.attemptsLimit,
-            attemptExpiredAt: attempt.expiredAt,
+            attemptExpiredAt: attempt.expiredAt, completionReason: attempt.completionReason,
           })) throw new Error("RETRY_ATTEMPT_NOT_ELIGIBLE");
+        if ((await readWebbActiveRegradeVersionIds(tx, attempt.examVersionId ? [attempt.examVersionId] : [])).size) {
+          throw new Error("RETRY_ATTEMPT_NOT_ELIGIBLE");
+        }
         const alreadyGranted = await tx.webbTicket.findFirst({
           where: { id: { not: ticket.id }, attemptRef: ticket.attemptRef, status: "อนุมัติแล้ว" },
           select: { id: true },
@@ -119,6 +124,7 @@ export async function POST(request: Request) {
           data: { attemptsLimit: { increment: 1 }, examStatus: "available" },
         });
         if (reservation.count !== 1) throw new Error("RETRY_ATTEMPT_CONFLICT");
+        if (!(await resetRetriedAttempt(tx, attempt.purchaseId, attempt.id))) throw new Error("RETRY_ATTEMPT_CONFLICT");
       }
 
       const status = action === "อนุมัติ" ? "อนุมัติแล้ว" : "ปฏิเสธ";

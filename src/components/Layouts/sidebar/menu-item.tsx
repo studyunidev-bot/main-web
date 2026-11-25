@@ -27,7 +27,10 @@ export function MenuItem(
     children: React.ReactNode;
     isActive: boolean;
     title?: string;
-  } & ({ as?: "button"; onClick: () => void } | { as: "link"; href: string }),
+  } & (
+    | { as?: "button"; onClick: () => void }
+    | { as: "link"; href: string; onNavigate?: React.ComponentProps<typeof Link>["onNavigate"] }
+  ),
 ) {
   const { toggleSidebar, isMobile } = useSidebarContext();
 
@@ -38,6 +41,7 @@ export function MenuItem(
         title={props.title}
         // Close sidebar on clicking link if it's mobile
         onClick={() => isMobile && toggleSidebar()}
+        onNavigate={props.onNavigate}
         className={cn(
           menuItemBaseStyles({
             isActive: props.isActive,

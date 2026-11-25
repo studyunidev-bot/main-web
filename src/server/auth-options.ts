@@ -6,6 +6,8 @@ import { compare } from "bcryptjs";
 import { scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import { gatpatPrisma } from "@/server/gatpat/prisma";
+import { resolveWebbAwareIdentity } from "@/server/webb/auth-identity";
+import { getStableAuthIssuedAt } from "@/server/auth-session-policy";
 
 const scrypt = promisify(scryptCallback);
 
@@ -26,6 +28,7 @@ async function verifyPassword(password: string, storedHash: string) {
 function roleId(role: string) {
   if (role === "SUPERADMIN" || role === "ADMIN") return 1;
   if (role === "VIEWER") return 3;
+  if (role === "USER") return 0;
   return 2;
 }
 
@@ -47,7 +50,10 @@ export const authOptions: AuthOptions = {
             email,
             isActive: true,
             deletedAt: null,
-            memberships: { some: { isActive: true, site: { key: "gatpat-a", isActive: true } } },
+            OR: [
+              { memberships: { some: { isActive: true, site: { key: "gatpat-a", isActive: true } } } },
+              { webbAdminMemberships: { some: { isActive: true, role: { isActive: true } } } },
+            ],
           },
           include: {
             memberships: {
@@ -55,26 +61,37 @@ export const authOptions: AuthOptions = {
               take: 1,
               select: { role: true, site: { select: { key: true } } },
             },
+            webbAdminMemberships: {
+              where: { isActive: true, role: { isActive: true } },
+              take: 1,
+              select: { id: true },
+            },
           },
         });
 
-        if (!user?.memberships[0] || !(await verifyPassword(password, user.password))) return null;
-        const role = user.memberships[0].role;
-        if (role === "USER") return null;
+        if (!user || !(await verifyPassword(password, user.password))) return null;
+        const identity = resolveWebbAwareIdentity(
+          user.memberships[0]
+            ? { role: user.memberships[0].role, siteKey: user.memberships[0].site.key }
+            : null,
+          user.webbAdminMemberships[0] ?? null,
+        );
+        if (!identity) return null;
 
         return {
           id: user.id,
           email: user.email,
           name: user.fullName ?? user.email,
-          role,
-          role_id: roleId(role),
-          siteKey: user.memberships[0].site.key,
+          role: identity.role,
+          role_id: roleId(identity.role),
+          siteKey: identity.siteKey,
         };
       },
     }),
   ],
   callbacks: {
     async jwt({ token, user }) {
+      token.authIssuedAt = getStableAuthIssuedAt(token);
       if (user) {
         token.id = user.id;
         token.role = user.role;
@@ -89,6 +106,7 @@ export const authOptions: AuthOptions = {
         session.user.role = String(token.role ?? "USER");
         session.user.role_id = Number(token.role_id ?? 0);
         session.user.siteKey = String(token.siteKey ?? "");
+        session.user.authIssuedAt = getStableAuthIssuedAt(token);
       }
       return session;
     },

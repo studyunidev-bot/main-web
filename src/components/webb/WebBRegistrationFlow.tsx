@@ -1,16 +1,25 @@
 "use client";
 
+import { isStudentSignedIn, setStudentSignedIn } from "./student/mock-session";
+import { newMockId } from "./student/canonical-identity";
+
 import Link from "next/link";
 import { useEffect, useRef, useState, type FormEvent, type UIEvent } from "react";
 import { WebBBrand } from "./PublicShell";
 import WebBSubjectPurchaseFlow from "./WebBSubjectPurchaseFlow";
 import WebBProvinceSelect from "./WebBProvinceSelect";
+import WebBSelect from "./WebBSelect";
+import { loadRegistrationDraft, saveRegistrationDraft, saveIntendedSubject } from "./student/mock-registration";
+import { parseRegistrationStep } from "./student/registration-route-model";
+import { fetchWebbStudentSession, isLiveWebbApi } from "./webb-client-api";
+import WebBPolicyDocuments from "./WebBPolicyDocuments";
 import {
   addDemoEmail,
   DEMO_ACCOUNT_KEY,
   DEMO_AUTH_KEY,
   DEMO_PROFILE_KEY,
   readDemoAccount,
+  saveDemoStudent,
   type DemoStudentProfile,
   safeWrite,
 } from "./demo-store";
@@ -29,43 +38,99 @@ const emptyRegistration: Registration = {
   phone: "", email: "", province: "", school: "", education: "",
 };
 const duplicateRegistrationNotice = "ชื่อผู้ใช้หรืออีเมลนี้มีบัญชีแล้ว กรุณาเข้าสู่ระบบ หรือใช้ข้อมูลบัญชีอื่น";
+const validUsername = /^[a-zA-Z0-9._-]{3,40}$/;
 
-const terms = [
-  ["ข้อมูลบัญชี", "ผู้สมัครยืนยันว่าข้อมูลที่กรอกเป็นข้อมูลจริงและเป็นของตนเอง โดยเฉพาะชื่อ เลขประจำตัวประชาชน และช่องทางติดต่อ"],
-  ["การดูแลบัญชี", "ผู้สมัครต้องเก็บชื่อผู้ใช้และรหัสผ่านไว้เป็นความลับ และรับผิดชอบการใช้งานที่เกิดขึ้นผ่านบัญชีของตน"],
-  ["สิทธิ์สอบ", "ข้อสอบที่ซื้อเป็นสิทธิ์เฉพาะบัญชี ใช้เข้าสอบได้หนึ่งครั้ง เมื่อส่งคำตอบหรือหมดเวลาจะไม่สามารถเริ่มสอบชุดเดิมซ้ำได้ เว้นแต่ผู้ดูแลอนุมัติรอบใหม่"],
-  ["กรณีการสอบสะดุด", "หากระบบหรืออุปกรณ์ขัดข้องจนออกจากห้องสอบ ระบบจำลองจะเริ่มการสอบรอบนั้นใหม่ตั้งแต่ต้น และให้ผู้ดูแลพิจารณาเปิดสิทธิ์เพิ่มเติมเป็นกรณีไป"],
-  ["การซื้อและเฉลย", "ระบบจะแสดงรายการและยอดชำระก่อนยืนยัน การซื้อหนึ่งครั้งจะสร้างสิทธิ์สอบและสิทธิ์ดูวิดีโอเฉลยของชุดนั้นโดยไม่มีกำหนดใน Demo"],
-  ["การใช้ข้อมูล", "ข้อมูลใช้เพื่อจัดการบัญชี การซื้อ การสอบ และแจ้งสถานะบริการ เช่น ใบเสร็จและผลสอบ ใน Demo ข้อมูลถูกเก็บในเบราว์เซอร์และไม่มีการส่งอีเมลจริง"],
-];
+function accountErrors(registration: Registration) {
+  const passwordLength = registration.password?.length ?? 0;
+  return {
+    username: !registration.username.trim()
+      ? "กรุณากรอกชื่อผู้ใช้"
+      : !validUsername.test(registration.username.trim())
+        ? "ชื่อผู้ใช้ต้องมี 3–40 ตัวอักษร ใช้ภาษาอังกฤษ ตัวเลข จุด ขีดล่าง หรือขีดกลาง"
+        : "",
+    citizenId: registration.citizenId.length === 13 ? "" : "เลขบัตรประชาชนต้องมี 13 หลัก",
+    password: passwordLength < 8
+      ? "รหัสผ่านต้องมีอย่างน้อย 8 ตัวอักษร"
+      : passwordLength > 128 ? "รหัสผ่านต้องมีไม่เกิน 128 ตัวอักษร" : "",
+    confirmPassword: !registration.confirmPassword
+      ? "กรุณายืนยันรหัสผ่าน"
+      : registration.password !== registration.confirmPassword ? "รหัสผ่านและยืนยันรหัสผ่านไม่ตรงกัน" : "",
+  };
+}
+
+function fieldErrorId(key: keyof Registration) {
+  return `webb-registration-${key}-error`;
+}
+
+function fieldErrorProps(key: keyof Registration, error: string) {
+  return {
+    "aria-invalid": error ? true as const : undefined,
+    "aria-describedby": error ? fieldErrorId(key) : undefined,
+  };
+}
+
+function FieldError({ field, message }: { field: keyof Registration; message: string }) {
+  return message ? <span className="wb-field-error" id={fieldErrorId(field)} aria-live="polite">{message}</span> : null;
+}
 
 export default function WebBRegistrationFlow({ initialStep = 1 }: { initialStep?: number }) {
   const initialFlowStep = initialStep >= 3 ? 3 : initialStep === 2 ? 2 : 1;
   const [step, setStep] = useState(initialFlowStep);
+  const stepRef = useRef(step);
+  stepRef.current = step;
   const [progressPercent, setProgressPercent] = useState(initialFlowStep * 25);
   const [registration, setRegistration] = useState(emptyRegistration);
+  const registrationRef = useRef(registration);
+  registrationRef.current = registration;
   const [notice, setNotice] = useState("");
+  const [accountAttempted, setAccountAttempted] = useState(false);
+  const [usernameError, setUsernameError] = useState("");
+  const [touchedProfile, setTouchedProfile] = useState<Partial<Record<keyof Registration, boolean>>>({});
+  const [profileEmailMismatch, setProfileEmailMismatch] = useState(false);
+  const [checkingRegistration, setCheckingRegistration] = useState(false);
+  const [submittingRegistration, setSubmittingRegistration] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [termsOpen, setTermsOpen] = useState(false);
   const [termsRead, setTermsRead] = useState(false);
+  const [policyContentReady, setPolicyContentReady] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [isSuccessScreen, setIsSuccessScreen] = useState(false);
+  const [registeredStudent, setRegisteredStudent] = useState(false);
   const [authChecked, setAuthChecked] = useState(false);
   const profileFormRef = useRef<HTMLFormElement>(null);
   const [profileFormValid, setProfileFormValid] = useState(false);
-  const existingAccount = readDemoAccount();
-  const accountFieldsValid = Boolean(registration.username.trim()) &&
-    registration.citizenId.length === 13 &&
-    (registration.password?.length ?? 0) >= 8 &&
-    registration.password === registration.confirmPassword;
+  const existingAccount = isLiveWebbApi() ? null : readDemoAccount();
+  const accountFieldErrors = accountErrors(registration);
+  const accountFieldsValid = Object.values(accountFieldErrors).every((error) => !error);
+  const accountError = (key: keyof typeof accountFieldErrors) =>
+    (key === "username" ? usernameError : "") || (accountAttempted ? accountFieldErrors[key] : "");
+  const profileErrors = {
+    firstName: touchedProfile.firstName && !registration.firstName.trim() ? "กรุณากรอกชื่อ" : "",
+    lastName: touchedProfile.lastName && !registration.lastName.trim() ? "กรุณากรอกนามสกุล" : "",
+    phone: (touchedProfile.phone || registration.phone.length > 0) && registration.phone.length !== 10
+      ? "เบอร์โทรศัพท์ต้องเป็นตัวเลข 10 หลัก" : "",
+    email: touchedProfile.email
+      ? !registration.email ? "กรุณากรอกอีเมล" : profileEmailMismatch ? "รูปแบบอีเมลไม่ถูกต้อง" : ""
+      : "",
+    province: touchedProfile.province && !registration.province ? "กรุณาเลือกจังหวัด" : "",
+    school: touchedProfile.school && !registration.school.trim() ? "กรุณากรอกโรงเรียน" : "",
+    education: touchedProfile.education && !registration.education ? "กรุณาเลือกระดับการศึกษา" : "",
+  };
   const hasDuplicateCredentials = !!existingAccount && (
     (!!registration.username.trim() && existingAccount.username.toLowerCase() === registration.username.trim().toLowerCase()) ||
     (!!registration.email.trim() && existingAccount.email.toLowerCase() === registration.email.trim().toLowerCase())
   );
 
   useEffect(() => {
-    if (localStorage.getItem(DEMO_AUTH_KEY) === "true") {
+    if (isLiveWebbApi()) {
+      let active = true;
+      fetchWebbStudentSession()
+        .then((response) => { if (active && response.ok) window.location.replace("/webb/student?view=overview"); else if (active) setAuthChecked(true); })
+        .catch(() => { if (active) setAuthChecked(true); });
+      return () => { active = false; };
+    }
+    if (isStudentSignedIn()) {
       window.location.replace("/webb/student?view=overview");
       return;
     }
@@ -73,12 +138,9 @@ export default function WebBRegistrationFlow({ initialStep = 1 }: { initialStep?
   }, []);
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem("webb-registration");
-      if (saved) setRegistration({ ...emptyRegistration, ...JSON.parse(saved) });
-    } catch {
-      localStorage.removeItem("webb-registration");
-    }
+    if (isLiveWebbApi()) return;
+    const saved = loadRegistrationDraft<Registration>();
+    if (saved) setRegistration({ ...emptyRegistration, ...saved });
   }, []);
 
   useEffect(() => {
@@ -100,23 +162,30 @@ export default function WebBRegistrationFlow({ initialStep = 1 }: { initialStep?
       const subject = params.get("subject");
       const set = params.get("set");
       if (subject) {
-        try {
-          localStorage.setItem(
-            "webb-intended-subject",
-            JSON.stringify({ subject, set: set || "A" })
-          );
-        } catch {
-          /* ignore */
-        }
+        saveIntendedSubject(subject, set || "A");
       }
     }
   }, []);
 
+  useEffect(() => {
+    const syncStepFromUrl = () => {
+      const value = parseRegistrationStep(window.location.search);
+      if (value === null) return;
+      setStep(value);
+      setProgressPercent(Math.min(value, 3) * 25);
+    };
+    window.addEventListener("popstate", syncStepFromUrl);
+    return () => window.removeEventListener("popstate", syncStepFromUrl);
+  }, []);
+
   function update<K extends keyof Registration>(key: K, value: Registration[K]) {
     setNotice("");
+    if (key === "username") setUsernameError("");
+    setTermsRead(false);
+    setTermsAccepted(false);
     setRegistration((current) => {
       const next = { ...current, [key]: value };
-      localStorage.setItem("webb-registration", JSON.stringify(next));
+      if (!isLiveWebbApi()) saveRegistrationDraft(next);
       return next;
     });
   }
@@ -129,35 +198,136 @@ export default function WebBRegistrationFlow({ initialStep = 1 }: { initialStep?
       if (typeof window !== "undefined") {
         const params = new URLSearchParams(window.location.search);
         params.set("step", String(nextStep));
-        window.history.replaceState(null, "", `/webb/register?${params.toString()}`);
+        const href = `/webb/register?${params.toString()}`;
+        if (`${window.location.pathname}${window.location.search}` !== href) window.history.pushState(null, "", href);
       }
     }
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  function submitAccount(event: FormEvent<HTMLFormElement>) {
+  async function submitAccount(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (registration.password !== registration.confirmPassword) {
-      setNotice("กรุณาตรวจสอบรหัสผ่านและยืนยันรหัสผ่านให้ตรงกัน");
+    if (checkingRegistration) return;
+    setAccountAttempted(true);
+    setNotice("");
+    setUsernameError("");
+    if (!accountFieldsValid) return;
+    if (existingAccount && existingAccount.username.toLowerCase() === registration.username.trim().toLowerCase()) {
+      setUsernameError("ชื่อผู้ใช้นี้มีบัญชีแล้ว กรุณาเข้าสู่ระบบ หรือใช้ชื่อผู้ใช้อื่น");
       return;
+    }
+    if (isLiveWebbApi()) {
+      const snapshot = JSON.stringify(registration);
+      setCheckingRegistration(true);
+      setNotice("");
+      try {
+        const response = await fetch("/api/webb/auth/student/register/validate-username", {
+          method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: registration.username }),
+        });
+        const result = await response.json().catch(() => null);
+        if (stepRef.current !== 1) return;
+        if (JSON.stringify(registrationRef.current) !== snapshot) {
+          setNotice("ข้อมูลเปลี่ยนระหว่างตรวจสอบ กรุณากดถัดไปอีกครั้ง");
+          return;
+        }
+        if (response.status === 400 || response.status === 409) {
+          setUsernameError(result?.error || "กรุณาตรวจสอบชื่อผู้ใช้");
+          return;
+        }
+        if (!response.ok || !result?.ok) {
+          setNotice(result?.error || "ไม่สามารถตรวจสอบชื่อผู้ใช้ได้ กรุณาลองอีกครั้ง");
+          return;
+        }
+      } catch {
+        if (stepRef.current === 1) setNotice("ไม่สามารถตรวจสอบชื่อผู้ใช้ได้ กรุณาลองอีกครั้ง");
+        return;
+      } finally {
+        setCheckingRegistration(false);
+      }
     }
     goTo(2);
   }
 
-  function submitProfile(event: FormEvent<HTMLFormElement>) {
+  function touchProfile(key: keyof typeof profileErrors) {
+    setTouchedProfile((current) => current[key] ? current : { ...current, [key]: true });
+  }
+
+  function profileFieldProps(key: keyof typeof profileErrors) {
+    return { ...fieldErrorProps(key, profileErrors[key]), onBlur: () => touchProfile(key) };
+  }
+
+  async function submitProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (checkingRegistration) return;
     setNotice("");
+    if (!registration.firstName.trim() || !registration.lastName.trim()) {
+      setTouchedProfile((current) => ({ ...current, firstName: true, lastName: true }));
+      return;
+    }
+    if (!registration.school.trim()) {
+      touchProfile("school");
+      return;
+    }
     if (hasDuplicateCredentials) {
       setNotice(duplicateRegistrationNotice);
       return;
     }
+    if (isLiveWebbApi()) {
+      const snapshot = JSON.stringify(registration);
+      setCheckingRegistration(true);
+      try {
+        const response = await fetch("/api/webb/auth/student/register/validate", {
+          method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+          body: snapshot,
+        });
+        const result = await response.json().catch(() => null);
+        if (stepRef.current !== 2) return;
+        if (JSON.stringify(registrationRef.current) !== snapshot) {
+          setNotice("ข้อมูลเปลี่ยนระหว่างตรวจสอบ กรุณากดถัดไปอีกครั้ง");
+          return;
+        }
+        if (!response.ok) {
+          setNotice(result?.error || "ไม่สามารถตรวจสอบข้อมูลได้ กรุณาลองอีกครั้ง");
+          return;
+        }
+      } catch {
+        setNotice("ไม่สามารถตรวจสอบข้อมูลได้ กรุณาลองอีกครั้ง");
+        return;
+      } finally {
+        setCheckingRegistration(false);
+      }
+    }
     setTermsRead(false);
+    setPolicyContentReady(false);
     setTermsAccepted(false);
     setTermsOpen(true);
   }
 
-  function confirmRegistration() {
-    if (!termsRead || !termsAccepted) return;
+  async function confirmRegistration() {
+    if (!termsRead || !termsAccepted || submittingRegistration) return;
+    if (isLiveWebbApi()) {
+      setSubmittingRegistration(true);
+      setNotice("");
+      try {
+        const response = await fetch("/api/webb/auth/student/register", {
+          method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            username: registration.username, password: registration.password, citizenId: registration.citizenId,
+            firstName: registration.firstName, lastName: registration.lastName, email: registration.email,
+            phone: registration.phone, province: registration.province, school: registration.school,
+            education: registration.education, termsAccepted: true,
+          }),
+        });
+        const result = await response.json().catch(() => null);
+        if (!response.ok) { setNotice(result?.error || (response.status === 409 ? duplicateRegistrationNotice : "ไม่สามารถบันทึกบัญชีได้ กรุณาลองอีกครั้ง")); return; }
+        setTermsOpen(false);
+        setRegisteredStudent(true);
+        setIsSuccessScreen(true);
+        return;
+      } catch { setNotice("ไม่สามารถบันทึกบัญชีได้ กรุณาลองอีกครั้ง"); return; }
+      finally { setSubmittingRegistration(false); }
+    }
     const existing = readDemoAccount();
     if (existing && (existing.username.toLowerCase() === registration.username.trim().toLowerCase() || existing.email.toLowerCase() === registration.email.trim().toLowerCase())) {
       setTermsOpen(false);
@@ -165,6 +335,7 @@ export default function WebBRegistrationFlow({ initialStep = 1 }: { initialStep?
       return;
     }
     const profile: DemoStudentProfile = {
+      id: `webb-student:${newMockId()}`,
       username: registration.username,
       password: registration.password,
       citizenId: registration.citizenId,
@@ -176,22 +347,25 @@ export default function WebBRegistrationFlow({ initialStep = 1 }: { initialStep?
       school: registration.school,
       education: registration.education,
     };
+    try { await saveDemoStudent(profile); }
+    catch { setNotice("ไม่สามารถบันทึกบัญชีได้ กรุณาลองอีกครั้ง"); setTermsOpen(false); return; }
     safeWrite(DEMO_ACCOUNT_KEY, profile);
     safeWrite(DEMO_PROFILE_KEY, profile);
-    localStorage.setItem(DEMO_AUTH_KEY, "true");
+    setStudentSignedIn(true);
     window.dispatchEvent(new Event("webb-demo-auth-updated"));
-    localStorage.setItem("webb-registration", JSON.stringify(registration));
+    saveRegistrationDraft(registration);
     addDemoEmail(profile.email, "สมัครสมาชิก Study Unith สำเร็จ", `ยินดีต้อนรับ ${profile.firstName} ${profile.lastName} · บัญชีผู้ใช้ ${profile.username} พร้อมใช้งานแล้ว (อีเมลนี้เป็นการจำลอง)`);
     setTermsOpen(false);
     setIsSuccessScreen(true);
   }
 
   function onTermsScroll(event: UIEvent<HTMLDivElement>) {
-    if (termsRead) return;
+    if (!policyContentReady) return;
     const target = event.target as HTMLDivElement;
-    if (target.scrollHeight - target.scrollTop <= target.clientHeight + 10) {
-      setTermsRead(true);
-    }
+    const atBottom = target.scrollHeight > target.clientHeight &&
+      Math.ceil(target.scrollTop + target.clientHeight) >= target.scrollHeight;
+    setTermsRead(atBottom);
+    if (!atBottom) setTermsAccepted(false);
   }
 
   if (!authChecked) return <main className="wb-registration-page" aria-busy="true" />;
@@ -200,15 +374,15 @@ export default function WebBRegistrationFlow({ initialStep = 1 }: { initialStep?
     <div className="webb-site wb-shell wb-registration-page">
       {isSuccessScreen ? (
         <main className="wb-registration-success">
-          <WebBBrand />
+          <WebBBrand studentLoggedIn={isLiveWebbApi() ? registeredStudent : undefined} />
           <section className="wb-success-card">
             <span className="wb-success-check" aria-hidden="true">✓</span>
             <h1>สมัครสมาชิกสำเร็จ</h1>
-            <p>บัญชีของคุณพร้อมใช้งานแล้ว ระบบจำลองส่งอีเมลยืนยันไปที่ <b>{registration.email}</b></p>
+            <p>{isLiveWebbApi() ? "บัญชีของคุณพร้อมใช้งานแล้ว" : <>บัญชีของคุณพร้อมใช้งานแล้ว ระบบจำลองส่งอีเมลยืนยันไปที่ <b>{registration.email}</b></>}</p>
             <div className="wb-success-summary">
               <span>ชื่อผู้ใช้ <b>{registration.username}</b></span>
               <span>ผู้สมัคร <b>{registration.firstName} {registration.lastName}</b></span>
-              <span>การแจ้งเตือน <b>สมัครสมาชิกสำเร็จ · Demo</b></span>
+              <span>การแจ้งเตือน <b>{isLiveWebbApi() ? "สมัครสมาชิกสำเร็จ" : "สมัครสมาชิกสำเร็จ · Demo"}</b></span>
             </div>
             <div className="wb-success-actions">
               <Link href="/webb">กลับสู่หน้าหลัก</Link>
@@ -228,7 +402,7 @@ export default function WebBRegistrationFlow({ initialStep = 1 }: { initialStep?
       ) : (
         <>
           <header className="wb-registration-header">
-            <WebBBrand />
+            <WebBBrand studentLoggedIn={isLiveWebbApi() ? registeredStudent : undefined} />
             <nav aria-label="เมนูสมัครสมาชิก">
               <Link href="/webb">กลับสู่หน้าหลัก</Link>
               <Link className="wb-pill-button wb-pill-outline" href="/webb/login">เข้าสู่ระบบ</Link>
@@ -255,7 +429,7 @@ export default function WebBRegistrationFlow({ initialStep = 1 }: { initialStep?
             )}
 
             {step === 1 && (
-              <form className="wb-registration-form wb-account-step" onSubmit={submitAccount}>
+              <form className="wb-registration-form wb-account-step" onSubmit={submitAccount} noValidate>
                 <label>
                   ชื่อผู้ใช้
                   <input
@@ -263,8 +437,10 @@ export default function WebBRegistrationFlow({ initialStep = 1 }: { initialStep?
                     onChange={(e) => update("username", e.target.value)}
                     placeholder="ตั้งชื่อผู้ใช้"
                     autoComplete="username"
+                    {...fieldErrorProps("username", accountError("username"))}
                     required
                   />
+                  <FieldError field="username" message={accountError("username")} />
                 </label>
                 <label>
                   เลขบัตรประชาชน
@@ -277,8 +453,10 @@ export default function WebBRegistrationFlow({ initialStep = 1 }: { initialStep?
                     inputMode="numeric"
                     minLength={13}
                     maxLength={13}
+                    {...fieldErrorProps("citizenId", accountError("citizenId"))}
                     required
                   />
+                  <FieldError field="citizenId" message={accountError("citizenId")} />
                 </label>
                 <label>
                   ตั้งค่ารหัสผ่าน
@@ -290,12 +468,15 @@ export default function WebBRegistrationFlow({ initialStep = 1 }: { initialStep?
                       placeholder="อย่างน้อย 8 ตัวอักษร"
                       autoComplete="new-password"
                       minLength={8}
+                      maxLength={128}
+                      {...fieldErrorProps("password", accountError("password"))}
                       required
                     />
                     <button type="button" onClick={() => setShowPassword((v) => !v)}>
                       {showPassword ? "ซ่อน" : "แสดง"}
                     </button>
                   </span>
+                  <FieldError field="password" message={accountError("password")} />
                 </label>
                 <label>
                   ยืนยันรหัสผ่าน
@@ -307,20 +488,23 @@ export default function WebBRegistrationFlow({ initialStep = 1 }: { initialStep?
                       placeholder="กรอกรหัสผ่านอีกครั้ง"
                       autoComplete="new-password"
                       minLength={8}
+                      maxLength={128}
+                      {...fieldErrorProps("confirmPassword", accountError("confirmPassword"))}
                       required
                     />
                     <button type="button" onClick={() => setShowConfirmPassword((v) => !v)}>
                       {showConfirmPassword ? "ซ่อน" : "แสดง"}
                     </button>
                   </span>
+                  <FieldError field="confirmPassword" message={accountError("confirmPassword")} />
                 </label>
                 <div className="wb-registration-actions">
-                  <button className="wb-registration-next" type="submit">
+                  <button className="wb-registration-next" type="submit" disabled={checkingRegistration}>
                     ถัดไป
                   </button>
                 </div>
                 {notice && (
-                  <p className="wb-registration-notice" role="alert">
+                  <p className="wb-registration-notice wb-form-error" role="alert">
                     {notice}
                   </p>
                 )}
@@ -341,8 +525,11 @@ export default function WebBRegistrationFlow({ initialStep = 1 }: { initialStep?
                     onChange={(e) => update("firstName", e.target.value)}
                     placeholder="ชื่อ"
                     autoComplete="given-name"
+                    maxLength={100}
+                    {...profileFieldProps("firstName")}
                     required
                   />
+                  <FieldError field="firstName" message={profileErrors.firstName} />
                 </label>
                 <label>
                   นามสกุล
@@ -351,30 +538,48 @@ export default function WebBRegistrationFlow({ initialStep = 1 }: { initialStep?
                     onChange={(e) => update("lastName", e.target.value)}
                     placeholder="นามสกุล"
                     autoComplete="family-name"
+                    maxLength={100}
+                    {...profileFieldProps("lastName")}
                     required
                   />
+                  <FieldError field="lastName" message={profileErrors.lastName} />
                 </label>
                 <label>
                   เบอร์โทรศัพท์
                   <input
                     value={registration.phone}
-                    onChange={(e) => update("phone", e.target.value)}
+                    onChange={(e) => update("phone", e.target.value.replace(/\D/g, "").slice(0, 10))}
                     placeholder="เบอร์โทรศัพท์"
                     type="tel"
+                    inputMode="numeric"
+                    pattern="[0-9]{10}"
+                    maxLength={10}
                     autoComplete="tel"
+                    {...profileFieldProps("phone")}
                     required
                   />
+                  <FieldError field="phone" message={profileErrors.phone} />
                 </label>
                 <label>
                   อีเมล
                   <input
                     value={registration.email}
-                    onChange={(e) => update("email", e.target.value)}
+                    onChange={(e) => {
+                      setProfileEmailMismatch(e.currentTarget.validity.typeMismatch);
+                      update("email", e.target.value);
+                    }}
                     placeholder="อีเมลสำหรับรับแจ้งเตือน"
                     type="email"
+                    maxLength={254}
                     autoComplete="email"
+                    {...fieldErrorProps("email", profileErrors.email)}
+                    onBlur={(event) => {
+                      setProfileEmailMismatch(event.currentTarget.validity.typeMismatch);
+                      touchProfile("email");
+                    }}
                     required
                   />
+                  <FieldError field="email" message={profileErrors.email} />
                 </label>
                 <label>
                   จังหวัด
@@ -382,8 +587,11 @@ export default function WebBRegistrationFlow({ initialStep = 1 }: { initialStep?
                     inputId="webb-registration-province"
                     value={registration.province}
                     onChange={(province) => update("province", province)}
+                    onBlur={() => touchProfile("province")}
+                    errorMessageId={profileErrors.province ? fieldErrorId("province") : undefined}
                     required
                   />
+                  <FieldError field="province" message={profileErrors.province} />
                 </label>
                 <label>
                   โรงเรียน
@@ -392,30 +600,36 @@ export default function WebBRegistrationFlow({ initialStep = 1 }: { initialStep?
                     onChange={(e) => update("school", e.target.value)}
                     placeholder="พิมพ์ชื่อโรงเรียน"
                     autoComplete="organization"
+                    maxLength={200}
+                    {...profileFieldProps("school")}
                     required
                   />
+                  <FieldError field="school" message={profileErrors.school} />
                 </label>
                 <label className="is-wide">
                   ระดับการศึกษา
-                  <select
+                  <WebBSelect
+                    inputId="webb-registration-education"
                     value={registration.education}
-                    onChange={(e) => update("education", e.target.value)}
+                    onChange={(education) => update("education", education)}
+                    options={educationOptions.map((edu) => ({ value: edu, label: edu }))}
+                    placeholder="เลือกระดับการศึกษา..."
+                    onBlur={() => touchProfile("education")}
+                    errorMessageId={profileErrors.education ? fieldErrorId("education") : undefined}
                     required
-                  >
-                    <option value="">เลือกระดับการศึกษา</option>
-                    {educationOptions.map((education) => <option key={education}>{education}</option>)}
-                  </select>
+                  />
+                  <FieldError field="education" message={profileErrors.education} />
                 </label>
                 <div className="wb-registration-actions">
                   <button type="button" className="wb-registration-back" onClick={() => goTo(1)}>
                     ย้อนกลับ
                   </button>
-                  <button className="wb-registration-next" type="submit" disabled={!accountFieldsValid || !profileFormValid || hasDuplicateCredentials || Boolean(notice)}>
+                  <button className="wb-registration-next" type="submit" disabled={!accountFieldsValid || !profileFormValid || hasDuplicateCredentials || checkingRegistration}>
                     ถัดไป
                   </button>
                 </div>
                 {(notice || hasDuplicateCredentials) && (
-                  <p className="wb-registration-notice is-wide" role="alert">
+                  <p className="wb-registration-notice wb-form-error is-wide" role="alert">
                     {hasDuplicateCredentials ? duplicateRegistrationNotice : notice}
                   </p>
                 )}
@@ -444,39 +658,25 @@ export default function WebBRegistrationFlow({ initialStep = 1 }: { initialStep?
           />
           <section className="wb-terms-dialog" role="dialog" aria-modal="true" aria-labelledby="wb-terms-title">
             <header>
-              <span>ก่อนสมัครสมาชิก</span>
               <h2 id="wb-terms-title">ข้อกำหนดการสมัครและใช้งาน</h2>
-              <p>ข้อความตัวอย่างสำหรับประสบการณ์ Demo</p>
+              <p>ข้อกำหนดและนโยบายที่เกี่ยวข้องกับการสมัครบัญชี</p>
             </header>
-            <div className="wb-terms-scroll" onScroll={onTermsScroll} tabIndex={0}>
-              <p className="wb-terms-intro">กรุณาอ่านข้อกำหนดทั้งหมดจนถึงด้านล่าง ก่อนยืนยันการสมัคร</p>
-              {terms.map(([title, detail], index) => (
-                <article key={title}>
-                  <span>{String(index + 1).padStart(2, "0")}</span>
-                  <div>
-                    <h3>{title}</h3>
-                    <p>{detail}</p>
-                  </div>
-                </article>
-              ))}
-              <p className="wb-terms-demo-note">
-                หมายเหตุ: ข้อความนี้เป็นตัวอย่าง UX สำหรับระบบจำลอง ไม่ใช่เอกสารข้อกำหนดทางกฎหมายฉบับใช้งานจริง
-              </p>
-            </div>
+            <WebBPolicyDocuments
+              onReady={() => setPolicyContentReady(true)}
+              onScroll={onTermsScroll}
+            />
             <label className={`wb-terms-accept${termsRead ? " is-ready" : ""}`}>
               <input
                 type="checkbox"
                 checked={termsAccepted}
-                disabled={!termsRead}
+                disabled={!policyContentReady || !termsRead}
                 onChange={(event) => setTermsAccepted(event.target.checked)}
               />
-              <span>ฉันได้อ่านและยอมรับ <span className="text-red-500">ข้อตกลงและเงื่อนไขการบริการ</span></span>
+              <span>ฉันได้อ่านและยอมรับ</span>
             </label>
             <footer>
-              <span className={termsRead ? "is-read" : ""}>
-                {termsRead ? "✓ อ่านครบแล้ว" : "เลื่อนลงเพื่ออ่านให้ครบก่อนสมัคร"}
-              </span>
-              <button type="button" disabled={!termsRead || !termsAccepted} onClick={confirmRegistration}>
+              {notice && <p className="wb-registration-notice wb-form-error" role="alert">{notice}</p>}
+              <button type="button" disabled={!termsRead || !termsAccepted || submittingRegistration} onClick={confirmRegistration}>
                 ยอมรับและสมัคร
               </button>
             </footer>

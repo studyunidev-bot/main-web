@@ -10,7 +10,7 @@ import { Providers } from "@/components/providers";
 import NextTopLoader from "nextjs-toploader";
 import { Sidebar } from "@/components/Layouts/sidebar";
 import { Header } from "@/components/Layouts/header";
-import { requireAdminSession } from "@/server/auth-options";
+import { getAppSession } from "@/server/auth-options";
 import { ThemeProvider } from "@wrksz/themes/next";
 
 const prompt = Prompt({
@@ -26,10 +26,10 @@ export const metadata = {
 };
 
 export default async function AdminLayout({ children }: { children: ReactNode }) {
-    try {
-      await requireAdminSession();
-    } catch {
-      redirect("/auth/sign-in?callbackUrl=/admins");
+    const session = await getAppSession();
+    if (!session?.user?.id) redirect("/auth/sign-in?callbackUrl=/admins");
+    if (!["STAFF", "CHECKIN", "VIEWER", "ADMIN", "SUPERADMIN"].includes(session.user.role)) {
+      redirect("/auth/access-denied");
     }
 
     return (

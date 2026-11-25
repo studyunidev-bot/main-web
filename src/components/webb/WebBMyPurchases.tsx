@@ -1,28 +1,34 @@
 "use client";
 
+import { createCanonicalRetryRequest } from "./demo-store";
+import { newMockId } from "./student/canonical-identity";
+
+import { isStudentSignedIn } from "./student/mock-session";
+
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { LuMessageSquare, LuCopy, LuCheck, LuX } from "react-icons/lu";
 import { getProduct, formatBaht, formatThaiDateTimeValue } from "./data";
 import { PublicShell } from "./PublicShell";
-import { DEMO_AUTH_KEY, readCurrentDemoPurchases, readDemoAccount, readDemoOrders, safeRead, safeWrite, type DemoOrder, type DemoPurchase } from "./demo-store";
+import { DEMO_AUTH_KEY, readCurrentDemoPurchases, readDemoAccount, readDemoOrders, type DemoOrder, type DemoPurchase } from "./demo-store";
+import { readClientRetryRequests, writeClientRetryRequests, type ClientRetryRequest } from "./student/retry-request-store";
 import { getExamPlan } from "./exam-documents";
 import { formatThaiDateTime } from "./data";
 import { inputWebBValue } from "./confirm";
 import { toast } from "react-toastify";
+import { isLiveWebbApi } from "./webb-client-api";
+import { LivePurchases } from "./student/LivePurchases";
 import WebBModalPortal from "./WebBModalPortal";
 
-type RetryRequest = { id: string; student: string; product: string; productId: string; purchaseRef: string; username: string; examSet: string; reason: string; date: string; status: "รอตรวจสอบ" | "อนุมัติ" | "ไม่อนุมัติ" };
-
-export default function WebBMyPurchases() {
+function WebBMyPurchasesMock() {
   const [purchases, setPurchases] = useState<DemoPurchase[]>([]);
   const [orders, setOrders] = useState<DemoOrder[]>([]);
-  const [retryRequests, setRetryRequests] = useState<RetryRequest[]>([]);
+  const [retryRequests, setRetryRequests] = useState<ClientRetryRequest[]>([]);
   const [lineModalPurchase, setLineModalPurchase] = useState<DemoPurchase | null>(null);
   const [copied, setCopied] = useState(false);
   const [authChecked, setAuthChecked] = useState(false);
   useEffect(() => {
-    if (localStorage.getItem(DEMO_AUTH_KEY) !== "true") {
+    if (!isStudentSignedIn()) {
       window.location.replace("/webb/login");
       return;
     }
@@ -32,7 +38,7 @@ export default function WebBMyPurchases() {
       setPurchases(readCurrentDemoPurchases());
       const username = readDemoAccount()?.username.toLowerCase();
       setOrders(readDemoOrders().filter((order) => !username || order.profileSnapshot.username.toLowerCase() === username));
-      setRetryRequests(safeRead("webb-admin-demo:tickets", []));
+      setRetryRequests(readClientRetryRequests());
     };
     refresh();
     window.addEventListener("storage", refresh);
@@ -50,29 +56,36 @@ export default function WebBMyPurchases() {
   async function requestAnotherAttempt(purchase: DemoPurchase) {
     const account = readDemoAccount();
     if (!account) return;
-    const existing = retryRequests.find((request) => request.purchaseRef === purchase.ref && request.status === "รอตรวจสอบ");
+    const existing = retryRequests.find((request) => (purchase.id ? request.purchaseId === purchase.id : request.purchaseRef === purchase.ref) && request.status === "รอตรวจสอบ");
     if (existing) {
       toast.info("ส่งคำร้องรายการนี้แล้ว · กำลังรอตรวจสอบ");
       return;
     }
     const reason = await inputWebBValue({ title: "ขอสิทธิ์สอบใหม่", value: "ระบบขัดข้องระหว่างสอบ", placeholder: "ระบุเหตุผลที่ต้องการให้ตรวจสอบ" });
     if (!reason?.trim()) return;
-    const nextRequest: RetryRequest = {
+    const nextRequest: ClientRetryRequest = {
       id: `REQ-${String(Date.now()).slice(-6)}`,
       student: `${purchase.profileSnapshot.firstName} ${purchase.profileSnapshot.lastName}`.trim(),
       product: getProduct(purchase.productId).name,
       productId: purchase.productId,
       purchaseRef: purchase.ref,
+      ...(purchase.id ? { purchaseId: purchase.id, canonicalId: `webb-request:${newMockId()}` } : {}),
       username: purchase.profileSnapshot.username,
       examSet: purchase.examSet || "A",
       reason: reason.trim(),
       date: formatThaiDateTime(),
       status: "รอตรวจสอบ",
     };
-    const next = [nextRequest, ...safeRead<RetryRequest[]>("webb-admin-demo:tickets", [])];
-    safeWrite("webb-admin-demo:tickets", next);
+    if (purchase.id && nextRequest.canonicalId) {
+      const success = await createCanonicalRetryRequest({ ...nextRequest, canonicalId: nextRequest.canonicalId, purchaseId: purchase.id }).catch(() => false);
+      if (!success) { toast.error("ไม่สามารถบันทึกคำร้องได้ กรุณาลองอีกครั้ง"); return; }
+      setRetryRequests(readClientRetryRequests());
+      toast.success("ส่งคำร้องให้ผู้ดูแลตรวจสอบแล้ว");
+      return;
+    }
+    const next = [nextRequest, ...readClientRetryRequests()];
+    await writeClientRetryRequests(next);
     setRetryRequests(next);
-    window.dispatchEvent(new Event("webb-admin-demo-updated"));
     toast.success("ส่งคำร้องให้ผู้ดูแลตรวจสอบแล้ว");
   }
 
@@ -86,7 +99,7 @@ export default function WebBMyPurchases() {
       const submitted = purchase.examStatus === "submitted";
       const interrupted = purchase.examStatus === "interrupted";
       const examAvailable = getExamPlan(product.id, purchase.examSet || "A").hasSuppliedExam;
-      const request = retryRequests.find((item) => item.purchaseRef === purchase.ref);
+      const request = retryRequests.find((item) => purchase.id ? item.purchaseId === purchase.id : item.purchaseRef === purchase.ref);
       return <article className="webb-card wb-purchase-card" key={purchase.ref}>
         <div className="wb-purchase-heading"><div><span className="webb-kicker">{purchase.ref}</span><h2>{product.name}</h2><p>{product.parts}</p></div><strong>{formatBaht(purchase.amount)}</strong></div>
         <div className="wb-purchase-meta"><span>ซื้อเมื่อ <b>{formatThaiDateTimeValue(purchase.purchasedAtIso || purchase.purchasedAt)}</b></span><span>ใบเสร็จ <b>{purchase.receipt}</b></span><span>ชำระผ่าน <b>{purchase.payment}</b></span></div>
@@ -96,7 +109,7 @@ export default function WebBMyPurchases() {
           {submitted ? (
             <>
               <Link href={`/webb/solutions?product=${product.id}&set=${encodeURIComponent(purchase.examSet || "A")}&ref=${encodeURIComponent(purchase.ref)}`}>ดูเฉลย PDF →</Link>
-              <Link href={`/webb/results?product=${product.id}`}>ดูผลสอบ</Link>
+              <Link href="/webb/student?view=results">ดูผลสอบ</Link>
             </>
           ) : interrupted ? (
             request?.status === "รอตรวจสอบ" ? (
@@ -241,4 +254,9 @@ export default function WebBMyPurchases() {
     </WebBModalPortal>
   )}
   </PublicShell>;
+}
+
+export default function WebBMyPurchases() {
+  if (isLiveWebbApi()) return <LivePurchases />;
+  return <WebBMyPurchasesMock />;
 }

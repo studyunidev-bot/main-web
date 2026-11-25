@@ -1,6 +1,7 @@
 import { getWebbAdminSessionAccess } from "@/server/webb/permissions";
 import { webbPrisma } from "@/server/webb/prisma";
 import { projectWebbAdminRoles } from "@/server/webb/permission-rules";
+import { hasWebbSameOrigin } from "@/server/webb/request-security";
 
 const superAdminPermissions = Object.fromEntries(
   ["overview", "exams", "students", "finance", "results"].map((resource) => [resource, {
@@ -29,8 +30,7 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
-  const origin = request.headers.get("origin");
-  if (!origin || new URL(origin).host !== new URL(request.url).host) return Response.json({ ok: false, error: "Invalid request origin" }, { status: 403 });
+  if (!hasWebbSameOrigin(request)) return Response.json({ ok: false, error: "Invalid request origin" }, { status: 403 });
   const session = await getWebbAdminSessionAccess();
   if (!session.ok) return Response.json({ ok: false, error: session.error }, { status: session.status });
   const userId = session.userId;

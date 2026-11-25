@@ -1,6 +1,7 @@
 import { authorizeWebbAdmin } from "@/server/webb/permissions";
 import { orderStatusForFilter, orderStatusLabel } from "@/server/webb/order-contract";
 import { webbPrisma } from "@/server/webb/prisma";
+import { webbOrderFamilyWhere, type WebbOrderFamily } from "@/server/webb/order-family-filter";
 import { hasWebbSameOrigin } from "@/server/webb/request-security";
 import { z } from "zod";
 
@@ -13,6 +14,7 @@ const querySchema = z.object({
   page: z.coerce.number().int().min(1).max(10000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(50),
   q: z.string().trim().max(100).optional(),
+  family: z.enum(["TGAT", "TPAT", "A-Level", "NETSAT", "OTHER"]).optional(),
   from: date.optional(),
   to: date.optional(),
 }).refine(({ from, to }) => !from || !to || from <= to);
@@ -25,7 +27,7 @@ export async function GET(request: Request) {
   const parsed = querySchema.safeParse({
     page: params.get("page") ?? undefined, limit: params.get("limit") ?? undefined,
     q: params.get("q") ?? undefined, from: params.get("from") ?? undefined,
-    to: params.get("to") ?? undefined,
+    to: params.get("to") ?? undefined, family: params.get("family") ?? undefined,
   });
   if (!parsed.success) return Response.json({ ok: false, error: "Invalid order filters or pagination" }, { status: 400 });
   const label = params.get("status") ?? "";
@@ -33,8 +35,9 @@ export async function GET(request: Request) {
   if (status === null) return Response.json({ ok: false, error: "Invalid order status filter" }, { status: 400 });
 
   try {
-    const { page, limit, q, from, to } = parsed.data;
+    const { page, limit, q, from, to, family } = parsed.data;
     const where = {
+      ...webbOrderFamilyWhere(family as WebbOrderFamily | undefined),
       ...(status ? { status } : {}),
       ...(from || to ? { day: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
       ...(q ? { OR: [
@@ -79,9 +82,9 @@ export async function GET(request: Request) {
 
 const mutationSchema = z.object({
   orderId: z.string().trim().min(1).max(120),
-  status: z.enum(["หมดอายุ", "ยกเลิก", "ไม่สำเร็จ"]),
+  status: z.enum(["หมดอายุ", "ยกเลิก", "ไม่สำเร็จ", "คืนเงินแล้ว"]),
 }).strict();
-const statusForAdminAction = { "หมดอายุ": "EXPIRED", "ยกเลิก": "CANCELLED", "ไม่สำเร็จ": "FAILED" } as const;
+const statusForAdminAction = { "หมดอายุ": "EXPIRED", "ยกเลิก": "CANCELLED", "ไม่สำเร็จ": "FAILED", "คืนเงินแล้ว": "REFUNDED" } as const;
 
 export async function PATCH(request: Request) {
   if (!hasWebbSameOrigin(request)) return Response.json({ ok: false, error: "Invalid request origin" }, { status: 403 });
@@ -95,15 +98,81 @@ export async function PATCH(request: Request) {
       const order = await tx.webbOrder.findFirst({ where: { OR: [{ id: parsed.data.orderId }, { orderRef: parsed.data.orderId }] }, select: { id: true, orderRef: true, status: true } });
       if (!order) throw new Error("ORDER_NOT_FOUND");
       if (order.status === nextStatus) return { order, replayed: true };
-      if (order.status !== "PENDING") throw new Error("ORDER_NOT_PENDING");
-      const updated = await tx.webbOrder.update({ where: { id: order.id }, data: { status: nextStatus }, select: { id: true, orderRef: true, status: true } });
-      await tx.webbAuditLog.create({ data: { time: new Date().toISOString(), actor: access.userId, action: `เปลี่ยนสถานะคำสั่งซื้อเป็น${parsed.data.status}`, target: order.orderRef } });
-      return { order: updated, replayed: false };
+
+      const actorUser = await tx.user.findUnique({
+        where: { id: access.userId },
+        select: { email: true, fullName: true },
+      });
+      const actorLabel = actorUser ? `${actorUser.fullName || actorUser.email} (${actorUser.email})` : access.userId;
+
+      if (order.status === "PENDING") {
+        if (!["EXPIRED", "CANCELLED", "FAILED"].includes(nextStatus)) throw new Error("INVALID_TRANSITION");
+        const updated = await tx.webbOrder.update({ where: { id: order.id }, data: { status: nextStatus }, select: { id: true, orderRef: true, status: true } });
+        await tx.webbAuditLog.create({ data: { time: new Date().toISOString(), actor: actorLabel, action: `เปลี่ยนสถานะคำสั่งซื้อเป็น${parsed.data.status}`, target: order.orderRef } });
+        return { order: updated, replayed: false };
+      }
+
+      if (order.status === "PAID") {
+        if (nextStatus !== "CANCELLED" && nextStatus !== "REFUNDED") throw new Error("ORDER_ALREADY_PAID");
+        const activeAttempts = await tx.webbAttempt.findMany({
+          where: { purchase: { orderId: order.id }, status: "in_progress" },
+          select: { id: true, attemptRef: true },
+        });
+        if (activeAttempts.length > 0) {
+          await tx.webbAttempt.updateMany({
+            where: { id: { in: activeAttempts.map((a) => a.id) } },
+            data: { status: "interrupted" },
+          });
+        }
+
+        const purchases = await tx.webbPurchase.findMany({
+          where: { orderId: order.id },
+          include: { revocation: true },
+        });
+        const now = new Date();
+        for (const p of purchases) {
+          if (!p.revocation) {
+            await tx.webbPurchaseRevocation.create({
+              data: {
+                purchaseId: p.id,
+                revokedById: access.userId,
+                reason: activeAttempts.length > 0
+                  ? "ผู้ดูแลบังคับยกเลิกบิลคำสั่งซื้อขณะมีรอบสอบค้าง"
+                  : "ผู้ดูแลยกเลิกบิลคำสั่งซื้อ",
+                revokedAt: now,
+              },
+            });
+          }
+        }
+        const updated = await tx.webbOrder.update({
+          where: { id: order.id },
+          data: { status: nextStatus },
+          select: { id: true, orderRef: true, status: true },
+        });
+
+        const actionText = activeAttempts.length > 0
+          ? `[อันตราย] บังคับยกเลิกบิลคำสั่งซื้อ ${order.orderRef} (ตัดสิทธิ์ขณะสอบค้าง ${activeAttempts.map((a) => a.attemptRef).join(", ")})`
+          : `ยกเลิกบิลคำสั่งซื้อ ${order.orderRef} และถอนสิทธิ์สอบ`;
+
+        await tx.webbAuditLog.create({
+          data: {
+            time: now.toISOString(),
+            actor: actorLabel,
+            action: actionText,
+            target: order.orderRef,
+          },
+        });
+        return { order: updated, replayed: false };
+      }
+
+      throw new Error("ORDER_NOT_MODIFIABLE");
     }, { isolationLevel: "Serializable" });
     return Response.json({ ok: true, data: { canonicalId: result.order.id, ref: result.order.orderRef, status: orderStatusLabel(result.order.status), replayed: result.replayed } });
   } catch (error) {
     if (error instanceof Error && error.message === "ORDER_NOT_FOUND") return Response.json({ ok: false, error: "Order not found" }, { status: 404 });
-    if (error instanceof Error && error.message === "ORDER_NOT_PENDING") return Response.json({ ok: false, error: "Only pending orders can be expired, cancelled or failed" }, { status: 409 });
+    if (error instanceof Error && error.message === "ACTIVE_ATTEMPT_IN_PROGRESS") return Response.json({ ok: false, error: "ไม่สามารถยกเลิกบิลได้ เนื่องจากนักเรียนกำลังทำข้อสอบอยู่ในขณะนี้" }, { status: 409 });
+    if (error instanceof Error && error.message === "ORDER_ALREADY_PAID") return Response.json({ ok: false, error: "คำสั่งซื้อที่ชำระเงินแล้ว รองรับเฉพาะการยกเลิกบิลหรือคืนเงินเท่านั้น" }, { status: 409 });
+    if (error instanceof Error && (error.message === "ORDER_NOT_PENDING" || error.message === "ORDER_NOT_MODIFIABLE" || error.message === "INVALID_TRANSITION")) return Response.json({ ok: false, error: "สถานะคำสั่งซื้อไม่สามารถดำเนินการได้" }, { status: 409 });
     if (typeof error === "object" && error !== null && "code" in error && error.code === "P2034") return Response.json({ ok: false, error: "Order changed concurrently; reload and retry" }, { status: 409 });
     return Response.json({ ok: false, error: "Unable to persist WebB order transition" }, { status: 503 });
   }

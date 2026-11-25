@@ -36,6 +36,19 @@ export type TGAT3AnswerRule = {
   isReviewed?: boolean;
 };
 
+/** Existing TGAT3 readiness validation shared by mock catalog and version publication. */
+export function isValidTgat3ScoringRule(value: unknown): boolean {
+  const isRecord = (item: unknown): item is Record<string, unknown> => !!item && typeof item === "object" && !Array.isArray(item);
+  if (!isRecord(value) || typeof value.id !== "string" || !Number.isInteger(value.questionNumber) || typeof value.partId !== "string") return false;
+  if (value.isSecondOfLinkedPair === true) return true;
+  if (typeof value.maxScore !== "number" || !Number.isFinite(value.maxScore) || value.maxScore <= 0) return false;
+  if (value.responseType === "single") return typeof value.singleCorrectChoice === "string" && Boolean(value.singleCorrectChoice);
+  if (value.responseType === "weighted") return isRecord(value.weightedScores) && Object.keys(value.weightedScores).length > 0;
+  if (value.responseType === "multiple") return Array.isArray(value.targetChoices) && value.targetChoices.length > 0;
+  if (value.responseType === "linked") return Array.isArray(value.acceptedPairs) && value.acceptedPairs.length > 0;
+  return false;
+}
+
 export type TGAT3ScoreSummary = {
   totalQuestions: number;
   rawTotalScore: number;
@@ -68,6 +81,7 @@ export function normalizeChoice(val: string | number | undefined | null): string
   if (str === "C") return "3";
   if (str === "D") return "4";
   if (str === "E") return "5";
+  if (str === "F") return "6";
   return str;
 }
 
@@ -113,8 +127,8 @@ export function gradeWeightedChoice(rule: TGAT3AnswerRule, studentAnswer: unknow
  * - Compares all four choices, awarding 0.25 per correctly marked or unmarked choice.
  * - Special condition: 0 points if student left the entire question unanswered.
  */
-export function gradeMultipleResponse(rule: TGAT3AnswerRule, studentAnswer: unknown): number {
-  const allChoices = ["1", "2", "3", "4"];
+export function gradeMultipleResponse(rule: TGAT3AnswerRule, studentAnswer: unknown, choiceCount = 4): number {
+  const allChoices = Array.from({ length: choiceCount }, (_, index) => String(index + 1));
   const validChoices = new Set(allChoices);
   const selected = normalizeChoices(studentAnswer).filter((choice) =>
     validChoices.has(choice),
@@ -138,7 +152,7 @@ export function gradeMultipleResponse(rule: TGAT3AnswerRule, studentAnswer: unkn
     }
   }
 
-  return Number(((correctCount * rule.maxScore) / 4).toFixed(4));
+  return Number(((correctCount * rule.maxScore) / choiceCount).toFixed(4));
 }
 
 /**
@@ -171,7 +185,8 @@ export function gradeLinkedQuestions(
 export function gradeTGAT3Question(
   rule: TGAT3AnswerRule,
   studentAnswer: unknown,
-  pairedAnswer?: unknown
+  pairedAnswer?: unknown,
+  choiceCount?: number,
 ): number {
   if (rule.isSecondOfLinkedPair) {
     // Second question of a pair does not get independent score
@@ -184,7 +199,7 @@ export function gradeTGAT3Question(
     case "weighted":
       return gradeWeightedChoice(rule, studentAnswer);
     case "multiple":
-      return gradeMultipleResponse(rule, studentAnswer);
+      return gradeMultipleResponse(rule, studentAnswer, choiceCount);
     case "linked":
       return gradeLinkedQuestions(rule, studentAnswer, pairedAnswer);
     default:

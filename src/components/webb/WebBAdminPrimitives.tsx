@@ -24,6 +24,7 @@ export function Button({
   disabled = false,
   ariaLabel,
   title,
+  className = "",
 }: {
   children: ReactNode;
   onClick?: () => void;
@@ -32,6 +33,7 @@ export function Button({
   disabled?: boolean;
   ariaLabel?: string;
   title?: string;
+  className?: string;
 }) {
   const styles =
     variant === "primary"
@@ -46,7 +48,7 @@ export function Button({
       disabled={disabled}
       aria-label={ariaLabel}
       title={title}
-      className={`inline-flex min-h-10 items-center justify-center rounded-xl px-3.5 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-45 ${styles}`}
+      className={`inline-flex min-h-10 items-center justify-center rounded-xl px-3.5 py-2 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-45 ${styles} ${className}`}
     >
       {children}
     </button>
@@ -73,5 +75,48 @@ export function Badge({
     >
       {children}
     </span>
+  );
+}
+
+export function AdminSwitch({
+  checked,
+  onChange,
+  disabled = false,
+  ariaLabel,
+  title,
+  label,
+  className = "",
+}: {
+  checked: boolean;
+  onChange?: () => void;
+  disabled?: boolean;
+  ariaLabel?: string;
+  title?: string;
+  label?: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={`inline-flex items-center gap-2.5 ${className}`}>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        disabled={disabled}
+        aria-label={ariaLabel}
+        title={title}
+        onClick={onChange}
+        className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 ${
+          checked ? "bg-emerald-500" : "bg-slate-300"
+        }`}
+      >
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow ring-0 transition duration-200 ease-in-out ${
+            checked ? "translate-x-5" : "translate-x-0"
+          }`}
+        />
+      </button>
+      {label && <span className="text-xs font-semibold text-slate-700">{label}</span>}
+    </div>
   );
 }

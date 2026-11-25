@@ -15,7 +15,8 @@ import { authorizeWebbAdmin } from "@/server/webb/permissions";
 import { webbPrisma } from "@/server/webb/prisma";
 import { hasWebbSameOrigin } from "@/server/webb/request-security";
 import { assertReviewerSeparated } from "@/server/webb/review-separation";
-import { validatePublishedPartSettings } from "@/server/webb/version-part-settings";
+import { buildExamVersionReviewItemIds, computePartAwareVersionContentHash, hasCompleteExamVersionReviewCoverage, validatePdfVersionArtifactCoverage, validatePdfVersionPart, validatePublishedPartSettings } from "@/server/webb/version-part-settings";
+import { activatePublishedExamSetForCatalog } from "@/server/webb/exam-set-publication";
 
 export const runtime = "nodejs";
 
@@ -46,12 +47,18 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       where: { id },
       include: {
         questions: true,
-        parts: true,
+        parts: { include: { answerSlots: true } },
         artifacts: true,
         answerKeyRevisions: true,
         scoringRevisions: true,
         reviews: { orderBy: [{ createdAt: "desc" }, { id: "desc" }] },
-        examSet: { include: { offers: { include: { offer: true } } } },
+        examSet: {
+          include: {
+            offers: {
+              include: { offer: { include: { product: { select: { isTrial: true } } } } },
+            },
+          },
+        },
       },
     });
     if (!version) return Response.json({ ok: false, error: "Exam Version was not found" }, { status: 404 });
@@ -73,16 +80,53 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const scoring = version.scoringRevisions.find((revision) => revision.id === version.scoringRevisionId && revision.examVersionId === version.id);
     if (!answerKey || !scoring) return Response.json({ ok: false, error: "Version-bound Answer Key or Scoring Revision is missing" }, { status: 422 });
 
+    const requiredPartIds = [...new Set(version.examSet.offers.flatMap(({ offer }) => partIds(offer.requiredParts)))];
+    if (!requiredPartIds.length) {
+      return Response.json({ ok: false, error: "No valid Required Parts are configured for this Exam Set" }, { status: 422 });
+    }
     const questionIds = manifest.questionMap.map((question) => question.questionId);
     const questionRows = new Map(version.questions.map((question) => [question.id, question]));
     const versionParts = new Map(version.parts.map((part) => [part.partId, part]));
-    if (!questionIds.length || new Set(questionIds).size !== questionIds.length || questionRows.size !== questionIds.length || questionIds.some((questionId) => {
+    const requiredPdfParts = manifest.contentHashVersion === 2
+      ? version.parts.filter((part) => requiredPartIds.includes(part.partId) && part.contentMode === "PDF")
+      : [];
+    if (manifest.contentHashVersion === 2) {
+      if (!manifest.parts || manifest.parts.length !== version.parts.length || manifest.parts.some((part) => {
+        const saved = versionParts.get(part.partId);
+        return !saved || saved.partCodeSnapshot !== part.partCode || saved.titleSnapshot !== part.title ||
+          saved.position !== part.ordinal || saved.contentMode.toLowerCase() !== part.contentMode;
+      }) || requiredPartIds.some((partId) => !versionParts.has(partId))) {
+        return Response.json({ ok: false, error: "Version Part snapshots do not match the Exam Set" }, { status: 422 });
+      }
+      if ((!questionIds.length && !requiredPdfParts.length) || new Set(questionIds).size !== questionIds.length || questionRows.size !== questionIds.length || questionIds.some((questionId) => {
+        const question = questionRows.get(questionId);
+        const ref = manifest.questionMap.find((item) => item.questionId === questionId);
+        const ownedPart = ref ? versionParts.get(ref.partId) : undefined;
+        return !question || question.examVersionId !== version.id || question.partId !== ref?.partId || question.revision !== version.revision ||
+          !ownedPart || ownedPart.contentMode !== "STRUCTURED" || question.versionPartId !== ownedPart.id || !requiredPartIds.includes(question.partId);
+      })) return Response.json({ ok: false, error: "Question snapshot does not match this Version and Revision" }, { status: 422 });
+      if (requiredPartIds.some((partId) => {
+        const part = versionParts.get(partId)!;
+        const count = manifest.questionMap.filter((reference) => reference.partId === partId).length;
+        return part.contentMode === "STRUCTURED" ? count === 0 : count !== 0;
+      })) return Response.json({ ok: false, error: "Question Map does not match the required Structured/PDF Parts" }, { status: 422 });
+      if (requiredPdfParts.some((part) => validatePdfVersionPart(part).length > 0)) {
+        return Response.json({ ok: false, error: "PDF Part answers or Answer Slots do not match the saved Version settings" }, { status: 422 });
+      }
+    } else if (!questionIds.length || new Set(questionIds).size !== questionIds.length || questionRows.size !== questionIds.length || questionIds.some((questionId) => {
       const question = questionRows.get(questionId);
       const ref = manifest.questionMap.find((item) => item.questionId === questionId);
       const ownedPart = ref ? versionParts.get(ref.partId) : undefined;
       return !question || question.examVersionId !== version.id || question.partId !== ref?.partId || question.revision !== version.revision ||
         (manifest.parts?.length ? !ownedPart || ownedPart.contentMode !== "STRUCTURED" || question.versionPartId !== ownedPart.id : false);
     })) return Response.json({ ok: false, error: "Question snapshot does not match this Version and Revision" }, { status: 422 });
+    if (!validatePublishedPartSettings(version.parts, manifest.questionMap.map((reference) => ({
+      partId: reference.partId,
+      ordinal: reference.ordinal,
+      content: questionRows.get(reference.questionId)?.content,
+    })), requiredPartIds)) {
+      return Response.json({ ok: false, error: "Published Part settings do not match the Question range, response mode, choices, duration or score maximum" }, { status: 422 });
+    }
 
     const keyEntries = rows(record(answerKey.answerKey).entries);
     const scoreEntries = rows(record(scoring.rules).entries);
@@ -131,14 +175,14 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       return Response.json({ ok: false, error: "Answer Key or Scoring Revision content hash mismatch" }, { status: 422 });
     }
 
-    const requiredPartIds = [...new Set(version.examSet.offers.flatMap(({ offer }) => partIds(offer.requiredParts)))];
-    if (!requiredPartIds.length) return Response.json({ ok: false, error: "No Required Parts are configured for this Exam Set" }, { status: 422 });
-    if (!validatePublishedPartSettings(version.parts, manifest.questionMap.map((reference) => ({
-      partId: reference.partId,
-      ordinal: reference.ordinal,
-      content: questionRows.get(reference.questionId)?.content,
-    })), requiredPartIds)) {
-      return Response.json({ ok: false, error: "Published Part settings do not match the Question range, response mode, choices, duration or score maximum" }, { status: 422 });
+    const trialOffers = version.examSet.offers.filter(({ offer }) => offer.product.isTrial);
+    if (trialOffers.some(({ offer }) => {
+      const parts = partIds(offer.requiredParts);
+      return parts.length < 1 || new Set(parts).size !== parts.length ||
+        parts.some((partId) => !version.parts.some((part) => part.partId === partId) ||
+          !manifest.parts?.some((part) => part.partId === partId));
+    })) {
+      return Response.json({ ok: false, error: "ข้อสอบทดลองต้องมี Required Parts ครบตามจำนวน Part ที่ผูกกับชุดนี้ใน Published Version" }, { status: 422 });
     }
     if (requiredPartIds.includes("tgat3")) {
       const tgat3Questions = manifest.questionMap.filter((question) => question.partId === "tgat3");
@@ -150,11 +194,13 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     }
     const review = version.reviews[0];
     const reviewEvidence = record(review?.evidence);
+    const reviewItemIds = manifest.contentHashVersion === 2
+      ? buildExamVersionReviewItemIds(manifest.questionMap, requiredPdfParts)
+      : questionIds;
     const reviewMatchesCurrentVersion = review?.decision.toUpperCase() === "APPROVED" &&
       reviewEvidence.manifestId === manifest.reviewManifestId &&
       reviewEvidence.manifestHash === version.manifestHash && reviewEvidence.contentHash === version.contentHash &&
-      strings(reviewEvidence.reviewedQuestionIds).length === questionIds.length &&
-      questionIds.every((questionId) => strings(reviewEvidence.reviewedQuestionIds).includes(questionId));
+      hasCompleteExamVersionReviewCoverage(reviewItemIds, strings(reviewEvidence.reviewedQuestionIds));
     if (reviewMatchesCurrentVersion && review) {
       try { assertReviewerSeparated(version.contentAuthorIds, review.reviewerId); }
       catch { return Response.json({ ok: false, error: "Published Version cannot use self-review evidence" }, { status: 422 }); }
@@ -177,10 +223,23 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         reviewedAt: typeof record(review.evidence).reviewedAt === "string" ? record(review.evidence).reviewedAt : review.createdAt.toISOString(),
       },
     };
-    if (await computeExamVersionContentHash(content) !== version.contentHash) {
+    const contentHash = manifest.contentHashVersion === 2
+      ? await computePartAwareVersionContentHash({
+        requiredPartIds, questions: content.questions, answerEntries: keyEntries, scoringEntries: scoreEntries,
+        ...(Array.isArray(dynamicRules) ? { tgat3Rules: dynamicRules } : {}), parts: version.parts,
+      })
+      : await computeExamVersionContentHash(content);
+    if (contentHash !== version.contentHash) {
       return Response.json({ ok: false, error: "Answer Key, Scoring, Review, or Required Parts content hash mismatch" }, { status: 422 });
     }
     const artifactRows = new Map(version.artifacts.map((artifact) => [artifact.artifactId, artifact]));
+    if (manifest.contentHashVersion === 2 && (version.artifacts.some((artifact) => artifact.mediaType !== "application/pdf") ||
+      validatePdfVersionArtifactCoverage(
+        requiredPartIds,
+        version.parts.map((part) => ({ id: part.id, partId: part.partId, contentMode: part.contentMode })),
+        manifest.artifacts.map((artifact) => ({ id: artifact.id, partId: artifact.partId })),
+        version.artifacts.map((artifact) => ({ artifactId: artifact.artifactId, partId: artifact.partId, versionPartId: artifact.versionPartId })),
+      ).length)) return Response.json({ ok: false, error: "PDF artifacts must be stored exactly once against each required PDF Part" }, { status: 422 });
     if (manifest.artifacts.length !== artifactRows.size || manifest.artifacts.some((artifact) => {
       const stored = artifactRows.get(artifact.id);
       const ownedPart = versionParts.get(artifact.partId);
@@ -202,6 +261,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       answerKey: { revisionId: answerKey.id, questionIds: keyIds },
       scoring: { revisionId: scoring.id, questionIds: scoreIds },
       review: { manifestId: manifest.reviewManifestId, questionIds: strings(record(review.evidence).reviewedQuestionIds) },
+      reviewItemIds,
       artifactSources,
     });
     if (!validation.ready) return Response.json({ ok: false, error: `Publication blocked: ${issueText(validation.issues)}`, issues: validation.issues }, { status: 422 });
@@ -216,14 +276,15 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const updated = await webbPrisma.$transaction(async (tx) => {
       const currentBindings = await tx.webbOfferSet.findMany({
         where: { examSetId: version.examSetId },
-        select: { offerId: true, offer: { select: { requiredParts: true } } },
+        select: { offerId: true, offer: { select: { requiredParts: true, product: { select: { id: true, isTrial: true } } } } },
       });
       const currentRequiredParts = [...new Set(currentBindings.flatMap((binding) => partIds(binding.offer.requiredParts)))];
       if (!sameMembers(currentRequiredParts, requiredPartIds)) throw new Error("Offer Required Parts changed during publication; reload and retry");
       const changed = await tx.webbExamVersion.updateMany({
         where: { id: version.id, status: "IN_REVIEW", manifestHash: version.manifestHash, contentHash: version.contentHash },
         data: { status: "PUBLISHED", manifest: publishedManifest as unknown as Prisma.InputJsonObject,
-          manifestHash, canonicalization: "WEBB-CJSON-1", publishedAt },
+          manifestHash, canonicalization: "WEBB-CJSON-1", publishedAt,
+          durationMinutesSnapshot: version.examSet.durationMinutes ?? undefined },
       });
       if (changed.count !== 1) throw new Error("Exam Version changed during publication; reload and retry");
       const matchingOfferIds = currentBindings.filter((binding) =>
@@ -233,6 +294,12 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         where: { examSetId: version.examSetId, offerId: { in: matchingOfferIds } },
         data: { examVersionId: version.id, versionBindingStatus: "KNOWN" },
       });
+      const matchingProductIds = currentBindings
+        .filter((binding) => matchingOfferIds.includes(binding.offerId) && !binding.offer.product.isTrial)
+        .map((binding) => binding.offer.product.id);
+      if (matchingProductIds.length) {
+        await activatePublishedExamSetForCatalog(tx, version.examSetId, matchingProductIds, access.userId);
+      }
       await tx.webbAuditLog.create({ data: {
         time: publishedAt.toISOString(), actor: access.userId,
         action: "WEBB_EXAM_VERSION_PUBLISHED", target: version.id,
@@ -244,7 +311,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (error instanceof Error && /storage is not configured/i.test(error.message)) {
       return Response.json({ ok: false, error: "Development Artifact Storage is not configured" }, { status: 503 });
     }
-    if (error instanceof Error && /missing or failed SHA-256|changed during publication|Offer Required Parts changed/.test(error.message)) {
+    if (typeof error === "object" && error !== null && "code" in error && error.code === "P2034") {
+      return Response.json({ ok: false, error: "Publication conflicted with a concurrent exam update; reload and retry" }, { status: 409 });
+    }
+    if (error instanceof Error && /missing or failed SHA-256|changed during publication|Offer Required Parts changed|Active Exam Attempts changed|Student purchase changed/.test(error.message)) {
       return Response.json({ ok: false, error: error.message }, { status: 409 });
     }
     return Response.json({ ok: false, error: "Unable to validate and publish WebB Exam Version" }, { status: 503 });

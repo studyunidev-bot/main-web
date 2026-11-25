@@ -1,10 +1,68 @@
 import { z } from "zod";
+import { randomUUID } from "node:crypto";
 import { authorizeWebbAdmin } from "@/server/webb/permissions";
 import { hasWebbSameOrigin } from "@/server/webb/request-security";
 import { evaluateWebbRevokeEligibility } from "@/server/webb/refund-revoke-policy";
 import { webbPrisma } from "@/server/webb/prisma";
+import { hashWebbRequestPayload } from "@/server/webb/student-request-contract";
 
 const schema = z.object({ requestRef: z.string().trim().min(1).max(120), note: z.string().trim().min(3).max(1000) }).strict();
+const directSchema = z.object({ purchaseId: z.string().uuid(), note: z.string().trim().min(3).max(1000) }).strict();
+
+export async function POST(request: Request) {
+  if (!hasWebbSameOrigin(request)) return Response.json({ ok: false, error: "Invalid request origin" }, { status: 403 });
+  const access = await authorizeWebbAdmin("approvals.write");
+  if (!access.ok) return Response.json({ ok: false, error: access.error }, { status: access.status });
+  const root = await webbPrisma.webbAdminMembership.findFirst({ where: { userId: access.userId, isActive: true, role: { key: "super-admin", isActive: true } }, select: { id: true } }).catch(() => null);
+  if (!root) return Response.json({ ok: false, error: "ต้องเป็น Super Admin จึงจะถอนสิทธิ์สอบได้" }, { status: 403 });
+  const parsed = directSchema.safeParse(await request.json().catch(() => null));
+  if (!parsed.success) return Response.json({ ok: false, error: "ข้อมูลรายการซื้อหรือเหตุผลไม่ถูกต้อง" }, { status: 400 });
+  try {
+    const result = await webbPrisma.$transaction(async (tx) => {
+      const purchase = await tx.webbPurchase.findUnique({
+        where: { id: parsed.data.purchaseId },
+        include: { order: true, attempts: { select: { status: true } }, revocation: true },
+      });
+      if (!purchase) throw new Error("PURCHASE_NOT_FOUND");
+      if (purchase.revocation) return { revokedAt: purchase.revocation.revokedAt, replayed: true };
+      if (purchase.examStatus !== "submitted") throw new Error("REVOKE_NOT_ELIGIBLE");
+      const eligibility = evaluateWebbRevokeEligibility({
+        paid: purchase.order.status === "PAID", alreadyRevoked: false, attempts: purchase.attempts,
+      });
+      if (!eligibility.allowed) throw new Error(eligibility.activeAttempt ? "REVOKE_ACTIVE_ATTEMPT" : "REVOKE_NOT_ELIGIBLE");
+      const now = new Date();
+      const changed = await tx.webbPurchase.updateMany({
+        where: { id: purchase.id, order: { status: "PAID" }, revocation: { is: null }, attempts: { none: { status: "in_progress" } } },
+        data: { updatedAt: now },
+      });
+      if (changed.count !== 1) throw new Error("REVOKE_TARGET_CONFLICT");
+      await tx.webbPurchaseRevocation.create({ data: { purchaseId: purchase.id, revokedById: access.userId, reason: parsed.data.note, revokedAt: now } });
+      const requestRef = `WR-${randomUUID().replaceAll("-", "").slice(0, 20).toUpperCase()}`;
+      await tx.webbStudentRequest.create({ data: {
+        requestRef, studentId: purchase.studentId, purchaseId: purchase.id, type: "REVOKE", status: "APPROVED",
+        requestKey: `admin-direct:${randomUUID()}`,
+        payloadHash: hashWebbRequestPayload({ type: "REVOKE", purchaseId: purchase.id, attemptId: null, reason: parsed.data.note }),
+        reason: parsed.data.note, decisionNote: parsed.data.note, decidedById: access.userId, decidedAt: now,
+        events: { create: { actorId: access.userId, action: "DIRECT_REVOKE_PURCHASE_ACCESS", toStatus: "APPROVED", note: parsed.data.note } },
+      } });
+      await tx.webbAuditLog.create({ data: { time: now.toISOString(), actor: access.userId,
+        action: `Revoke WebB Purchase access; history retained: ${parsed.data.note}`, target: purchase.id } });
+      return { revokedAt: now, replayed: false };
+    }, { isolationLevel: "Serializable" });
+    return Response.json({ ok: true, data: { purchaseId: parsed.data.purchaseId, accessRevokedAt: result.revokedAt }, replayed: result.replayed, historyPreserved: true }, { headers: { "Cache-Control": "private, no-store" } });
+  } catch (error) {
+    if (error instanceof Error) {
+      const messages: Record<string, [number, string]> = {
+        PURCHASE_NOT_FOUND: [404, "ไม่พบรายการซื้อ"],
+        REVOKE_ACTIVE_ATTEMPT: [409, "รอบสอบยังดำเนินอยู่ ไม่สามารถถอนสิทธิ์ได้"],
+        REVOKE_NOT_ELIGIBLE: [409, "รายการซื้อนี้ถอนสิทธิ์ไม่ได้"],
+        REVOKE_TARGET_CONFLICT: [409, "สิทธิ์สอบเปลี่ยนระหว่างดำเนินการ กรุณาโหลดใหม่"],
+      };
+      if (messages[error.message]) return Response.json({ ok: false, error: messages[error.message][1] }, { status: messages[error.message][0] });
+    }
+    return Response.json({ ok: false, error: "ถอนสิทธิ์สอบไม่สำเร็จ" }, { status: 503 });
+  }
+}
 
 export async function PATCH(request: Request) {
   if (!hasWebbSameOrigin(request)) return Response.json({ ok: false, error: "Invalid request origin" }, { status: 403 });

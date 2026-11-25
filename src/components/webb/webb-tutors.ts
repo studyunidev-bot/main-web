@@ -1,3 +1,4 @@
+import { readMockJson, writeMockJson } from "./mock-storage";
 export type TutorSubject = {
   id: string;
   title: string;
@@ -60,9 +61,8 @@ export function getTutorsForCategory(kind: string): TutorSubject[] {
     return defaults;
   }
   try {
-    const raw = window.localStorage.getItem(`webb-subject-tutors:${kind}`);
-    if (raw) {
-      const parsed = JSON.parse(raw);
+    const parsed = readMockJson(`webb-subject-tutors:${kind}`);
+    if (parsed) {
       if (Array.isArray(parsed)) {
         const validSaved = parsed.filter(
           (item): item is TutorSubject => item && typeof item.id === "string",
@@ -89,6 +89,6 @@ export function getTutorsForCategory(kind: string): TutorSubject[] {
 
 export function saveTutorsForCategory(kind: string, tutors: TutorSubject[]) {
   if (typeof window === "undefined") return;
-  window.localStorage.setItem(`webb-subject-tutors:${kind}`, JSON.stringify(tutors));
+  writeMockJson(`webb-subject-tutors:${kind}`, tutors);
   window.dispatchEvent(new Event("webb-tutors-updated"));
 }

@@ -1,7 +1,27 @@
 node_modules
+.auth/
 .env
 .env.*
 !.env.example
+!.env.e2e.example
 .next
+.next-webb-*/
 coverage
 .data
+
+# Playwright
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+/playwright/.auth/
+
+# Local development exam PDFs
+.local/webb-artifacts/
+.local/webb-solution-videos/
+
+# Build and IDE caches
+.DS_Store
+*.tsbuildinfo
+graphify-out/
+.vscode/

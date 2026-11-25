@@ -713,3 +713,36 @@ Pagination check read only `pagination.total`/`limit`: Orders, Approvals and Res
   3. **TypeScript:** 0 compiler errors (`npx tsc --noEmit --incremental false`).
   4. **Production Build:** 0 errors, 96/96 static pages generated (`NODE_ENV=production next build --webpack`).
   5. **Data Integrity:** Orders CSV export verified with 7,523 bytes of genuine data (0 mock placeholder labels); scoring computation verified (100% totalScore); cohort ranking suppression (< 10) and display (>= 10) verified without data leakage; audit logs persist all transactions.
+
+## REPORTS-SOURCE-01 — Dashboard, Finance, Results source wiring — 2026-11-13
+
+- **Dashboard:** persisted Dashboard GET already supplies KPI/trend data. The Orders table previously used only the parent's first Orders page; it now requests the selected date, search, family and page filters from the persisted Orders API and reuses the existing table pagination. Its CSV action now exports all matching persisted Orders through the authorized export endpoint. Family filters preserve the existing title-priority mapping (TGAT, TPAT, A-Level, NETSAT, Other). Student rows remain sourced from the existing paginated Student API.
+- **Finance:** the existing live chart and paged order table already consume Finance and Orders GET APIs. Search now also reaches the server-side Orders query, so matches outside the currently loaded page can be found; existing layout and exports remain in place.
+- **Results:** the existing live table and summary consume persisted Results GET with filters, latest-result-per-purchase projection and pagination. The existing Ranking tab now reads the protected Ranking API for the latest Published Exam Version represented in the filtered result aggregate, independent of the current table page. The API's cohort suppression (<10) is surfaced in the existing tab area; no fallback to browser-local ranking rows occurs in Live mode.
+- **Dashboard metric basis:** after Owner approval, `units` counts `webb_order_items` rows in PAID orders (the schema has no per-line quantity), and `sku` counts distinct `(productId, setId)` pairs among PAID orders. The distinct SKU count is recalculated across the selected overall/date range and per Bangkok calendar day; GMV remains the sum of persisted charged amounts for PAID orders.
+- **UI:** no layout or CSS changes. Existing Dashboard pagination controls and Results Ranking tab are reused; loading/error/empty messages appear only for their corresponding states.
+- **Verification:** `npx tsc --noEmit --incremental false` passed after the report wiring and approved metric change. No authenticated Browser/API/DB runtime was performed; Runtime/DB/Browser gates and the formal 107 capability score are not promoted by this source checkpoint.
+
+## Release candidate E2E — 2026-11-19
+
+ตรวจ Git revision `b72c8062997705070a87eeaf1393fc94312c2248` บนสาขา local `webb-api-closeout-candidate-20261119` กับ PostgreSQL `studyunith_webb_closeout_20261104.public` ที่พอร์ต 5432 สำรองก่อน apply และตรวจ migration history 32/32 หลัง apply
+
+| Capability | ผลบนฐาน dev และหลักฐาน |
+|---|---|
+| STD-01 Auth, ADM-22 access | Student และ Admin ล็อกอินใหม่ได้ ตรวจการปฏิเสธ anonymous และ Student ที่เรียก Admin API ตรวจ password reset rate limit ร่วมกันระหว่างสองโปรเซสจนตอบ 429 ส่วนการส่งอีเมล OTP จริงรอทดสอบ |
+| STD-02 Catalog | Playwright ตรวจการ์ดและลิงก์จาก Catalog, A-Level, เมนูมือถือ, TGAT ตาม session และข้อมูลผู้สอน |
+| STD-03–05 Checkout, Payment Simulator, entitlement | ตรวจผลจำลองทั้ง 4 แบบ ทุกผลมี DB readback, replay ไม่เพิ่มสิทธิ์ซ้ำ, และ concurrent checkout สองนักเรียนผ่านซ้ำ 6/6 |
+| STD-06–07 สอบจริงและผลสอบ, STD-09 Retry | ตรวจ start, save, heartbeat, submit, EXIT, timeout, DISCONNECT และ retry eligibility จากรอบทดสอบ PostgreSQL ผลตรวจรอบเดิมที่เปิดค้าง 11 รายการหลังทดสอบ sweep ตรงกับ snapshot ก่อนรัน |
+| ADM-17 Approvals, ADM-18 Revoke | ตรวจว่าหน้า 2 ตรงกับผล query, การอนุมัติ retry เพิ่มสิทธิ์ และถอนสิทธิ์โดยเก็บคำสั่งซื้อเดิม |
+| ADM-05/06/09/10 บันทึกข้อสอบและ Preview, STD-06 Trial | Admin บันทึก Version สองพาร์ทด้วย PDF จริง Browser เปิดเอกสารใน UAT จาก build เดียวกัน เปลี่ยนพาร์ทไปกลับและอ่านคำตอบที่เก็บไว้ได้ ไฟล์ละหนึ่ง request และ guest คนอื่นอ่านรอบนั้นได้ 404 ส่วน Admin Preview เปิด PDF จริงผ่าน Playwright |
+| Release checks | Playwright เส้นทางที่คัดไว้ 18/18, Preview 1/1, isolated build และ TypeScript ผ่าน สร้าง static pages 118/118; Unit/contract 134 ผ่านและ 12 ข้ามตาม DB test gate; `git diff --check` ของ candidate ผ่าน |
+
+ข้อมูลสังเคราะห์ของ E2E อยู่ในฐาน dev และ Offer ของ Trial fixture ถูกปิดจากหน้าบ้านแล้ว ฐานเป้าหมาย `studyunith_gatpat_a_next.public` ยังมี 29/32 migrations หลักฐานข้างต้นครอบคลุมขอบเขตที่ทดสอบในรอบนี้ การยืนยัน Formal Runtime ทั้ง 107 รายการบน revision ปัจจุบันยังต้องมีหลักฐานเพิ่ม
+
+## Target database migration and impact check — 2026-11-19
+
+- `studyunith_gatpat_a_next.public` มี 32/32 migrations หลังลง `202611180001_webb_attempt_completion_reason`, `202611190001_webb_auth_rate_limit` และ `202611190001_webb_branding_settings` ตรวจประวัติ, checksum, คอลัมน์ nullable ใหม่, ตาราง rate limit และดัชนีทั้งสอง พร้อมตรวจอ่าน archive สำรองก่อนลง
+- จำนวนและ fingerprint ของข้อมูลเดิมตรงกันใน 17 ตาราง ครอบคลุมข้อสอบและ Version, offers, นักเรียน, orders, purchases, attempts, results, audit และ settings เดิม
+- ใช้ build `b72c806` เทียบ HTTP status และ API payload 11 endpoints ก่อน/หลัง โดยตรวจ Branding แยก API สาธารณะ 5 จุดตอบ 200 และ API ที่ต้องล็อกอิน 6 จุดตอบ 401 ทั้งสองรอบ
+- เทียบ Playwright 17 views บน desktop 1440px และ mobile 390px หัวข้อ เนื้อหาหลัก ลิงก์ ปุ่ม ความกว้างหน้า และปลายทาง redirect ที่ตรวจได้ให้ผลตรงกัน หน้าแรก รายการสินค้า TGAT และ A-Level แสดงชื่อบริษัท คำอธิบาย และลิขสิทธิ์ที่ Footer เพิ่มตาม Branding ลิงก์ใน Footer ตรงกับก่อนลง
+- ที่ dev ทดสอบ UI กติกา Trial/สอบจริง รายการและหน้าแก้ไข Trial ในฐานะ Admin และพบ 83 พาร์ทที่แสดง “ยังไม่มี Version” ถูกต้องจาก Admin Catalog 105 รายการ ฐานเป้าหมายไม่มีบัญชี Admin ทดสอบที่ตั้งไว้ หลักฐานเส้นทางที่เขียนข้อมูลและหลังบ้านแบบล็อกอินใช้ผลจากฐาน dev

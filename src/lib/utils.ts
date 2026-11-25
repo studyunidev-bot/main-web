@@ -51,8 +51,31 @@ export const AlertConfirmInputText = async (): Promise<string | null> => {
 }
 
 
-export const handleLogout = async (_refreshToken?: number | string) => {
-  await signOut({ callbackUrl: "/auth/sign-in" });
+export const handleLogout = async (callbackUrl: string = "/auth/sign-in") => {
+  const isConfirmed = await Swal.fire({
+    title: "ต้องการออกจากระบบหรือไม่?",
+    text: "คุณจะต้องเข้าสู่ระบบใหม่อีกครั้งเพื่อเข้าใช้งาน",
+    icon: "warning",
+    showCancelButton: true,
+    reverseButtons: true,
+    focusCancel: true,
+    confirmButtonText: "ออกจากระบบ",
+    cancelButtonText: "ยกเลิก",
+    confirmButtonColor: "#dc2626",
+    cancelButtonColor: "#f1f5f9",
+    customClass: {
+      popup: "wb-confirm-popup",
+      title: "wb-confirm-title",
+      htmlContainer: "wb-confirm-copy",
+      confirmButton: "wb-confirm-danger",
+      cancelButton: "wb-confirm-cancel",
+    },
+    buttonsStyling: false,
+  }).then((res) => res.isConfirmed);
+
+  if (isConfirmed) {
+    await signOut({ callbackUrl });
+  }
 };
 
 export const formatNumber = (value: number | string): string => {

@@ -3,129 +3,109 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { LuArrowLeft, LuArrowRight, LuAward, LuGraduationCap } from "react-icons/lu";
-import { PublicShell } from "./PublicShell";
-import { DEMO_AUTH_KEY } from "./demo-store";
-import { initialCatalog, readCatalog } from "./webb-exam-catalog-data";
-
-import {
-  type TutorSubject,
-  defaultTgatSubjects,
-  defaultALevelSubjects,
-  getTutorsForCategory,
-} from "./webb-tutors";
+import { LuArrowLeft, LuArrowRight, LuAward, LuFileText, LuGraduationCap } from "react-icons/lu";
+import { PublicShell, type PublicStudentSession } from "./PublicShell";
+import WebBSelect from "./WebBSelect";
+import { fetchPublicHomeCatalog, type PublicHomeFamily } from "./home-catalog-client";
 
 type SubjectKind = "tgat" | "a-level";
+type PublicHomeSet = PublicHomeFamily["sets"][number];
+
+function setLabel(name: string) {
+  return name.includes("ชุด") ? name : `ข้อสอบชุด ${name}`;
+}
+
+function saleStatus(set: PublicHomeSet) {
+  if (!set.saleOpen) return "ยังไม่เปิดขาย";
+  return set.saleAvailable ? "" : "เปิดขายในระบบแล้ว แต่ยังไม่พร้อมให้สั่งซื้อ";
+}
 
 export default function WebBSubjectDetails({ kind }: { kind: SubjectKind }) {
   const isALevel = kind === "a-level";
-  const familyId = isALevel ? "alevel" : "tgat";
-  const [family, setFamily] = useState(
-    () => initialCatalog.find((item) => item.id === familyId)!,
-  );
-  const defaultList = isALevel ? defaultALevelSubjects : defaultTgatSubjects;
-  const [tutorList, setTutorList] = useState<TutorSubject[]>(defaultList);
-  const [examSet, setExamSet] = useState(isALevel ? "B" : "A");
-  const [selected, setSelected] = useState<string[]>(isALevel ? ["math-2"] : []);
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const selectedSubjects = tutorList.filter((subject) => selected.includes(subject.id));
-  const subjectLabel = `${family.name} ${family.homeSubtitle}`;
-  const description = family.detailDescription;
+  const tutorPhotoSize = isALevel ? 48 : 64;
+  const TutorExperienceIcon = isALevel ? LuAward : LuFileText;
+  const [family, setFamily] = useState<PublicHomeFamily | null>();
+  const [catalogError, setCatalogError] = useState(false);
+  const [examSetId, setExamSetId] = useState("");
+  const [selected, setSelected] = useState<string[]>([]);
+  const [studentSession, setStudentSession] = useState<PublicStudentSession>("loading");
+  const currentSet = family?.sets.find((set) => set.id === examSetId);
+
+  const setGroups = new Map<string, { name: string | null; sets: PublicHomeSet[] }>();
+  for (const set of family?.sets ?? []) {
+    const key = set.subjectId ?? "";
+    let group = setGroups.get(key);
+    if (!group) {
+      group = { name: set.subjectName, sets: [] };
+      setGroups.set(key, group);
+    }
+    group.sets.push(set);
+  }
 
   useEffect(() => {
-    const syncCatalog = () => {
-      const savedFamily = readCatalog().find((item) => item.id === familyId);
-      if (savedFamily) setFamily(savedFamily);
-    };
-    syncCatalog();
-    window.addEventListener("storage", syncCatalog);
-    window.addEventListener("webb-catalog-updated", syncCatalog);
-    return () => {
-      window.removeEventListener("storage", syncCatalog);
-      window.removeEventListener("webb-catalog-updated", syncCatalog);
-    };
-  }, [familyId]);
-
-  useEffect(() => {
-    const loadTutors = () => {
-      setTutorList(getTutorsForCategory(kind));
-    };
-    loadTutors();
-    window.addEventListener("webb-tutors-updated", loadTutors);
-    window.addEventListener("storage", loadTutors);
-    return () => {
-      window.removeEventListener("webb-tutors-updated", loadTutors);
-      window.removeEventListener("storage", loadTutors);
-    };
-  }, [kind, isALevel]);
-
-  useEffect(() => {
-    const syncAuth = () => {
-      setIsLoggedIn(window.localStorage.getItem(DEMO_AUTH_KEY) === "true");
-    };
-    syncAuth();
-    window.addEventListener("storage", syncAuth);
-    window.addEventListener("webb-demo-auth-updated", syncAuth);
-    return () => {
-      window.removeEventListener("storage", syncAuth);
-      window.removeEventListener("webb-demo-auth-updated", syncAuth);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      const params = new URLSearchParams(window.location.search);
-      const setParam = params.get("set")?.toUpperCase();
-      if (setParam && setParam !== "A") {
-        params.set("set", "A");
-        window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
+    let active = true;
+    const params = new URLSearchParams(window.location.search);
+    const requestedFamily = params.get("family") || (kind === "a-level" ? "ALEVEL" : "TGAT");
+    void fetchPublicHomeCatalog(requestedFamily).then((result) => {
+      if (!active) return;
+      if (!result.ok) {
+        setCatalogError(true);
+        setFamily(null);
+        return;
       }
-    }
-  }, []);
+      const currentFamily = result.data[0] ?? null;
+      const requestedSet = currentFamily?.sets.find((set) => set.id === params.get("setId"))
+        ?? currentFamily?.sets.find((set) => set.code === params.get("set") || set.name === params.get("set"))
+        ?? currentFamily?.sets[0];
+      setExamSetId(requestedSet?.id ?? "");
+      setFamily(currentFamily);
+      setCatalogError(false);
+    });
+    return () => { active = false; };
+  }, [kind]);
 
-  function handleSetChange(newSet: string) {
-    if (newSet !== "A") return;
-    setExamSet(newSet);
-    if (typeof window !== "undefined") {
-      const url = new URL(window.location.href);
-      url.searchParams.set("set", newSet);
-      window.history.replaceState(null, "", url.toString());
-    }
+  function selectSet(set: PublicHomeSet) {
+    if (set.id === examSetId) return;
+    setExamSetId(set.id);
+    setSelected([]);
+    const url = new URL(window.location.href);
+    url.searchParams.set("set", set.code);
+    url.searchParams.set("setId", set.id);
+    window.history.replaceState(null, "", url.toString());
   }
 
   function toggleSubject(subjectId: string) {
     setSelected((current) =>
-      current.includes(subjectId)
-        ? current.filter((id) => id !== subjectId)
-        : [...current, subjectId],
+      current.includes(subjectId) ? current.filter((id) => id !== subjectId) : [...current, subjectId],
     );
   }
 
-  const purchaseHref = isLoggedIn
-    ? `/webb/products?subject=${kind}&set=${examSet}${selected.length ? `&items=${selected.join(",")}` : ""}`
-    : `/webb/register?subject=${kind}&set=${examSet}${selected.length ? `&items=${selected.join(",")}` : ""}`;
+  const purchaseParams = new URLSearchParams({ subject: kind });
+  if (currentSet) {
+    purchaseParams.set("set", currentSet.code);
+    purchaseParams.set("setId", currentSet.id);
+  }
+  if (selected.length) purchaseParams.set("items", selected.join(","));
+  const purchaseHref = `/webb/${studentSession === "student" ? "products" : "register"}?${purchaseParams}`;
+  const purchaseDisabled = !currentSet?.saleAvailable || (isALevel && selected.length === 0)
+    || studentSession === "loading" || studentSession === "unavailable";
+  const priceLabel = currentSet?.saleAvailable && currentSet.price !== null
+    ? `${currentSet.price.toLocaleString("th-TH")} บาท`
+    : currentSet ? saleStatus(currentSet) || "ยังไม่มีข้อมูลราคา" : "—";
 
-  function handlePurchaseClick(event: React.MouseEvent) {
-    if (isALevel && selected.length === 0) {
-      event.preventDefault();
-      return;
-    }
-    try {
-      localStorage.setItem(
-        "webb-intended-subject",
-        JSON.stringify({
-          subject: kind,
-          set: examSet,
-          items: selected,
-        })
-      );
-    } catch {
-      /* ignore */
-    }
+  function renderSetButton(set: PublicHomeSet) {
+    return (
+      <button key={set.id} type="button" className={currentSet?.id === set.id ? "is-active" : ""}
+        aria-pressed={currentSet?.id === set.id}
+        title={saleStatus(set) || undefined}
+        onClick={() => selectSet(set)}>
+        {setLabel(set.name)}
+      </button>
+    );
   }
 
   return (
-    <PublicShell>
+    <PublicShell onStudentSessionChange={setStudentSession}>
       <main className="wb-subject-detail-page">
         <div className="wb-subject-detail-container">
           <Link className="wb-subject-back" href="/webb#subjects">
@@ -133,100 +113,123 @@ export default function WebBSubjectDetails({ kind }: { kind: SubjectKind }) {
             <span>ย้อนกลับ</span>
           </Link>
           <section className="wb-subject-detail-hero">
-            <span>ชุดใหม่ล่าสุด</span>
-            <h1>{subjectLabel}</h1>
-            <p>{description}</p>
+            {family && <>
+              <h1>{[family.name, family.homeSubtitle].filter(Boolean).join(" ")}</h1>
+              {family.description && <p>{family.description}</p>}
+            </>}
+            {family === undefined && <p role="status">กำลังโหลดข้อมูลคลังข้อสอบ…</p>}
+            {catalogError && <p role="alert">โหลดข้อมูลวิชาไม่สำเร็จ กรุณาลองใหม่ภายหลัง</p>}
+            {family === null && !catalogError && <p>ไม่พบข้อมูลวิชานี้</p>}
+            {family && !family.sets.length && <p>ยังไม่มีชุดข้อสอบในหมวดนี้</p>}
           </section>
 
-          <div className="wb-exam-set-switcher" aria-label="เลือกชุดข้อสอบ">
-            {(["A", "B", "C", "D"] as const).map((set) => (
-              <button
-                key={set}
-                type="button"
-                className={examSet === set ? "is-active" : ""}
-                disabled={set !== "A"}
-                title={set !== "A" ? "ยังไม่มีไฟล์ข้อสอบชุดนี้" : undefined}
-                onClick={() => handleSetChange(set)}
-              >
-                ข้อสอบชุด {set}
-              </button>
-            ))}
-          </div>
-          <label className="wb-exam-set-mobile">
-            เลือกชุดข้อสอบ
-            <select value={examSet} onChange={(event) => handleSetChange(event.target.value)}>
-              {["A", "B", "C", "D"].map((set) => (
-                <option key={set} value={set} disabled={set !== "A"}>
-                  ชุดข้อสอบ {set}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <section className="wb-tutor-panel">
-            <header>
-              <h2>รายวิชา &amp; ผู้ออกข้อสอบ</h2>
-              <span>ข้อสอบชุด {examSet}</span>
-            </header>
-            <div className={`wb-tutor-grid${isALevel ? " is-a-level" : ""}`}>
-              {tutorList.map((subject) => {
-                const checked = selected.includes(subject.id);
-                return (
-                  <article
-                    className={`wb-tutor-card${isALevel ? " is-a-level" : ""}${checked ? " is-selected" : ""}`}
-                    key={subject.id}
-                  >
-                    {isALevel && (
-                      <input
-                        type="checkbox"
-                        aria-label={`เลือก ${subject.title}`}
-                        checked={checked}
-                        onChange={() => toggleSubject(subject.id)}
-                      />
-                    )}
-                    <Image src={subject.image} alt={subject.tutor} width={48} height={48} />
-                    <div className="wb-tutor-info">
-                      <h3>{subject.title}</h3>
-                      <p>{subject.tutor}</p>
-                      <span className="wb-tutor-meta">
-                        <LuGraduationCap aria-hidden="true" />
-                        <span>{subject.education || "ครุศาสตร์ จุฬาลงกรณ์มหาวิทยาลัย"}</span>
-                      </span>
-                      <span className="wb-tutor-meta">
-                        <LuAward aria-hidden="true" />
-                        <span>{subject.experience || " กรอกหัวข้อ"}</span>
-                      </span>
-                      <ul className="wb-tutor-bullets">
-                        {subject.bullets.map((bullet) => (
-                          <li key={bullet}>{bullet}</li>
-                        ))}
-                      </ul>
-                    </div>
-                    {isALevel && <b className="wb-tutor-price">179 บาท</b>}
-                  </article>
-                );
-              })}
+          {family && family.sets.length > 0 && <>
+            <div className={`wb-exam-set-switcher${family.sets.some((set) => set.subjectId) ? " is-grouped" : ""}`} role="group" aria-label="เลือกชุดข้อสอบ">
+              {Array.from(setGroups, ([key, group]) => group.name ? (
+                <div className="wb-exam-subject-group" key={key} role="group" aria-label={group.name}>
+                  <span>{group.name}</span>
+                  <div>{group.sets.map(renderSetButton)}</div>
+                </div>
+              ) : group.sets.map(renderSetButton))}
             </div>
-          </section>
-
-          <section className="wb-subject-purchase-bar">
-            <div>
-              <span>ราคา</span>
-              <strong>{isALevel ? selected.length * 179 : 179} บาท</strong>
+            <div className="wb-exam-set-mobile">
+              <label htmlFor="webb-public-exam-set">เลือกชุดข้อสอบ</label>
+              <WebBSelect
+                inputId="webb-public-exam-set"
+                value={examSetId}
+                onChange={(id) => {
+                  const nextSet = family.sets.find((set) => set.id === id);
+                  if (nextSet) selectSet(nextSet);
+                }}
+                options={family.sets.map((set) => ({
+                  value: set.id,
+                  label: [
+                    set.subjectName,
+                    setLabel(set.name),
+                    !set.saleAvailable ? (set.saleOpen ? "ยังสั่งซื้อไม่ได้" : "ยังไม่เปิดขาย") : "",
+                  ].filter(Boolean).join(" · "),
+                }))}
+              />
             </div>
-            <Link
-              className="wb-pill-button wb-pill-yellow wb-subject-buy-btn"
-              href={purchaseHref}
-              aria-disabled={isALevel && selected.length === 0}
-              onClick={handlePurchaseClick}
-            >
-              <span>สมัครสอบ</span>
-              <LuArrowRight aria-hidden="true" />
-            </Link>
-          </section>
+          </>}
+
+          {currentSet && <>
+            <section className={`wb-tutor-panel${isALevel ? "" : " is-tgat"}`}>
+              <header>
+                <h2>รายวิชา &amp; ผู้ออกข้อสอบ</h2>
+                <span>{setLabel(currentSet.name)}</span>
+              </header>
+              <div className={`wb-tutor-grid${isALevel ? " is-a-level" : ""}`}>
+                {currentSet.parts.map((part) => {
+                  const checked = selected.includes(part.id);
+                  const tutor = part.tutor;
+                  const image = tutor?.image;
+                  const publicTutorImage = image?.startsWith("/api/webb/public-images/tutor/");
+                  return (
+                    <article
+                      className={`wb-tutor-card${!image ? " wb-tutor-card-no-image" : ""}${isALevel ? " is-a-level" : ""}${checked ? " is-selected" : ""}`}
+                      key={part.id}
+                    >
+                      {isALevel && (
+                        <input
+                          type="checkbox"
+                          aria-label={`เลือก ${part.title}`}
+                          checked={checked}
+                          onChange={() => toggleSubject(part.id)}
+                        />
+                      )}
+                      {image && <Image src={publicTutorImage ? `${image}&size=thumb` : image} alt={tutor?.tutor || part.title} width={tutorPhotoSize} height={tutorPhotoSize} unoptimized={publicTutorImage || image.startsWith("data:")} />}
+                      <div className="wb-tutor-info">
+                        <h3>{part.title}</h3>
+                        {tutor?.tutor && <p>{tutor.tutor}</p>}
+                        {(!isALevel || !tutor?.bullets.length) && (
+                          <>
+                            {tutor?.education && <span className="wb-tutor-meta">
+                              <LuGraduationCap aria-hidden="true" />
+                              <span>{tutor.education}</span>
+                            </span>}
+                            {tutor?.experience && <span className="wb-tutor-meta">
+                              <TutorExperienceIcon aria-hidden="true" />
+                              <span>{tutor.experience}</span>
+                            </span>}
+                          </>
+                        )}
+                        {!!tutor?.bullets.length && (
+                          <ul className="wb-tutor-bullets">
+                            {tutor.bullets.map((bullet, index) => (
+                              <li key={index}>{bullet}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+              {!currentSet.parts.length && <p>ชุดนี้ยังไม่มีพาร์ทข้อสอบ</p>}
+            </section>
+
+            <section className="wb-subject-purchase-bar">
+              <div>
+                <span>ราคา</span>
+                <strong>{priceLabel}</strong>
+                {studentSession === "unavailable" && <p role="alert">ตรวจสอบสถานะการเข้าสู่ระบบไม่สำเร็จ กรุณาโหลดหน้าใหม่</p>}
+              </div>
+              {purchaseDisabled ? (
+                <button type="button" className="wb-pill-button wb-pill-disabled wb-subject-buy-btn" disabled>
+                  <span>สมัครสอบ</span>
+                  <LuArrowRight aria-hidden="true" />
+                </button>
+              ) : (
+                <Link className="wb-pill-button wb-pill-yellow wb-subject-buy-btn" href={purchaseHref}>
+                  <span>สมัครสอบ</span>
+                  <LuArrowRight aria-hidden="true" />
+                </Link>
+              )}
+            </section>
+          </>}
         </div>
       </main>
     </PublicShell>
   );
 }
-

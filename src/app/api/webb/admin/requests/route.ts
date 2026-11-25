@@ -3,12 +3,15 @@ import { authorizeWebbAdmin } from "@/server/webb/permissions";
 import { hasWebbSameOrigin } from "@/server/webb/request-security";
 import { decideWebbStudentRequest } from "@/server/webb/student-request-contract";
 import { isRetryTicketEligible } from "@/server/webb/retry-request-policy";
+import { readWebbActiveRegradeVersionIds } from "@/server/webb/active-regrade";
 import { webbPrisma } from "@/server/webb/prisma";
+import { resetRetriedAttempt } from "@/server/webb/reset-retried-attempt";
 
 const querySchema = z.object({
   page: z.coerce.number().int().min(1).max(10000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(50),
   q: z.string().trim().max(100).optional(),
+  examSetId: z.string().trim().min(1).max(120).optional(),
   type: z.enum(["ALL", "RETRY", "REFUND", "REVOKE"]).default("ALL"),
   status: z.enum(["ALL", "PENDING", "APPROVED", "REJECTED"]).default("ALL"),
 });
@@ -17,10 +20,11 @@ export async function GET(request: Request) {
   const access = await authorizeWebbAdmin("approvals.read");
   if (!access.ok) return Response.json({ ok: false, error: access.error }, { status: access.status });
   const params = new URL(request.url).searchParams;
-  const parsed = querySchema.safeParse({ page: params.get("page") ?? undefined, limit: params.get("limit") ?? undefined, q: params.get("q") ?? undefined, type: params.get("type") ?? undefined, status: params.get("status") ?? undefined });
+  const parsed = querySchema.safeParse(Object.fromEntries(params));
   if (!parsed.success) return Response.json({ ok: false, error: "Invalid request filters" }, { status: 400 });
-  const { page, limit, q, type, status } = parsed.data;
+  const { page, limit, q, type, status, examSetId } = parsed.data;
   const where = { ...(type === "ALL" ? {} : { type }), ...(status === "ALL" ? {} : { status }),
+    ...(examSetId ? { purchase: { examSetId } } : {}),
     ...(q ? { OR: [
       { requestRef: { contains: q, mode: "insensitive" as const } },
       { reason: { contains: q, mode: "insensitive" as const } },
@@ -73,12 +77,16 @@ export async function PATCH(request: Request) {
             attemptVersionId: attempt.examVersionId, attemptVersionStatus: attempt.examVersion?.status ?? "UNKNOWN",
             purchaseManifestHash: purchase.manifestHash, attemptManifestHash: attempt.manifestHash,
             purchaseStatus: purchase.examStatus, attemptStatus: attempt.status, attemptsUsed: purchase.attemptsUsed,
-            attemptsLimit: purchase.attemptsLimit, attemptExpiredAt: attempt.expiredAt })) throw new Error("REQUEST_NOT_ELIGIBLE");
+            attemptsLimit: purchase.attemptsLimit, attemptExpiredAt: attempt.expiredAt, completionReason: attempt.completionReason })) throw new Error("REQUEST_NOT_ELIGIBLE");
+        if ((await readWebbActiveRegradeVersionIds(tx, purchase.examVersionId ? [purchase.examVersionId] : [])).size) {
+          throw new Error("REQUEST_NOT_ELIGIBLE");
+        }
         const changed = await tx.webbPurchase.updateMany({
           where: { id: purchase.id, studentId: row.studentId, order: { status: "PAID" }, examStatus: purchase.examStatus, attemptsUsed: purchase.attemptsUsed, attemptsLimit: purchase.attemptsLimit },
           data: { attemptsLimit: { increment: 1 }, examStatus: "available" },
         });
         if (changed.count !== 1) throw new Error("REQUEST_TARGET_CONFLICT");
+        if (!(await resetRetriedAttempt(tx, purchase.id, attempt.id))) throw new Error("REQUEST_TARGET_CONFLICT");
         effectApplied = true;
       }
       const decidedAt = new Date();

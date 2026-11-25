@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { Client } from "pg";
 import * as dotenv from "dotenv";
 import * as path from "path";
-import { projectWebbStudentRankFromScores } from "@/server/webb/student-ranking-contract";
+import { isWebbLocalDbTestEnabled } from './local-db-test-gate';
+import { getWebbRankingPeriodStart, projectWebbStudentRankFromScores } from "@/server/webb/student-ranking-contract";
 import { canReadWebbSolution, hashWebbSolutionContent } from "@/server/webb/solutions-contract";
 import { decideRetryTicketTransition, isRetryTicketEligible } from "@/server/webb/retry-request-policy";
 
@@ -11,6 +12,13 @@ dotenv.config({ path: path.resolve(process.cwd(), ".env.e2e.local") });
 dotenv.config({ path: path.resolve(process.cwd(), ".env.local") });
 
 const dbUrl = process.env.DATABASE_URL;
+
+test("ranking periods begin at Bangkok local midnight for the month and Monday of the week", () => {
+  const now = new Date("2026-11-01T17:01:00Z");
+  assert.equal(getWebbRankingPeriodStart("month", now)?.toISOString(), "2026-10-31T17:00:00.000Z");
+  assert.equal(getWebbRankingPeriodStart("week", now)?.toISOString(), "2026-11-01T17:00:00.000Z");
+  assert.equal(getWebbRankingPeriodStart(null, now), null);
+});
 
 test("Task 9: ranking suppresses cohort < 10", () => {
   const cohort5 = [
@@ -77,6 +85,8 @@ test("Task 9: solutions authorization requires valid paid purchase and matching 
     manifestHash,
     versionBindingStatus: "KNOWN",
     order: { status: "PAID" },
+    examStatus: "submitted",
+    attempts: [{ status: "submitted", examVersionId: versionId, manifestHash, versionBindingStatus: "KNOWN" }],
   };
 
   // Valid entitlement
@@ -89,6 +99,21 @@ test("Task 9: solutions authorization requires valid paid purchase and matching 
     }),
     true
   );
+
+  for (const purchase of [
+    { ...validPurchase, examStatus: "available", attempts: [] },
+    { ...validPurchase, examStatus: "available", attempts: [{ ...validPurchase.attempts[0], status: "cancelled", submittedAt: new Date() }] },
+    { ...validPurchase, examStatus: "started" },
+    { ...validPurchase, attempts: [{ ...validPurchase.attempts[0], status: "in_progress" }, ...validPurchase.attempts] },
+    { ...validPurchase, attempts: [{ ...validPurchase.attempts[0], examVersionId: "old-version" }] },
+    { ...validPurchase, order: { status: "CANCELLED" } },
+    { ...validPurchase, order: { status: "REFUNDED" } },
+    { ...validPurchase, revocation: { id: "revoked" } },
+  ]) assert.equal(canReadWebbSolution({ solution: validSolution, version: validVersion, purchase, studentId }), false);
+  assert.equal(canReadWebbSolution({
+    solution: validSolution, version: validVersion, studentId,
+    purchase: { ...validPurchase, attempts: [{ ...validPurchase.attempts[0], completionReason: "TIMEOUT" }] },
+  }), true);
 
   // Unpaid order rejected
   assert.equal(
@@ -149,12 +174,25 @@ test("Task 9: retry ticket policy transitions and eligibility", () => {
     attemptExpiredAt: new Date(),
   });
   assert.equal(eligible, true);
+  const finishedByExit = {
+    orderStatus: "PAID", purchaseBindingStatus: "KNOWN", attemptBindingStatus: "KNOWN",
+    purchaseVersionId: "v-1", attemptVersionId: "v-1", attemptVersionStatus: "PUBLISHED",
+    purchaseManifestHash: "m-hash", attemptManifestHash: "m-hash",
+    purchaseStatus: "submitted", attemptStatus: "submitted", attemptsUsed: 2, attemptsLimit: 2,
+    completionReason: "EXIT",
+  };
+  assert.equal(isRetryTicketEligible(finishedByExit), true);
+  assert.equal(isRetryTicketEligible({ ...finishedByExit, completionReason: "DISCONNECT" }), true);
+  assert.equal(isRetryTicketEligible({ ...finishedByExit, completionReason: "SUBMIT" }), false);
+  assert.equal(isRetryTicketEligible({ ...finishedByExit, completionReason: "TIMEOUT" }), false);
+  assert.equal(isRetryTicketEligible({ ...finishedByExit, completionReason: null }), false);
+  assert.equal(isRetryTicketEligible({ ...finishedByExit, completionReason: "SUBMIT" }, true), true);
+  assert.equal(isRetryTicketEligible({ ...finishedByExit, completionReason: "TIMEOUT" }, true), true);
+  assert.equal(isRetryTicketEligible({ ...finishedByExit, purchaseStatus: "started", attemptStatus: "in_progress" }, true), false);
+  assert.equal(isRetryTicketEligible({ ...finishedByExit, orderStatus: "CANCELLED" }, true), false);
 });
 
-test("Task 9: retry request approval resets purchase in isolated DB with ROLLBACK", async () => {
-  if (!process.env.WEBB_RUN_LOCAL_DB_TESTS) {
-    return;
-  }
+test("Task 9: retry request approval resets purchase in isolated DB with ROLLBACK", { skip: !isWebbLocalDbTestEnabled() }, async () => {
   assert.ok(dbUrl, "DATABASE_URL required");
 
   const client = new Client({ connectionString: dbUrl });

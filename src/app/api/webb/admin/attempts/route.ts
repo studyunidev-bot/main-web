@@ -7,6 +7,8 @@ import { hasWebbSameOrigin } from "@/server/webb/request-security";
 const listQuerySchema = z.object({
   q: z.string().trim().max(120).optional(),
   status: z.enum(["ทั้งหมด", "รอเริ่มสอบ", "กำลังสอบ", "ส่งแล้ว", "ผิดปกติ", "ยกเลิก"]).optional(),
+  productId: z.string().trim().min(1).max(120).optional(),
+  examSetId: z.string().trim().min(1).max(120).optional(),
   page: z.coerce.number().int().min(1).max(100_000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(10),
 }).strict();
@@ -23,7 +25,7 @@ const attemptProjectionInclude = {
   purchase: {
     include: {
       student: { include: { account: { select: { username: true } } } },
-      examSet: { select: { name: true } },
+      examSet: { select: { id: true, name: true } },
     },
   },
   result: { select: { id: true, totalScore: true, maxScore: true, isPublished: true } },
@@ -39,6 +41,8 @@ function projectAttempt(attempt: AttemptProjection) {
     username: attempt.purchase.student.account?.username || "",
     product: attempt.purchase.examSet?.name || attempt.purchase.subjectTitle,
     productId: attempt.purchase.productId,
+    examSet: attempt.purchase.examSet?.name || attempt.purchase.setName,
+    examSetId: attempt.purchase.examSetId || undefined,
     started: attempt.startedAt.toISOString(),
     status: attempt.status === "submitted" ? "ส่งแล้ว" as const : attempt.status === "interrupted" ? "ผิดปกติ" as const : attempt.status === "cancelled" ? "ยกเลิก" as const : "กำลังสอบ" as const,
     score: attempt.result ? `${attempt.result.totalScore}/${attempt.result.maxScore}` : "—",
@@ -50,12 +54,14 @@ export async function GET(request: Request) {
   const access = await authorizeWebbAdmin("attempts.read");
   if (!access.ok) return Response.json({ ok: false, error: access.error }, { status: access.status });
   const url = new URL(request.url);
-  const hasListQuery = ["q", "status", "page", "limit"].some((key) => url.searchParams.has(key));
+  const hasListQuery = ["q", "status", "productId", "examSetId", "page", "limit"].some((key) => url.searchParams.has(key));
   const parsedQuery = listQuerySchema.safeParse(Object.fromEntries(url.searchParams));
   if (!parsedQuery.success) return Response.json({ ok: false, error: "Invalid attempts query" }, { status: 400 });
   try {
-    const { q, status, page, limit } = parsedQuery.data;
-    const where: Prisma.WebbAttemptWhereInput = {};
+    const { q, status, productId, examSetId, page, limit } = parsedQuery.data;
+    const where: Prisma.WebbAttemptWhereInput = productId || examSetId
+      ? { purchase: { ...(productId ? { productId } : {}), ...(examSetId ? { examSetId } : {}) } }
+      : {};
     if (status && status !== "ทั้งหมด") where.status = attemptStatusByLabel[status];
     const normalizedQuery = q?.trim();
     if (normalizedQuery) {
@@ -85,16 +91,19 @@ export async function GET(request: Request) {
     const pagination: Pick<Prisma.WebbAttemptFindManyArgs, "skip" | "take"> = hasListQuery
       ? { skip: (page - 1) * limit, take: limit }
       : {};
-    const attempts = await webbPrisma.webbAttempt.findMany({
+    const list = webbPrisma.webbAttempt.findMany({
       where,
       ...pagination,
       include: attemptProjectionInclude,
       orderBy: [{ startedAt: "desc" }, { id: "desc" }],
     });
-    const data = attempts.map(projectAttempt);
-    if (!hasListQuery) return Response.json({ ok: true, data });
-    const totalItems = await webbPrisma.webbAttempt.count({ where });
-    return Response.json({ ok: true, data, pagination: { page, pageSize: limit, totalItems, pageCount: Math.max(1, Math.ceil(totalItems / limit)) } });
+    if (!hasListQuery) return Response.json({ ok: true, data: (await list).map(projectAttempt) });
+    const grouped = webbPrisma.webbAttempt.groupBy({ by: ["status"], where, _count: { _all: true } });
+    const [attempts, counts] = await webbPrisma.$transaction([list, grouped], { isolationLevel: "RepeatableRead" });
+    const totalItems = counts.reduce((total, row) => total + row._count._all, 0);
+    return Response.json({ ok: true, data: attempts.map(projectAttempt),
+      statusCounts: Object.fromEntries(counts.map((row) => [row.status, row._count._all])),
+      pagination: { page, pageSize: limit, totalItems, pageCount: Math.max(1, Math.ceil(totalItems / limit)) } });
   } catch {
     return Response.json({ ok: false, error: "WebB attempts store unavailable" }, { status: 503 });
   }

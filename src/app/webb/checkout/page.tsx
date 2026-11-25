@@ -4,8 +4,8 @@ export const metadata = { title: "ชำระเงินจำลอง · Web
 export default async function CheckoutPage({
   searchParams,
 }: {
-  searchParams: Promise<{ product?: string }>;
+  searchParams: Promise<{ product?: string; set?: string; setId?: string; orderRef?: string }>;
 }) {
-  const { product } = await searchParams;
-  return <WebBCheckout product={getProduct(product)} />;
+  const { product, set, setId, orderRef } = await searchParams;
+  return <WebBCheckout product={getProduct(product)} requestedProductId={product} requestedSet={setId || set} orderRef={orderRef} />;
 }

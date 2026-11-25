@@ -12,6 +12,7 @@ import { webbPrisma } from "@/server/webb/prisma";
 import { hasWebbSameOrigin } from "@/server/webb/request-security";
 import { assertReviewerSeparated } from "@/server/webb/review-separation";
 import { nextReviewLifecycleState, resolveReviewLifecycleState } from "@/server/webb/review-lifecycle";
+import { buildExamVersionReviewItemIds, computePartAwareVersionContentHash, hasCompleteExamVersionReviewCoverage, hasCurrentExamVersionReviewEvidence, validatePdfVersionPart } from "@/server/webb/version-part-settings";
 
 export const runtime = "nodejs";
 
@@ -48,7 +49,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       where: { id },
       include: {
         questions: true,
-        parts: true,
+        parts: { include: { answerSlots: true } },
         answerKeyRevisions: true,
         scoringRevisions: true,
         reviews: { orderBy: [{ createdAt: "desc" }, { id: "desc" }] },
@@ -66,9 +67,17 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       return response(422, "Draft Version identity or content hash failed Review validation");
     }
     const questionIds = manifest.questionMap.map((question) => question.questionId);
-    if (!questionIds.length || new Set(questionIds).size !== questionIds.length ||
+    const requiredPartIds = manifest.contentHashVersion === 2
+      ? manifest.parts?.map((part) => part.partId) ?? []
+      : [...new Set(version.examSet.offers.flatMap(({ offer }) => partIds(offer.requiredParts)))];
+    const pdfParts = version.parts.filter((part) => part.contentMode === "PDF" && requiredPartIds.includes(part.partId));
+    const reviewItemIds = buildExamVersionReviewItemIds(questionIds.map((questionId) => ({ questionId })), pdfParts);
+    if ((!questionIds.length && !pdfParts.length) || new Set(questionIds).size !== questionIds.length ||
       validatePersistedQuestionBindings(manifest.questionMap, version.questions, version.id, version.revision).length) {
       return response(422, "Persisted Questions do not match the Draft Version");
+    }
+    if (pdfParts.some((part) => validatePdfVersionPart(part).length > 0)) {
+      return response(422, "PDF Part answers or Answer Slots do not match the Draft Version settings");
     }
 
     const answerRevision = version.answerKeyRevisions.find((row) => row.id === version.answerKeyRevisionId && row.examVersionId === version.id);
@@ -76,25 +85,28 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (!answerRevision || !scoringRevision) return response(422, "Version-bound Answer Key or Scoring Revision is missing");
     const answerEntries = rows(record(answerRevision.answerKey).entries);
     const scoringEntries = rows(record(scoringRevision.rules).entries);
-    const requiredPartIds = [...new Set(version.examSet.offers.flatMap(({ offer }) => partIds(offer.requiredParts)))];
-    const contentHash = await computeExamVersionContentHash({
-      requiredPartIds,
-      questions: manifest.questionMap.map((reference) => {
+    const questions = manifest.questionMap.map((reference) => {
         const question = version.questions.find((item) => item.id === reference.questionId)!;
         return { questionId: question.id, partId: question.partId, ordinal: reference.ordinal, content: question.content };
-      }),
-      answerKey: { entries: answerEntries as never[] },
-      scoring: { entries: scoringEntries as never[] },
-      ...(Array.isArray(scoringRevision.dynamicRules) ? { tgat3Rules: scoringRevision.dynamicRules as never } : {}),
-    });
+      });
+    const contentHash = manifest.contentHashVersion === 2
+      ? await computePartAwareVersionContentHash({
+        requiredPartIds, questions, answerEntries, scoringEntries,
+        ...(Array.isArray(scoringRevision.dynamicRules) ? { tgat3Rules: scoringRevision.dynamicRules } : {}),
+        parts: version.parts,
+      })
+      : await computeExamVersionContentHash({
+        requiredPartIds, questions,
+        answerKey: { entries: answerEntries as never[] },
+        scoring: { entries: scoringEntries as never[] },
+        ...(Array.isArray(scoringRevision.dynamicRules) ? { tgat3Rules: scoringRevision.dynamicRules as never } : {}),
+      });
     if (contentHash !== version.contentHash) return response(422, "Persisted Draft content failed hash verification");
 
     const latestReview = version.reviews[0];
     const latestEvidence = record(latestReview?.evidence);
     const currentDecisionMatches = latestReview?.decision.toUpperCase() === "APPROVED" &&
-      latestEvidence.manifestId === manifest.reviewManifestId &&
-      latestEvidence.manifestHash === version.manifestHash &&
-      latestEvidence.contentHash === version.contentHash;
+      hasCurrentExamVersionReviewEvidence(latestEvidence, manifest.reviewManifestId, version.manifestHash, version.contentHash);
     const lifecycle = resolveReviewLifecycleState(version.status, latestReview?.decision ?? null, currentDecisionMatches);
 
     if (parsed.data.action === "submit") {
@@ -127,9 +139,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const decision = parsed.data.action === "approve" ? "APPROVED" : "CHANGES_REQUESTED";
     if (decision === "APPROVED") {
       const reviewed = parsed.data.reviewedQuestionIds;
-      if (!reviewed || reviewed.length !== questionIds.length || new Set(reviewed).size !== reviewed.length ||
-        questionIds.some((questionId) => !reviewed.includes(questionId))) {
-        return response(400, "Review must cover every Question in the current Version");
+      if (!reviewed || !hasCompleteExamVersionReviewCoverage(reviewItemIds, reviewed)) {
+        return response(400, "Review must cover every Question and PDF Answer Slot in the current Version");
       }
     }
     if (decision === "CHANGES_REQUESTED" && !parsed.data.reason) {
@@ -146,8 +157,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       const currentLatestReview = await tx.webbReviewRecord.findFirst({ where: { examVersionId: version.id }, orderBy: [{ createdAt: "desc" }, { id: "desc" }] });
       const currentEvidence = record(currentLatestReview?.evidence);
       const alreadyApproved = currentLatestReview?.decision.toUpperCase() === "APPROVED" &&
-        currentEvidence.manifestId === manifest.reviewManifestId && currentEvidence.manifestHash === current.manifestHash &&
-        currentEvidence.contentHash === current.contentHash;
+        hasCurrentExamVersionReviewEvidence(currentEvidence, manifest.reviewManifestId, current.manifestHash, current.contentHash);
       if (parsed.data.action === "approve" && alreadyApproved) return true;
       if (parsed.data.action === "request-changes" && alreadyApproved) throw new Error("Approved content cannot be returned for changes; edit a new Draft revision");
       await tx.webbReviewRecord.create({ data: {

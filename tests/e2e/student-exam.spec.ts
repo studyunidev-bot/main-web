@@ -1,22 +1,17 @@
 import { test, expect } from '@playwright/test';
 import * as dotenv from 'dotenv';
 import * as path from 'path';
+import { registerFreshStudent } from './support/register-fresh-student';
 
 dotenv.config({ path: path.resolve(process.cwd(), '.env.e2e.local') });
 dotenv.config({ path: path.resolve(process.cwd(), '.env.local') });
 
 const baseURL = process.env.WEBB_E2E_BASE_URL || 'http://localhost:3003';
-const studentUsername = process.env.WEBB_E2E_STUDENT_USERNAME || '';
-const studentPassword = process.env.WEBB_E2E_STUDENT_PASSWORD || '';
 
 test.describe('Task 8: Paid Exam Attempt, Submit, Scoring, Results E2E', () => {
-  test('Attempt start, reconnect, save, submit, scoring, and history verification', async ({ request }) => {
-    // 1. Student Login
-    const loginRes = await request.post(`${baseURL}/api/webb/auth/student/login`, {
-      headers: { origin: baseURL },
-      data: { identifier: studentUsername, password: studentPassword },
-    });
-    expect(loginRes.status()).toBe(200);
+  test('Paid attempt blocks reconnect, saves answers, and persists one result', async ({ request }) => {
+    // 1. Register a dedicated Student so this persisted exam test is repeatable.
+    await registerFreshStudent(request, baseURL);
 
     // 2. Fetch available entitlement (or create one if needed)
     let entitlementsRes = await request.get(`${baseURL}/api/webb/exam/entitlements`);
@@ -34,11 +29,13 @@ test.describe('Task 8: Paid Exam Attempt, Submit, Scoring, Results E2E', () => {
         headers: { origin: baseURL, 'idempotency-key': `exam-flow-${Date.now()}` },
         data: { items: [{ offerId: purchasable.offer.id, examSetId: purchasable.examSet.id }] },
       });
+      expect(orderRes.status()).toBe(201);
       const order = (await orderRes.json()).data;
-      await request.post(`${baseURL}/api/webb/orders/${order.id}/pay`, {
+      const paymentRes = await request.post(`${baseURL}/api/webb/orders/${order.id}/pay`, {
         headers: { origin: baseURL },
         data: { outcome: 'success' },
       });
+      expect(paymentRes.status()).toBe(200);
 
       entitlementsRes = await request.get(`${baseURL}/api/webb/exam/entitlements`);
       entitlements = (await entitlementsRes.json()).data || [];
@@ -62,12 +59,9 @@ test.describe('Task 8: Paid Exam Attempt, Submit, Scoring, Results E2E', () => {
     expect(attempt.status).toBe('in_progress');
     console.log(`Exam attempt started: id=${attemptId}, duration=${attempt.durationSeconds}s`);
 
-    // 4. Reconnect: GET attempt
+    // The active tab can save, but opening the attempt again is blocked for paid exams.
     const getAttemptRes = await request.get(`${baseURL}/api/webb/exam/attempts/${attemptId}`);
-    expect(getAttemptRes.status()).toBe(200);
-    const getAttemptBody = await getAttemptRes.json();
-    expect(getAttemptBody.data.attempt.id).toBe(attemptId);
-    expect(getAttemptBody.data.attempt.status).toBe('in_progress');
+    expect(getAttemptRes.status()).toBe(409);
 
     // 5. Save answers (PATCH)
     const questions = startBody.data.exam.questions;
@@ -78,7 +72,7 @@ test.describe('Task 8: Paid Exam Attempt, Submit, Scoring, Results E2E', () => {
     const patchRes = await request.patch(`${baseURL}/api/webb/exam/attempts/${attemptId}`, {
       headers: { origin: baseURL },
       data: {
-        expectedUpdatedAt: getAttemptBody.data.attempt.updatedAt,
+        expectedUpdatedAt: attempt.updatedAt,
         answers: answersPayload,
       },
     });

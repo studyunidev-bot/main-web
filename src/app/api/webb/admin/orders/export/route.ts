@@ -3,6 +3,7 @@ import { authorizeWebbAdmin } from "@/server/webb/permissions";
 import { orderStatusForFilter, orderStatusLabel } from "@/server/webb/order-contract";
 import { webbPrisma } from "@/server/webb/prisma";
 import { webbCsvCell } from "@/server/webb/csv-cell";
+import { webbOrderFamilyWhere, type WebbOrderFamily } from "@/server/webb/order-family-filter";
 
 export const runtime = "nodejs";
 
@@ -12,6 +13,7 @@ const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
 });
 const querySchema = z.object({
   q: z.string().trim().max(100).optional(),
+  family: z.enum(["TGAT", "TPAT", "A-Level", "NETSAT", "OTHER"]).optional(),
   from: date.optional(),
   to: date.optional(),
 }).refine(({ from, to }) => !from || !to || from <= to);
@@ -22,12 +24,14 @@ export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const parsed = querySchema.safeParse({
     q: params.get("q") ?? undefined, from: params.get("from") ?? undefined, to: params.get("to") ?? undefined,
+    family: params.get("family") ?? undefined,
   });
   const status = orderStatusForFilter(params.get("status") ?? "");
   if (!parsed.success || status === null) return Response.json({ ok: false, error: "Invalid order export filters" }, { status: 400 });
 
-  const { q, from, to } = parsed.data;
+  const { q, from, to, family } = parsed.data;
   const where = {
+    ...webbOrderFamilyWhere(family as WebbOrderFamily | undefined),
     ...(status ? { status } : {}),
     ...(from || to ? { day: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
     ...(q ? { OR: [

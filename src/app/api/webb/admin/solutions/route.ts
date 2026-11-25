@@ -4,13 +4,16 @@ import { authorizeWebbAdmin } from "@/server/webb/permissions";
 import { webbPrisma } from "@/server/webb/prisma";
 import { hasWebbSameOrigin } from "@/server/webb/request-security";
 import { appendDraftContentAuthor } from "@/server/webb/draft-content-authorship";
-import { hashWebbSolutionContent, isValidWebbSolutionContent } from "@/server/webb/solutions-contract";
+import { hashWebbSolutionContent, isValidWebbSolutionContent, isValidWebbSolutionVideoChoice } from "@/server/webb/solutions-contract";
+import { isStoredSolutionVideoAvailable, type SolutionVideoMimeType } from "@/server/webb/solution-video-storage";
 
 export const runtime = "nodejs";
 
 const createSchema = z.object({
   examVersionId: z.string().trim().min(1).max(128),
   partId: z.string().trim().min(1).max(128).nullable().optional(),
+  scopeKey: z.string().max(64).regex(/^solution:[0-9a-f-]{36}$/i).optional(),
+  deferPublication: z.boolean().optional(),
   content: z.record(z.string().max(128), z.unknown()),
 }).strict();
 
@@ -40,31 +43,46 @@ export async function POST(request: Request) {
   const access = await authorizeWebbAdmin("catalog.update");
   if (!access.ok) return error(access.status, access.error);
   const parsed = createSchema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success || !isValidWebbSolutionContent(parsed.data?.content)) return error(400, "Solution content is invalid or exceeds 100 KB");
+  if (!parsed.success || !isValidWebbSolutionContent(parsed.data?.content) || !isValidWebbSolutionVideoChoice(parsed.data?.content)) return error(400, "Solution content or video source is invalid");
   const { examVersionId, partId, content } = parsed.data;
-  const scopeKey = partId ?? "__VERSION__";
+  if (typeof content.videoSha256 === "string") {
+    try {
+      if (!(await isStoredSolutionVideoAvailable(content.videoSha256, content.videoMimeType as SolutionVideoMimeType))) return error(400, "Uploaded Solution video is unavailable");
+    } catch { return error(503, "Solution video storage is unavailable"); }
+  }
+  const scopeKey = partId ?? parsed.data.scopeKey ?? "__VERSION__";
   const contentHash = hashWebbSolutionContent(content);
 
   try {
     const result = await webbPrisma.$transaction(async (tx) => {
       const version = await tx.webbExamVersion.findUnique({
-        where: { id: examVersionId }, select: { id: true, status: true, manifestHash: true, parts: { select: { partId: true } } },
+        where: { id: examVersionId }, select: { id: true, status: true, publishedAt: true, manifestHash: true, parts: { select: { partId: true } } },
       });
       if (!version) throw new Error("SOLUTION_VERSION_NOT_FOUND");
-      if (version.status !== "DRAFT") throw new Error("SOLUTION_VERSION_NOT_DRAFT");
+      if (version.status !== "DRAFT" && !(version.status === "PUBLISHED" && version.publishedAt && version.manifestHash)) {
+        throw new Error("SOLUTION_VERSION_NOT_EDITABLE");
+      }
       if (partId && !version.parts.some((part) => part.partId === partId)) throw new Error("SOLUTION_PART_NOT_FOUND");
       const existing = await tx.webbExamSolution.findUnique({ where: { examVersionId_scopeKey: { examVersionId, scopeKey } } });
       if (existing && (existing.status !== "DRAFT" || existing.createdById !== access.userId)) throw new Error("SOLUTION_DRAFT_NOT_EDITABLE");
+      const publishImmediately = version.status === "PUBLISHED" && parsed.data.deferPublication !== true;
+      const publication = publishImmediately
+        ? { status: "RELEASED" as const, releasedById: access.userId, releasedAt: new Date(), retiredAt: null }
+        : {};
       const saved = existing
-        ? await tx.webbExamSolution.update({ where: { id: existing.id }, data: { content: content as Prisma.InputJsonValue, contentHash, manifestHash: version.manifestHash } })
+        ? await tx.webbExamSolution.update({ where: { id: existing.id }, data: {
+          content: content as Prisma.InputJsonValue, contentHash, manifestHash: version.manifestHash, ...publication,
+        } })
         : await tx.webbExamSolution.create({ data: {
           examVersionId, manifestHash: version.manifestHash, scopeKey, partId: partId ?? null,
-          content: content as Prisma.InputJsonValue, contentHash, createdById: access.userId,
+          content: content as Prisma.InputJsonValue, contentHash, createdById: access.userId, ...publication,
         } });
-      await appendDraftContentAuthor(tx, examVersionId, access.userId);
+      if (version.status === "DRAFT") await appendDraftContentAuthor(tx, examVersionId, access.userId);
       await tx.webbAuditLog.create({ data: {
         time: new Date().toISOString(), actor: access.userId,
-        action: existing ? "แก้ไข Solution Draft" : "สร้าง Solution Draft",
+        action: publishImmediately
+          ? (existing ? "แก้ไขและเผยแพร่ Solution ทันที" : "สร้างและเผยแพร่ Solution ทันที")
+          : (existing ? "แก้ไข Solution Draft" : "สร้าง Solution Draft"),
         target: saved.id,
       } });
       return saved;
@@ -73,7 +91,7 @@ export async function POST(request: Request) {
   } catch (cause) {
     const codes: Record<string, [number, string]> = {
       SOLUTION_VERSION_NOT_FOUND: [404, "Exam Version was not found"],
-      SOLUTION_VERSION_NOT_DRAFT: [409, "Solutions can only be authored against a Draft Version"],
+      SOLUTION_VERSION_NOT_EDITABLE: [409, "Solutions can only be authored against a Draft or Published Version"],
       SOLUTION_PART_NOT_FOUND: [409, "Part is not owned by this Version"],
       SOLUTION_DRAFT_NOT_EDITABLE: [409, "Only the original author may update an unreleased Draft Solution"],
     };

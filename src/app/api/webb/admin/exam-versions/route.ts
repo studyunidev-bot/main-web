@@ -16,12 +16,14 @@ import { hasWebbSameOrigin } from "@/server/webb/request-security";
 import { validateDraftScoringEntries } from "@/server/webb/draft-scoring-validation";
 import { appendDraftContentAuthor } from "@/server/webb/draft-content-authorship";
 import { adminExamPartSettingsKey, validateAdminExamPartSettings } from "@/components/webb/admin/admin-exam-part-settings-contract";
+import { computePartAwareVersionContentHash, projectExamVersionPartsForContentHash, resolvePdfDraftSourceVersionId, shouldAutoSeedPdfDraft, validatePdfVersionPart } from "@/server/webb/version-part-settings";
+import { resolveOfferPartIds } from "@/server/webb/exam-set-binding-parts";
 
 export const runtime = "nodejs";
 
 const versionInclude = {
   questions: true,
-  parts: true,
+  parts: { include: { answerSlots: true } },
   artifacts: true,
   answerKeyRevisions: true,
   scoringRevisions: true,
@@ -45,25 +47,32 @@ function assertText(value: unknown, label: string): asserts value is string {
   if (typeof value !== "string" || !value.trim()) throw new TypeError(`${label} is required`);
 }
 
-async function assertProductSet(tx: Prisma.TransactionClient, productId: string, examSetId: string) {
-  const binding = await tx.webbOfferSet.findFirst({
+async function readProductSet(tx: Prisma.TransactionClient, productId: string, examSetId: string) {
+  const bindings = await tx.webbOfferSet.findMany({
     where: { examSetId, offer: { productId } },
-    select: { examSetId: true, offer: { select: { requiredParts: true } } },
+    select: {
+      examVersionId: true, versionBindingStatus: true,
+      offer: { select: { requiredParts: true, status: true, product: { select: { isTrial: true } } } },
+    },
   });
-  if (!binding) throw new Error("WebB Product and Exam Set relationship was not found");
-  if (!Array.isArray(binding.offer.requiredParts) || !binding.offer.requiredParts.every((part) => typeof part === "string" && part.trim())) {
-    throw new Error("WebB Offer required Parts are invalid");
-  }
-  const requiredParts = binding.offer.requiredParts as string[];
+  if (!bindings.length) throw new Error("WebB Product and Exam Set relationship was not found");
   const definitions = await tx.webbExamPart.findMany({ where: { examSetId }, select: { id: true, code: true } });
-  const requiredPartIds = requiredParts.map((required) =>
-    definitions.find((part) => part.id === required || part.code === required)?.id,
-  );
-  if (new Set(requiredParts).size !== requiredParts.length || requiredPartIds.some((id) => !id) ||
-    new Set(requiredPartIds).size !== requiredPartIds.length) {
+  const validPartIds = new Set(definitions.map((part) => part.id));
+  const requiredPartSets = bindings.flatMap(({ offer }) => {
+    if (!Array.isArray(offer.requiredParts)) return [];
+    const partIds = resolveOfferPartIds(offer.requiredParts, definitions);
+    return partIds.length > 0 && new Set(partIds).size === partIds.length && partIds.every((id) => validPartIds.has(id))
+      ? [partIds]
+      : [];
+  });
+  if (!requiredPartSets.length) {
     throw new Error("WebB Offer required Parts do not match the Exam Set");
   }
-  return requiredPartIds as string[];
+  return { requiredPartSets, bindings };
+}
+
+async function assertProductSet(tx: Prisma.TransactionClient, productId: string, examSetId: string) {
+  return (await readProductSet(tx, productId, examSetId)).requiredPartSets;
 }
 
 function parseStoredVersionManifest(version: Pick<VersionRow, "manifest" | "parts">) {
@@ -72,7 +81,18 @@ function parseStoredVersionManifest(version: Pick<VersionRow, "manifest" | "part
 
 async function toStoredVersion(version: VersionRow, productId: string) {
   const manifest = parseStoredVersionManifest(version);
-  if (!manifest || manifest.examVersionId !== version.id || manifest.examSetId !== version.examSetId ||
+  if (!manifest) {
+    const raw = record(version.manifest);
+    const pdfParts = records(raw.parts).filter((part) => part.contentMode === "pdf");
+    const artifacts = records(raw.artifacts);
+    if (raw.status === "published" && raw.examVersionId === version.id && raw.examSetId === version.examSetId &&
+      raw.manifestHash === version.manifestHash && await verifyExamVersionManifestHash(raw)) {
+      const missingPdf = pdfParts.filter((part) => !artifacts.some((artifact) => artifact.partId === part.partId));
+      if (missingPdf.length) throw new Error(`Published Version ไม่มี PDF ที่อ้างอิงสำหรับ ${missingPdf.map((part) => part.title || part.partId).join(", ")}`);
+    }
+    throw new Error("Exam Version Manifest failed integrity verification");
+  }
+  if (manifest.examVersionId !== version.id || manifest.examSetId !== version.examSetId ||
     manifest.manifestHash !== version.manifestHash || !(await verifyExamVersionManifestHash(manifest))) {
     throw new Error("Exam Version Manifest failed integrity verification");
   }
@@ -84,10 +104,12 @@ async function toStoredVersion(version: VersionRow, productId: string) {
     typeof row.questionId !== "string" || typeof row.maxScore !== "number" ? []
       : typeof row.algorithm === "string" && typeof row.algorithmVersion === "number"
         ? [{ questionId: row.questionId, algorithm: row.algorithm, algorithmVersion: row.algorithmVersion,
-          maxScore: row.maxScore, ...(row.config !== undefined ? { config: row.config } : {}) }]
+          maxScore: row.maxScore, ...(row.config !== undefined ? { config: row.config } : {}),
+          ...(typeof row.categoryId === "string" ? { categoryId: row.categoryId } : {}) }]
         : ["single", "multiple", "linked"].includes(String(row.responseType)) && typeof row.partialScore === "number"
           ? [{ questionId: row.questionId, responseType: row.responseType as "single" | "multiple" | "linked",
-            maxScore: row.maxScore, partialScore: row.partialScore }]
+            maxScore: row.maxScore, partialScore: row.partialScore,
+            ...(typeof row.categoryId === "string" ? { categoryId: row.categoryId } : {}) }]
           : []);
   const requiredPartIds = manifest.parts?.map((part) => part.partId) ?? [...new Set(manifest.questionMap.map((question) => question.partId))];
   const snapshotParts = manifest.parts ?? [];
@@ -95,7 +117,11 @@ async function toStoredVersion(version: VersionRow, productId: string) {
     const stored = version.parts.find((row) => row.partId === part.partId);
     return !stored || (part.partCode !== undefined && stored.partCodeSnapshot !== part.partCode) || stored.titleSnapshot !== part.title ||
       stored.position !== part.ordinal || stored.contentMode.toLowerCase() !== part.contentMode;
-  })) throw new Error("Exam Version Part snapshots failed integrity verification");
+  })) {
+    if (version.status !== "DRAFT") {
+      throw new Error("Exam Version Part snapshots failed integrity verification");
+    }
+  }
   const latestReview = version.reviews[0];
   const evidence = record(latestReview?.evidence);
   const matchingReview = latestReview?.decision.toUpperCase() === "APPROVED" &&
@@ -114,7 +140,8 @@ async function toStoredVersion(version: VersionRow, productId: string) {
     questions: contentQuestions,
     answerKey: { revisionId: answerRevision.id, entries: keyEntries },
     scoring: { revisionId: scoringRevision.id, entries: scoringEntries },
-    ...(Array.isArray(scoringRevision.dynamicRules) ? { tgat3Rules: scoringRevision.dynamicRules as never } : {}),
+    ...(Array.isArray(scoringRevision.dynamicRules) ? { tgat3Rules: scoringRevision.dynamicRules as unknown[] } : {}),
+    ...(manifest.contentHashVersion === 2 ? { partSettings: projectExamVersionPartsForContentHash(version.parts) } : {}),
     ...(matchingReview ? { review: {
       manifestId: manifest.reviewManifestId,
       reviewerId: matchingReview.reviewerId,
@@ -122,8 +149,18 @@ async function toStoredVersion(version: VersionRow, productId: string) {
       reviewedAt: typeof evidence.reviewedAt === "string" ? evidence.reviewedAt : matchingReview.createdAt.toISOString(),
     } } : {}),
   } : undefined;
-  if (content && manifest.contentHash && await computeExamVersionContentHash(content) !== manifest.contentHash) {
-    throw new Error("Version-scoped Answer Key/Scoring/Review hash failed verification");
+  if (content && manifest.contentHash) {
+    let computedContentHash = await computeExamVersionContentHash(content);
+    // Older admin-save PDF Versions omitted an empty dynamicRules field when saving,
+    // while the read projection includes the persisted empty array. Accept that
+    // canonical legacy shape without relaxing checks for non-empty scoring rules.
+    if (computedContentHash !== manifest.contentHash && Array.isArray(content.tgat3Rules) && content.tgat3Rules.length === 0) {
+      const { tgat3Rules: _emptyRules, ...legacyContent } = content;
+      computedContentHash = await computeExamVersionContentHash(legacyContent);
+    }
+    if (computedContentHash !== manifest.contentHash) {
+      throw new Error("Version-scoped Answer Key/Scoring/Review hash failed verification");
+    }
   }
   return {
     manifest,
@@ -133,23 +170,62 @@ async function toStoredVersion(version: VersionRow, productId: string) {
     ...(version.parentVersionId ? { parentVersionId: version.parentVersionId } : {}),
     createdAt: version.createdAt.toISOString(),
     updatedAt: version.updatedAt.toISOString(),
+    partCategories: Object.fromEntries(version.parts.map((part) => {
+      const settings = validateAdminExamPartSettings(part.metadataSnapshot);
+      return [part.partId, settings?.categories || []];
+    })),
     ...(content ? { content } : {}),
   };
 }
 
-async function storedRows(examSetId: string, productId: string) {
-  const requiredPartIds = await assertProductSet(webbPrisma, productId, examSetId);
+async function storedRows(examSetId: string, productId: string, expectedVersionId?: string) {
+  const { bindings, requiredPartSets } = await readProductSet(webbPrisma, productId, examSetId);
   const rows = await webbPrisma.webbExamVersion.findMany({
     where: { examSetId }, include: versionInclude, orderBy: { revision: "asc" },
   });
-  const required = new Set(requiredPartIds);
-  const productRows = rows.filter((row) => {
+  if (expectedVersionId && !rows.some((row) => row.id === expectedVersionId)) {
+    throw new Error(`Saved Exam Version ${expectedVersionId} was not found in Exam Set ${examSetId}`);
+  }
+  const activeBindings = bindings.filter((binding) => binding.offer.status === "ACTIVE");
+  const activeVersionIds = new Set<string>();
+  const currentTrial = activeBindings.some((binding) => binding.offer.product.isTrial)
+    ? rows.findLast((row) => row.status === "DRAFT" || row.status === "PUBLISHED")
+    : undefined;
+  if (currentTrial) activeVersionIds.add(currentTrial.id);
+  for (const binding of activeBindings) {
+    if ((!binding.offer.product.isTrial || !currentTrial) && binding.examVersionId && binding.versionBindingStatus === "KNOWN") {
+      activeVersionIds.add(binding.examVersionId);
+    }
+  }
+  const coversProduct = (row: VersionRow) => {
     const versionParts = row.parts.map((part) => part.partId);
     const snapshot = parseExamVersionManifest(row.manifest);
     const partIds = versionParts.length ? versionParts : snapshot?.parts?.map((part) => part.partId) ?? [];
-    return partIds.length === required.size && partIds.every((partId) => required.has(partId));
+    return requiredPartSets.some((requiredPartIds) => requiredPartIds.every((partId) => partIds.includes(partId)));
+  };
+  const productRows = rows.filter((row) => coversProduct(row) || activeVersionIds.has(row.id));
+  if (expectedVersionId && !rows.some((row) => row.id === expectedVersionId && coversProduct(row))) {
+    throw new Error(`Saved Exam Version ${expectedVersionId} does not cover Product ${productId}'s required Parts`);
+  }
+  const settled = await Promise.allSettled(productRows.map(async (row) => {
+    if (!coversProduct(row)) throw new Error("เวอร์ชันมีพาร์ทไม่ครบตามที่กำหนดไว้");
+    return toStoredVersion(row, productId);
+  }));
+  if (expectedVersionId) {
+    const index = productRows.findIndex((row) => row.id === expectedVersionId);
+    const result = settled[index];
+    if (result?.status === "rejected") {
+      const reason = result.reason instanceof Error ? result.reason.message : "unknown integrity error";
+      throw new Error(`Saved Exam Version ${expectedVersionId} failed read-back verification: ${reason}`);
+    }
+  }
+  const invalidVersions = settled.flatMap((res, i) => {
+    if (res.status === "fulfilled") return [];
+    console.warn(`[WebB Exam Version] Skipping unverified version ${productRows[i]?.id}:`, res.reason);
+    return [{ id: productRows[i].id, revision: productRows[i].revision, isActive: activeVersionIds.has(productRows[i].id),
+      reason: res.reason instanceof Error ? res.reason.message : "Integrity verification failed" }];
   });
-  return Promise.all(productRows.map((row) => toStoredVersion(row, productId)));
+  return { versions: settled.flatMap((res) => res.status === "fulfilled" ? [res.value] : []), invalidVersions };
 }
 
 export async function GET(request: Request) {
@@ -158,10 +234,20 @@ export async function GET(request: Request) {
   const query = new URL(request.url).searchParams;
   const examSetId = query.get("examSetId") || "";
   const productId = query.get("productId") || "";
+  const expectedVersionId = query.get("versionId") || undefined;
   if (!examSetId || !productId) return Response.json({ ok: false, error: "Product and Exam Set IDs are required" }, { status: 400 });
-  try { return Response.json({ ok: true, data: await storedRows(examSetId, productId), currentUserId: access.userId }); }
+  try {
+    const { versions, invalidVersions } = await storedRows(examSetId, productId, expectedVersionId);
+    return Response.json({ ok: true, data: versions, invalidVersions, currentUserId: access.userId });
+  }
   catch (error) {
     console.error("[WebB Exam Version] Read failed", error);
+    if (error instanceof Error && error.message === "WebB Product and Exam Set relationship was not found") {
+      return Response.json({ ok: false, error: "Product and Exam Set are not linked in the WebB catalog" }, { status: 409 });
+    }
+    if (error instanceof Error && /required Parts/.test(error.message)) {
+      return Response.json({ ok: false, error: "The Product required Parts do not match its Exam Set" }, { status: 422 });
+    }
     const diagnostic = process.env.NODE_ENV === "production" || !(error instanceof Error)
       ? ""
       : `: ${error.message}`;
@@ -177,15 +263,30 @@ export async function POST(request: Request) {
   const productId = body.productId;
   const examSetId = body.examSetId;
   const versionLabel = body.versionLabel;
-  const sourceVersionId = typeof body.sourceVersionId === "string" ? body.sourceVersionId : undefined;
+  const sourceVersionId = typeof body.sourceVersionId === "string" ? body.sourceVersionId.trim() || undefined : undefined;
   try {
     assertText(productId, "Product ID"); assertText(examSetId, "Exam Set ID"); assertText(versionLabel, "Version label");
     const created = await webbPrisma.$transaction(async (tx) => {
-      const productRequiredPartIds = await assertProductSet(tx, productId, examSetId);
-      const parent = sourceVersionId ? await tx.webbExamVersion.findUnique({
-        where: { id: sourceVersionId }, include: versionInclude,
+      const productRequiredPartSets = await assertProductSet(tx, productId, examSetId);
+      const suppliedParts = body.parts === undefined ? undefined : isVersionPartSnapshots(body.parts) ? body.parts : null;
+      if (body.parts !== undefined && !suppliedParts) throw new TypeError("Version Parts are invalid");
+      const autoSeedPdf = productRequiredPartSets.some((requiredPartIds) => shouldAutoSeedPdfDraft({
+        sourceVersionId, requiredPartIds, parts: suppliedParts ?? undefined,
+      }));
+      const currentBindings = autoSeedPdf ? await tx.webbOfferSet.findMany({
+        where: { examSetId, offer: { productId } },
+        select: { examVersionId: true, versionBindingStatus: true, examVersion: { select: { status: true } } },
       }) : null;
-      if (sourceVersionId && (!parent || parent.status !== "PUBLISHED" || parent.examSetId !== examSetId)) {
+      const autoSeedSourceVersionId = resolvePdfDraftSourceVersionId(autoSeedPdf, currentBindings?.map((binding) => ({
+        examVersionId: binding.examVersionId,
+        versionBindingStatus: binding.versionBindingStatus,
+        examVersionStatus: binding.examVersion?.status ?? null,
+      })));
+      const parentSourceVersionId = sourceVersionId ?? autoSeedSourceVersionId;
+      const parent = parentSourceVersionId ? await tx.webbExamVersion.findUnique({
+        where: { id: parentSourceVersionId }, include: versionInclude,
+      }) : null;
+      if (parentSourceVersionId && (!parent || parent.status !== "PUBLISHED" || parent.examSetId !== examSetId)) {
         throw new Error("Revision source must be a Published Version of the same Exam Set");
       }
       if (parent) {
@@ -202,10 +303,7 @@ export async function POST(request: Request) {
       const revision = (last?.revision ?? 0) + 1;
       const id = randomUUID();
       const parentManifest = parent ? parseStoredVersionManifest(parent) : null;
-      if (!parent && body.parts !== undefined && !isVersionPartSnapshots(body.parts)) {
-        throw new TypeError("Version Parts are invalid");
-      }
-      const sourceParts = parent ? parentManifest?.parts : (body.parts as ExamVersionPartSnapshot[] | undefined);
+      const sourceParts = autoSeedPdf ? suppliedParts ?? undefined : parent ? parentManifest?.parts : suppliedParts ?? undefined;
       const partDefinitions = sourceParts?.length ? await tx.webbExamPart.findMany({
         where: { examSetId, id: { in: [...new Set(sourceParts.map((part) => part.partId))] } },
       }) : [];
@@ -219,22 +317,63 @@ export async function POST(request: Request) {
           requestedParts.some((part) => {
             const definition = partDefinitions.find((candidate) => candidate.id === part.partId);
             return !definition || definition.code !== part.partCode || definition.position !== part.ordinal;
-          }) || requestedParts.length !== productRequiredPartIds.length ||
-          requestedParts.some((part) => !productRequiredPartIds.includes(part.partId))) {
+          }) || !productRequiredPartSets.some((requiredPartIds) => requestedParts.length === requiredPartIds.length &&
+            requestedParts.every((part) => requiredPartIds.includes(part.partId)))) {
           throw new TypeError("Version Parts must match the Product's required Parts and reference existing Parts in this Exam Set");
         }
-      } else if (productRequiredPartIds.length) {
+      } else if (productRequiredPartSets.some((requiredPartIds) => requiredPartIds.length > 0)) {
         throw new TypeError("Version Parts are required for this Product");
       }
-      const questionMap = parentManifest?.questionMap.map((question) => ({
+      const partSettings = await Promise.all((requestedParts || []).map(async (part) => {
+        const stored = await tx.webbSystemSetting.findUnique({
+          where: { settingKey: adminExamPartSettingsKey(examSetId, part.partId) },
+          select: { value: true },
+        });
+        if (!stored) {
+          if (autoSeedPdf) throw new TypeError(`Saved settings are required for PDF Version Part ${part.partId}`);
+          return parent?.parts.find((row) => row.partId === part.partId)?.metadataSnapshot ?? null;
+        }
+        const parsed = validateAdminExamPartSettings(stored.value);
+        if (!parsed) throw new TypeError(`Invalid saved settings for Version Part ${part.partId}`);
+        return parsed;
+      }));
+      const slotsByPart = (requestedParts || []).map((part, index) => {
+        const settings = partSettings[index] && validateAdminExamPartSettings(partSettings[index]);
+        if (!autoSeedPdf || part.contentMode !== "pdf" || !settings) return [];
+        return (settings.answers || []).map((answer, answerIndex) => ({
+          slotKey: `${part.partId}:slot-${answerIndex + 1}`,
+          ordinal: answerIndex + 1,
+          responseType: answer.type || settings.responseMode,
+        }));
+      });
+      if (autoSeedPdf) {
+        for (const [index, part] of (requestedParts || []).entries()) {
+          const issues = validatePdfVersionPart({
+            partId: part.partId,
+            contentMode: "PDF",
+            metadataSnapshot: partSettings[index],
+            answerSlots: slotsByPart[index],
+          });
+          if (issues.length) throw new TypeError(`PDF Version Part ${part.partId} is incomplete: ${issues.join(", ")}`);
+        }
+      }
+      const partSettingsForHash = (requestedParts || []).map((part, index) => ({
+        partId: part.partId,
+        contentMode: part.contentMode.toUpperCase(),
+        metadataSnapshot: partSettings[index],
+        answerSlots: slotsByPart[index],
+      }));
+      const sourceQuestionRefs = autoSeedPdf ? [] : parentManifest?.questionMap ?? [];
+      const questionMap = sourceQuestionRefs.map((question) => ({
         ...question, questionId: `${id}:${question.partId}:${question.ordinal}`,
-      })) ?? [];
+      }));
       let clonedContent: {
         requiredPartIds: string[];
         questions: { questionId: string; partId: string; ordinal: number; content: unknown }[];
         answerKey: { revisionId: string; entries: Row[] };
         scoring: { revisionId: string; entries: Row[] };
         tgat3Rules?: unknown[];
+        partSettings?: typeof partSettingsForHash;
       } | undefined;
       let parentAnswerKey: VersionRow["answerKeyRevisions"][number] | undefined;
       let parentScoring: VersionRow["scoringRevisions"][number] | undefined;
@@ -244,9 +383,9 @@ export async function POST(request: Request) {
         if (!parentAnswerKey || !parentScoring || parentAnswerKey.examVersionId !== parent.id || parentScoring.examVersionId !== parent.id) {
           throw new Error("Published parent Answer Key or Scoring Revision is incomplete");
         }
-        const questionIdMap = new Map(parentManifest.questionMap.map((question, index) => [question.questionId, questionMap[index]?.questionId]));
+        const questionIdMap = new Map(sourceQuestionRefs.map((question, index) => [question.questionId, questionMap[index]?.questionId]));
         const parentQuestionById = new Map(parent.questions.map((question) => [question.id, question]));
-        const clonedQuestions = parentManifest.questionMap.map((question, index) => {
+        const clonedQuestions = sourceQuestionRefs.map((question, index) => {
           const existing = parentQuestionById.get(question.questionId);
           const next = questionMap[index];
           if (!existing || !next || existing.examVersionId !== parent.id || existing.partId !== question.partId || existing.revision !== parent.revision) {
@@ -254,14 +393,17 @@ export async function POST(request: Request) {
           }
           return { questionId: next.questionId, partId: next.partId, ordinal: next.ordinal, content: existing.content };
         });
-        const remapEntries = (entries: Row[], label: string): Row[] => entries.map((entry): Row => {
+        const sourceQuestionIds = new Set(sourceQuestionRefs.map((question) => question.questionId));
+        const remapEntries = (entries: Row[], label: string): Row[] => entries
+          .filter((entry) => typeof entry.questionId === "string" && sourceQuestionIds.has(entry.questionId))
+          .map((entry): Row => {
           const nextQuestionId = typeof entry.questionId === "string" ? questionIdMap.get(entry.questionId) : undefined;
           if (!nextQuestionId) throw new Error(`Published parent ${label} Question snapshot is incomplete`);
           return { ...entry, questionId: nextQuestionId };
         });
         const answerEntries = remapEntries(records(record(parentAnswerKey.answerKey).entries), "Answer Key");
         const scoringEntries = remapEntries(records(record(parentScoring.rules).entries), "Scoring");
-        const questionCount = parentManifest.questionMap.length;
+        const questionCount = sourceQuestionRefs.length;
         if (answerEntries.length !== questionCount || new Set(answerEntries.map((entry) => entry.questionId)).size !== questionCount ||
           answerEntries.some((entry) => entry.value === undefined || (typeof entry.value === "string" && !entry.value.trim())) ||
           scoringEntries.length !== questionCount || new Set(scoringEntries.map((entry) => entry.questionId)).size !== questionCount ||
@@ -274,11 +416,12 @@ export async function POST(request: Request) {
           id: question.questionId, partId: question.partId, ordinal: question.ordinal, content: question.content,
         })), answerEntries, scoringEntries);
         clonedContent = {
-          requiredPartIds: [...new Set(parentManifest.questionMap.map((question) => question.partId))],
+          requiredPartIds: autoSeedPdf ? requestedParts?.map((part) => part.partId) ?? [] : [...new Set(sourceQuestionRefs.map((question) => question.partId))],
           questions: clonedQuestions,
           answerKey: { revisionId: `key:${id}`, entries: answerEntries },
           scoring: { revisionId: `scoring:${id}`, entries: scoringEntries },
-          ...(Array.isArray(parentScoring.dynamicRules) ? { tgat3Rules: parentScoring.dynamicRules as unknown[] } : {}),
+          ...(autoSeedPdf ? { tgat3Rules: [] } : Array.isArray(parentScoring.dynamicRules) ? { tgat3Rules: parentScoring.dynamicRules as unknown[] } : {}),
+          ...(autoSeedPdf ? { partSettings: partSettingsForHash } : {}),
         };
       }
       const payload = {
@@ -288,9 +431,10 @@ export async function POST(request: Request) {
         examSetId,
         versionLabel: String(versionLabel).trim(),
         status: "draft" as const,
-        artifacts: parentManifest?.artifacts ?? [],
+        artifacts: autoSeedPdf ? [] : parentManifest?.artifacts ?? [],
         questionMap,
         ...(requestedParts ? { parts: requestedParts } : {}),
+        ...(autoSeedPdf ? { contentHashVersion: 2 as const } : {}),
         answerKeyRevisionId: `key:${id}`,
         scoringRevisionId: `scoring:${id}`,
         reviewManifestId: `review:${id}`,
@@ -306,22 +450,12 @@ export async function POST(request: Request) {
       });
       const saved = await tx.webbExamVersion.create({ data: {
         id, examSetId, revision, status: "DRAFT", parentVersionId: parent?.id,
-        contentAuthorIds: parent?.contentAuthorIds ?? [],
+        contentAuthorIds: autoSeedPdf ? [...new Set([...(parent?.contentAuthorIds ?? []), access.userId])] : parent?.contentAuthorIds ?? [],
         manifest: manifest as unknown as Prisma.InputJsonObject, manifestHash,
         contentHash, canonicalization: "WEBB-CJSON-1",
       } });
       const versionPartIdByPartId = new Map<string, string>();
       if (requestedParts?.length) {
-        const settings = await Promise.all(requestedParts.map(async (part) => {
-          const stored = await tx.webbSystemSetting.findUnique({
-            where: { settingKey: adminExamPartSettingsKey(examSetId, part.partId) },
-            select: { value: true },
-          });
-          if (!stored) return parent?.parts.find((row) => row.partId === part.partId)?.metadataSnapshot ?? null;
-          const parsed = validateAdminExamPartSettings(stored.value);
-          if (!parsed) throw new TypeError(`Invalid saved settings for Version Part ${part.partId}`);
-          return parsed;
-        }));
         const versionParts = requestedParts.map((part, index) => {
           const id = randomUUID();
           versionPartIdByPartId.set(part.partId, id);
@@ -329,22 +463,29 @@ export async function POST(request: Request) {
             id, examVersionId: saved.id, partId: part.partId, partCodeSnapshot: part.partCode!,
             titleSnapshot: part.title, position: part.ordinal,
             contentMode: part.contentMode === "pdf" ? "PDF" as const : "STRUCTURED" as const,
-            metadataSnapshot: (settings[index] ?? undefined) as Prisma.InputJsonValue | undefined,
+            metadataSnapshot: (partSettings[index] ?? undefined) as Prisma.InputJsonValue | undefined,
           };
         });
         await tx.webbExamVersionPart.createMany({ data: versionParts });
+        const answerSlots = requestedParts.flatMap((part, index) => slotsByPart[index].map((slot) => ({
+          id: randomUUID(), examVersionId: saved.id, partId: part.partId,
+          slotKey: slot.slotKey, ordinal: slot.ordinal, responseType: slot.responseType,
+        })));
+        if (answerSlots.length) await tx.webbExamAnswerSlot.createMany({ data: answerSlots });
       }
       if (parent) {
-        const artifacts = parent.artifacts.filter((artifact) => manifest.artifacts.some((ref) => ref.id === artifact.artifactId));
-        if (artifacts.length !== manifest.artifacts.length) throw new Error("Published parent Artifact reference is incomplete");
-        if (artifacts.length) await tx.webbExamVersionArtifact.createMany({ data: artifacts.map((artifact) => ({
-          examVersionId: id, artifactId: artifact.artifactId, partId: artifact.partId,
-          versionPartId: artifact.partId ? versionPartIdByPartId.get(artifact.partId) ?? null : null,
-          objectKey: artifact.objectKey, objectVersion: artifact.objectVersion,
-          sha256: artifact.sha256, byteLength: artifact.byteLength, mediaType: artifact.mediaType,
-        })) });
+        if (!autoSeedPdf) {
+          const artifacts = parent.artifacts.filter((artifact) => manifest.artifacts.some((ref) => ref.id === artifact.artifactId));
+          if (artifacts.length !== manifest.artifacts.length) throw new Error("Published parent Artifact reference is incomplete");
+          if (artifacts.length) await tx.webbExamVersionArtifact.createMany({ data: artifacts.map((artifact) => ({
+            examVersionId: id, artifactId: artifact.artifactId, partId: artifact.partId,
+            versionPartId: artifact.partId ? versionPartIdByPartId.get(artifact.partId) ?? null : null,
+            objectKey: artifact.objectKey, objectVersion: artifact.objectVersion,
+            sha256: artifact.sha256, byteLength: artifact.byteLength, mediaType: artifact.mediaType,
+          })) });
+        }
         const questionById = new Map(parent.questions.map((question) => [question.id, question]));
-        const questionRows = parentManifest!.questionMap.map((oldQuestion, index) => {
+        const questionRows = sourceQuestionRefs.map((oldQuestion, index) => {
           const old = questionById.get(oldQuestion.questionId);
           const next = questionMap[index];
           if (!old || old.examVersionId !== parent.id || old.partId !== oldQuestion.partId || old.revision !== parent.revision || !next) {
@@ -376,7 +517,7 @@ export async function POST(request: Request) {
     return Response.json({ ok: true, data: await toStoredVersion(created, productId) }, { status: 201 });
   } catch (error) {
     if (error instanceof TypeError) return Response.json({ ok: false, error: error.message }, { status: 400 });
-    if (error instanceof Error && /Revision source|parent Manifest|parent Artifact|parent Question|parent Answer Key|parent Scoring|Product and Exam Set/.test(error.message)) {
+    if (error instanceof Error && /Revision source|verified current Published Version binding|parent Manifest|parent Artifact|parent Question|parent Answer Key|parent Scoring|Product and Exam Set/.test(error.message)) {
       return Response.json({ ok: false, error: error.message }, { status: 409 });
     }
     if (typeof error === "object" && error !== null && "code" in error && (error.code === "P2002" || error.code === "P2034")) {
@@ -429,7 +570,9 @@ export async function PATCH(request: Request) {
     const contentInput = record(submitted.content);
     assertText(productId, "Product ID");
     if (!manifest || !await verifyExamVersionManifestHash(manifest)) throw new TypeError("Manifest Hash verification failed");
-    const requiredPartIds = contentInput.requiredPartIds;
+    const requiredPartIds = manifest.contentHashVersion === 2
+      ? manifest.parts?.map((part) => part.partId)
+      : contentInput.requiredPartIds;
     const answerKeyInput = record(contentInput.answerKey);
     const scoringInput = record(contentInput.scoring);
     const answerEntries = records(answerKeyInput.entries);
@@ -458,6 +601,14 @@ export async function PATCH(request: Request) {
       const row = persistedQuestions.find((question) => question.id === reference.questionId)!;
       return { questionId: row.id, partId: row.partId, ordinal: reference.ordinal, content: row.content };
     });
+    const partSettingsForContent = manifest.contentHashVersion === 2
+      ? projectExamVersionPartsForContentHash(await webbPrisma.webbExamVersionPart.findMany({
+        where: { examVersionId: manifest.examVersionId }, include: { answerSlots: true },
+      }))
+      : undefined;
+    if (manifest.contentHashVersion === 2 && (!manifest.parts || partSettingsForContent?.length !== manifest.parts.length)) {
+      throw new TypeError("Part-aware content snapshots do not match the Version Parts");
+    }
     const content = {
       requiredPartIds,
       questions,
@@ -465,7 +616,14 @@ export async function PATCH(request: Request) {
       scoring: { revisionId: manifest.scoringRevisionId, entries: scoringEntries },
       ...(Array.isArray(contentInput.tgat3Rules) ? { tgat3Rules: contentInput.tgat3Rules } : {}),
     };
-    const contentHash = await computeExamVersionContentHash(content);
+    const contentHash = manifest.contentHashVersion === 2
+      ? await computePartAwareVersionContentHash({
+        requiredPartIds: requiredPartIds as string[], questions,
+        answerEntries, scoringEntries,
+        ...(Array.isArray(contentInput.tgat3Rules) ? { tgat3Rules: contentInput.tgat3Rules } : {}),
+        parts: partSettingsForContent || [],
+      })
+      : await computeExamVersionContentHash(content);
     const manifestPayload = { ...manifest, contentHash };
     const finalManifestHash = await computeExamVersionManifestHash(manifestPayload);
     const finalManifest = parseExamVersionManifest({ ...manifestPayload, manifestHash: finalManifestHash });
@@ -503,16 +661,35 @@ export async function PATCH(request: Request) {
         const row = current.questions.find((question) => question.id === reference.questionId)!;
         return { questionId: row.id, partId: row.partId, ordinal: reference.ordinal, content: row.content };
       });
+      const scoringByQuestion = new Map(scoringEntries.map((entry) => [String(entry.questionId), entry]));
+      for (const question of currentQuestions) {
+        const part = current.parts.find((candidate) => candidate.partId === question.partId);
+        const categories = validateAdminExamPartSettings(part?.metadataSnapshot)?.categories || [];
+        const categoryId = scoringByQuestion.get(question.questionId)?.categoryId;
+        if (categories.length && (typeof categoryId !== "string" || !categories.some((category) => category.id === categoryId))) {
+          throw new TypeError(`Question ${question.questionId} must be assigned to a valid scoring category`);
+        }
+        if (!categories.length && categoryId !== undefined) {
+          throw new TypeError(`Question ${question.questionId} references a category that is not configured for its Part`);
+        }
+      }
       validateDraftScoringEntries(currentQuestions.map((question) => ({
         id: question.questionId, partId: question.partId, ordinal: question.ordinal, content: question.content,
       })), answerEntries, scoringEntries);
-      const currentContentHash = await computeExamVersionContentHash({
-        requiredPartIds,
-        questions: currentQuestions,
-        answerKey: { entries: answerEntries },
-        scoring: { entries: scoringEntries },
-        ...(Array.isArray(contentInput.tgat3Rules) ? { tgat3Rules: contentInput.tgat3Rules } : {}),
-      });
+      const currentContentHash = record(current.manifest).contentHashVersion === 2
+        ? await computePartAwareVersionContentHash({
+          requiredPartIds: (finalManifest.parts || []).map((part) => part.partId),
+          questions: currentQuestions,
+          answerEntries,
+          scoringEntries,
+          ...(Array.isArray(contentInput.tgat3Rules) ? { tgat3Rules: contentInput.tgat3Rules } : {}),
+          parts: current.parts,
+        })
+        : await computeExamVersionContentHash({
+          requiredPartIds: requiredPartIds as string[], questions: currentQuestions,
+          answerKey: { entries: answerEntries }, scoring: { entries: scoringEntries },
+          ...(Array.isArray(contentInput.tgat3Rules) ? { tgat3Rules: contentInput.tgat3Rules } : {}),
+        });
       if (currentContentHash !== contentHash) throw new Error("Draft Question snapshot changed during save");
       if (current.answerKeyRevisionId && current.answerKeyRevisionId !== finalManifest.answerKeyRevisionId) throw new TypeError("Answer Key Revision is immutable for this Draft");
       if (current.scoringRevisionId && current.scoringRevisionId !== finalManifest.scoringRevisionId) throw new TypeError("Scoring Revision is immutable for this Draft");

@@ -1,6 +1,8 @@
+import { Prisma } from "@prisma/client";
 import { authorizeWebbAdmin } from "@/server/webb/permissions";
 import { webbPrisma } from "@/server/webb/prisma";
 import { dashboardDateRangeUtc, dashboardPeriodMetrics } from "@/server/webb/dashboard-reporting";
+import { currentAdminResults } from "@/server/webb/admin-results-reporting";
 import { z } from "zod";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
@@ -20,44 +22,56 @@ type DashboardPeriodRow = {
   count: number;
   chargedAmount: number | null;
   baseAmount: number | null;
-  paidCount: number;
+  paidItemCount: number;
   paidChargedAmount: number | null;
   skuCount: number;
 };
 
 async function dashboardPeriodReport(from?: string, to?: string) {
-  const { from: fromInstant, toExclusive } = dashboardDateRangeUtc(from, to);
   const rows = await webbPrisma.$queryRaw<DashboardPeriodRow[]>`
     WITH per_order AS (
       SELECT o."id",
-             to_char((o."createdAt" AT TIME ZONE 'Asia/Bangkok')::date, 'YYYY-MM-DD') AS day,
+             o.day,
              o."status"::text AS status,
              o."chargedAmount" AS "chargedAmount",
              o."baseAmount" AS "baseAmount",
-             COALESCE((SELECT string_agg(item."title", ', ' ORDER BY item."id")
-                       FROM "webb_order_items" AS item WHERE item."orderId" = o."id"), '—') AS product
+             COALESCE((SELECT COUNT(*)::int
+                       FROM "webb_order_items" AS item WHERE item."orderId" = o."id"), 0)::int AS "itemCount"
       FROM "webb_orders" AS o
-      WHERE (${fromInstant ?? null}::timestamptz IS NULL OR o."createdAt" >= ${fromInstant ?? null})
-        AND (${toExclusive ?? null}::timestamptz IS NULL OR o."createdAt" < ${toExclusive ?? null})
+      WHERE (${from ?? null}::text IS NULL OR o.day >= ${from ?? null}::text)
+        AND (${to ?? null}::text IS NULL OR o.day <= ${to ?? null}::text)
+    ), paid_skus_by_day AS (
+      SELECT orders.day, COUNT(DISTINCT (item."productId", item."setId"))::int AS "skuCount"
+      FROM per_order AS orders
+      JOIN "webb_order_items" AS item ON item."orderId" = orders.id
+      WHERE orders.status = 'PAID'
+      GROUP BY orders.day
+    ), paid_skus_total AS (
+      SELECT COUNT(DISTINCT (item."productId", item."setId"))::int AS "skuCount"
+      FROM per_order AS orders
+      JOIN "webb_order_items" AS item ON item."orderId" = orders.id
+      WHERE orders.status = 'PAID'
     )
-    SELECT 'bucket'::text AS kind, day, status,
+    SELECT 'bucket'::text AS kind, per_order.day, per_order.status,
            COUNT(*)::int AS count,
            COALESCE(SUM("chargedAmount"), 0)::float8 AS "chargedAmount",
            COALESCE(SUM("baseAmount"), 0)::float8 AS "baseAmount",
-           COUNT(*) FILTER (WHERE status = 'PAID')::int AS "paidCount",
+           COALESCE(SUM("itemCount") FILTER (WHERE status = 'PAID'), 0)::int AS "paidItemCount",
            COALESCE(SUM("chargedAmount") FILTER (WHERE status = 'PAID'), 0)::float8 AS "paidChargedAmount",
-           COUNT(DISTINCT product) FILTER (WHERE status = 'PAID')::int AS "skuCount"
+           CASE WHEN per_order.status = 'PAID' THEN MAX(COALESCE(paid_skus_by_day."skuCount", 0)) ELSE 0 END::int AS "skuCount"
     FROM per_order
-    GROUP BY day, status
+    LEFT JOIN paid_skus_by_day USING (day)
+    GROUP BY per_order.day, per_order.status
     UNION ALL
     SELECT 'summary'::text AS kind, NULL::text AS day, NULL::text AS status,
            COUNT(*)::int AS count,
            COALESCE(SUM("chargedAmount"), 0)::float8 AS "chargedAmount",
            COALESCE(SUM("baseAmount"), 0)::float8 AS "baseAmount",
-           COUNT(*) FILTER (WHERE status = 'PAID')::int AS "paidCount",
+           COALESCE(SUM("itemCount") FILTER (WHERE status = 'PAID'), 0)::int AS "paidItemCount",
            COALESCE(SUM("chargedAmount") FILTER (WHERE status = 'PAID'), 0)::float8 AS "paidChargedAmount",
-           COUNT(DISTINCT product) FILTER (WHERE status = 'PAID')::int AS "skuCount"
+           COALESCE(MAX(paid_skus_total."skuCount"), 0)::int AS "skuCount"
     FROM per_order
+    CROSS JOIN paid_skus_total
     ORDER BY kind ASC, day ASC NULLS LAST, status ASC NULLS LAST
   `;
   const summary = rows.find((row) => row.kind === "summary");
@@ -68,7 +82,7 @@ async function dashboardPeriodReport(from?: string, to?: string) {
     daily.set(row.day, [...(daily.get(row.day) ?? []), row]);
   }
   return {
-    metrics: dashboardPeriodMetrics({ orderCount: summary.count, paidCount: summary.paidCount,
+    metrics: dashboardPeriodMetrics({ orderCount: summary.count, paidItemCount: summary.paidItemCount,
       paidChargedAmount: summary.paidChargedAmount ?? 0, distinctSkuCount: summary.skuCount }),
     trendBuckets: rows.filter((row) => row.kind === "bucket").map((row) => ({
       day: row.day!, status: row.status!, count: row.count,
@@ -78,7 +92,7 @@ async function dashboardPeriodReport(from?: string, to?: string) {
       day,
       ...dashboardPeriodMetrics({
         orderCount: dayRows.reduce((sum, row) => sum + row.count, 0),
-        paidCount: dayRows.reduce((sum, row) => sum + row.paidCount, 0),
+        paidItemCount: dayRows.reduce((sum, row) => sum + row.paidItemCount, 0),
         paidChargedAmount: dayRows.reduce((sum, row) => sum + (row.paidChargedAmount ?? 0), 0),
         distinctSkuCount: dayRows.reduce((sum, row) => sum + row.skuCount, 0),
       }),
@@ -104,9 +118,13 @@ export async function GET(request: Request) {
       ...(fromInstant ? { gte: fromInstant } : {}),
       ...(toExclusive ? { lt: toExclusive } : {}),
     } } : undefined;
+    const orderDayFilter = from || to ? { day: {
+      ...(from ? { gte: from } : {}),
+      ...(to ? { lte: to } : {}),
+    } } : undefined;
     const [students, orders, paidOrders, pendingOrders, purchases, attempts, interruptedAttempts,
-      results, heldResults, pendingTickets, onSaleProducts, orderStatuses,
-      attemptStatuses, resultPublication, ticketStatuses, currentReport, comparisonReport] = await Promise.all([
+      resultMetrics, pendingTickets, onSaleProducts, orderStatuses,
+      attemptStatuses, ticketStatuses, currentReport, comparisonReport] = await Promise.all([
       webbPrisma.webbStudentProfile.count(),
       webbPrisma.webbOrder.count(),
       webbPrisma.webbOrder.count({ where: { status: "PAID" } }),
@@ -114,27 +132,39 @@ export async function GET(request: Request) {
       webbPrisma.webbPurchase.count(),
       webbPrisma.webbAttempt.count(),
       webbPrisma.webbAttempt.count({ where: { status: "interrupted" } }),
-      webbPrisma.webbExamResult.count(),
-      webbPrisma.webbExamResult.count({ where: { isPublished: false } }),
-      webbPrisma.webbTicket.count({ where: { status: "รอพิจารณา" } }),
+      webbPrisma.$queryRaw<{
+        results: number; heldResults: number;
+        publication: { isPublished: boolean; count: number; totalScore: number; averageScore: number; averageMaxScore: number }[];
+      }[]>(Prisma.sql`
+        WITH current AS (${currentAdminResults()}), publication AS (
+          SELECT "isPublished", COUNT(*)::int AS count, SUM("totalScore") AS "totalScore",
+                 AVG("totalScore") AS "averageScore", AVG("maxScore") AS "averageMaxScore"
+          FROM current WHERE TRUE
+          ${fromInstant ? Prisma.sql`AND "submittedAt" >= ${fromInstant}` : Prisma.empty}
+          ${toExclusive ? Prisma.sql`AND "submittedAt" < ${toExclusive}` : Prisma.empty}
+          GROUP BY "isPublished"
+        )
+        SELECT COUNT(*)::int AS results, COUNT(*) FILTER (WHERE NOT "isPublished")::int AS "heldResults",
+               (SELECT COALESCE(jsonb_agg(publication ORDER BY "isPublished"), '[]'::jsonb) FROM publication) AS publication
+        FROM current
+      `),
+      webbPrisma.webbStudentRequest.count({ where: { type: "RETRY", status: "PENDING" } }),
       webbPrisma.webbProduct.count({ where: { isOnSale: true } }),
       webbPrisma.webbOrder.groupBy({
-        by: ["status"], where: createdAtFilter, orderBy: { status: "asc" },
+        by: ["status"], where: orderDayFilter, orderBy: { status: "asc" },
         _count: { _all: true }, _sum: { chargedAmount: true, baseAmount: true },
       }),
       webbPrisma.webbAttempt.groupBy({
         by: ["status"], where: createdAtFilter, orderBy: { status: "asc" }, _count: { _all: true },
       }),
-      webbPrisma.webbExamResult.groupBy({
-        by: ["isPublished"], where: createdAtFilter, orderBy: { isPublished: "asc" },
-        _count: { _all: true }, _sum: { totalScore: true }, _avg: { totalScore: true, maxScore: true },
-      }),
-      webbPrisma.webbTicket.groupBy({
-        by: ["status"], where: createdAtFilter, orderBy: { status: "asc" }, _count: { _all: true },
+      webbPrisma.webbStudentRequest.groupBy({
+        by: ["status"], where: { ...createdAtFilter, type: "RETRY" }, orderBy: { status: "asc" }, _count: { _all: true },
       }),
       dashboardPeriodReport(from, to),
       compareFrom && compareTo ? dashboardPeriodReport(compareFrom, compareTo) : Promise.resolve(null),
     ]);
+    const [{ results, heldResults, publication }] = resultMetrics;
+    const ticketStatusLabels = { PENDING: "รอพิจารณา", APPROVED: "อนุมัติแล้ว", REJECTED: "ปฏิเสธ" };
     return Response.json({ ok: true, data: {
       students, orders, paidOrders, pendingOrders, purchases, attempts,
       interruptedAttempts, results, heldResults, pendingTickets, onSaleProducts,
@@ -151,10 +181,8 @@ export async function GET(request: Request) {
           ordersByStatus: orderStatuses.map((row) => ({ status: row.status, count: row._count._all,
             chargedAmount: row._sum.chargedAmount ?? 0, baseAmount: row._sum.baseAmount ?? 0 })),
           attemptsByStatus: attemptStatuses.map((row) => ({ status: row.status, count: row._count._all })),
-          resultsByPublication: resultPublication.map((row) => ({ isPublished: row.isPublished,
-            count: row._count._all, totalScore: row._sum.totalScore ?? 0,
-            averageScore: row._avg.totalScore, averageMaxScore: row._avg.maxScore })),
-          ticketsByStatus: ticketStatuses.map((row) => ({ status: row.status, count: row._count._all })),
+          resultsByPublication: publication,
+          ticketsByStatus: ticketStatuses.map((row) => ({ status: ticketStatusLabels[row.status], count: row._count._all })),
         },
       },
     } }, { headers: { "Cache-Control": "private, no-store" } });

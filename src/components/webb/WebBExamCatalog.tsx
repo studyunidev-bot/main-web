@@ -3,6 +3,8 @@
 import Image from "next/image";
 import Link from "next/link";
 import { createPortal } from "react-dom";
+import { toast } from "react-toastify";
+import { LuCircleAlert, LuCircleCheck, LuInfo } from "react-icons/lu";
 import {
   useContext,
   useEffect,
@@ -11,24 +13,8 @@ import {
   type FormEvent,
   type MouseEvent as ReactMouseEvent,
 } from "react";
-import {
-  LuActivity,
-  LuChartNoAxesCombined,
-  LuCirclePlay,
-  LuDownload,
-  LuEye,
-  LuFileText,
-  LuImage,
-  LuKeyRound,
-  LuLayoutDashboard,
-  LuPencil,
-  LuPlus,
-  LuTag,
-  LuTrash2,
-  LuUpload,
-  LuX,
-} from "react-icons/lu";
 import AdminSelect from "@/components/ui/AdminSelect";
+import { selectMainExamFamilies } from "./catalog-family-list";
 import { downloadCsvData } from "./WebBAdminTable";
 import { WebBAdminRoleContext } from "./WebBAdminAccess";
 import { WEBB_MOCK_IMAGE } from "./data";
@@ -37,35 +23,65 @@ import {
   getTutorsForCategory,
   saveTutorsForCategory,
 } from "./webb-tutors";
-import { productComponents, safeRead, type DemoPurchase } from "./demo-store";
-import { getExamPlan } from "./exam-documents";
 import WebBExam from "./WebBExam";
-import WebBExamApprovals, { readExamRequests } from "./WebBExamApprovals";
+import CatalogSetAccess from "./admin/CatalogSetAccess";
 import WebBAdminDemo from "./WebBAdminDemo";
 import WebBModalPortal from "./WebBModalPortal";
+import WebBFamilyContentModal from "./WebBFamilyContentModal";
+import ExamSetPartEditorModal from "./ExamSetPartEditorModal";
+import ExamSetDetailModal, { type ScoreCategoryEditorData } from "./ExamSetDetailModal";
+import ExamSetFormModal from "./ExamSetFormModal";
+import ExamSetDeleteSafetyModal from "./ExamSetDeleteSafetyModal";
+import type { CatalogSetSettingsInput } from "./admin/CatalogSetSettingsForm";
+import { lockBodyScroll, unlockBodyScroll } from "./scroll-lock";
 import { confirmWebBAction } from "./confirm";
 import WebBAdminInput from "./WebBAdminInput";
 import { WEBB_PRODUCTS } from "./data";
 import {
-  adminMockKey,
-  readAdminMockAttempts,
-  readAdminMockPurchases,
-  readAdminMockRankings,
   WEBB_ADMIN_MOCK_UPDATED,
 } from "./webb-admin-mock-store";
 import {
-  catalogStorageKey,
   familyCanOpen,
   familySets,
-  initialCatalog,
-  readCatalog,
+  catalogFamilySaleStatus,
+  isCatalogSetOnSale,
+  getCatalogSetOffer,
   type CatalogStatus,
   type CatalogFamily,
   type CatalogFlow,
-  type CatalogOffer,
   type CatalogPartSettings,
   type CatalogSet,
+  type CatalogSubject,
 } from "./webb-exam-catalog-data";
+import { refreshExamVersions } from "./admin/exam-version-store";
+import type { DemoExamSet, DemoProduct } from "./admin/admin-domain-types";
+import { isWebbLiveMode } from "./webb-runtime-mode";
+import {
+  fetchAdminTaxonomyApi,
+  fetchAdminCatalogApi,
+  fetchAdminEntitlementsApi,
+  fetchAdminApprovalsApi,
+  WEBB_ADMIN_RETRY_REQUESTS_UPDATED,
+  fetchAdminAttemptsApi,
+  fetchAdminResultsApi,
+  fetchAdminResultsRankingApi,
+  fetchAdminExamPartSettingsApi,
+  fetchAdminExamContentStatusApi,
+  createAdminExamPartApi,
+  deleteAdminExamPartApi,
+  createAdminExamSetApi,
+  updateAdminExamSetApi,
+  deleteAdminExamSetApi,
+  fetchAdminSolutionsApi,
+  saveAdminFamilyContentApi,
+  saveAdminTaxonomyApi,
+  saveAdminExamPartSettingsApi,
+  saveAdminExamPartCategoriesApi,
+  fetchAdminExamPartTutorApi,
+  saveAdminExamPartTutorApi,
+  type AdminEntitlement,
+  type AdminTaxonomyNode,
+} from "./admin/webb-admin-api";
 
 const inputClass =
   "w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-indigo-400 disabled:bg-slate-100";
@@ -76,322 +92,17 @@ const primaryButton =
 const choiceButton =
   "rounded-lg border px-3 py-2 text-sm font-semibold transition-colors";
 
-function getTgatDefaultChoiceCount(part?: string) {
-  const productId = part?.match(/^(TGAT[123])\b/i)?.[1].toLowerCase();
-  return productId
-    ? getExamPlan(productId, "A").sections[0]?.choiceCount || 4
-    : 1;
-}
-
-
-type PartModalState = {
-  mode: "add" | "edit" | "manage";
-  part?: string;
-  name: string;
-  questionCount: string;
-  durationMinutes: string;
-  choiceCount: string;
-  scoreMaximum: string;
-  examFileName: string;
-  answerFileName: string;
-  answers: { value: string; score: string }[];
-  contentStatus: NonNullable<CatalogPartSettings["contentStatus"]>;
-  tutorDraft?: TutorSubject;
-  tutorId?: string;
-  error?: string;
-};
-type FamilyContentDraft = {
-  id: string;
-  name: string;
-  homeSubtitle: string;
-  detailDescription: string;
-  homeCoverImage: string;
-  error?: string;
-};
-
-type SetManagementTab =
-  | "overview"
-  | "content"
-  | "offers"
-  | "access"
-  | "activity"
-  | "results"
-  | "solutions";
-type ImagePreview = { src: string; alt: string; width: number; height: number };
-type FutureDemoRecord = {
-  subjectId: string;
-  student: string;
-  studentCode: string;
-  grade: string;
-  province: string;
-  packageName: string;
-  purchaseRef: string;
-  requestId: string;
-  requestReason: string;
-  attemptId: string;
-  submittedAt: string;
-  duration: string;
-  total: number;
-  rank: string;
-  partScores: { name: string; score: number; maximum: number }[];
-  solutionTitle: string;
-  solutionDuration: string;
-  tutor: string;
-  solutionFile: string;
-};
-
-const futureDemoRecords: Record<string, FutureDemoRecord> = {
-  tpat: {
-    subjectId: "tpat1",
-    student: "ณิชา วัฒนกุล",
-    studentCode: "WB-690184",
-    grade: "ม.6",
-    province: "กรุงเทพมหานคร",
-    packageName: "TPAT1 · แพ็กเกตครบทุกพาร์ท",
-    purchaseRef: "MOCK-TPAT1-A-001",
-    requestId: "REQ-MOCK-TPAT1-001",
-    requestReason: "ขอสอบใหม่หลังอินเทอร์เน็ตขัดข้องระหว่างทำข้อสอบ",
-    attemptId: "ATT-MOCK-TPAT1-A-001",
-    submittedAt: "12 ส.ค. 2569 10:42",
-    duration: "1 ชั่วโมง 36 นาที",
-    total: 72.5,
-    rank: "18/264",
-    partScores: [
-      { name: "วิเคราะห์ข้อมูลและเงื่อนไข", score: 24, maximum: 35 },
-      { name: "เชื่อมโยงเหตุผล", score: 26, maximum: 35 },
-      { name: "ประยุกต์ใช้ความรู้", score: 22.5, maximum: 30 },
-    ],
-    solutionTitle: "แนวคิดวิเคราะห์โจทย์ TPAT1 ชุด A",
-    solutionDuration: "24:18 นาที",
-    tutor: "ครูเมย์ · ติวเตรียมสอบความถนัดแพทย์",
-    solutionFile: "TPAT1-set-A-answer-guide.pdf",
-  },
-  alevel: {
-    subjectId: "alevel-1",
-    student: "ปัณณวิชญ์ ศรีวัฒน์",
-    studentCode: "WB-690237",
-    grade: "ม.6",
-    province: "เชียงใหม่",
-    packageName: "A-Level คณิตศาสตร์ประยุกต์ 1 · แพ็กเกตครบทุกพาร์ท",
-    purchaseRef: "MOCK-ALEVEL-MATH1-A-001",
-    requestId: "REQ-MOCK-ALEVEL-MATH1-001",
-    requestReason: "ขอสอบใหม่เนื่องจากอุปกรณ์หยุดทำงานระหว่างสอบ",
-    attemptId: "ATT-MOCK-ALEVEL-MATH1-A-001",
-    submittedAt: "14 ส.ค. 2569 13:18",
-    duration: "2 ชั่วโมง 12 นาที",
-    total: 68,
-    rank: "42/318",
-    partScores: [
-      { name: "จำนวนและพีชคณิต", score: 18, maximum: 25 },
-      { name: "การวัดและเรขาคณิต", score: 20, maximum: 30 },
-      { name: "สถิติและความน่าจะเป็น", score: 30, maximum: 45 },
-    ],
-    solutionTitle: "เฉลย A-Level คณิตศาสตร์ประยุกต์ 1 ชุด A",
-    solutionDuration: "31:05 นาที",
-    tutor: "ครูต้น · ติวคณิตศาสตร์ระดับมัธยมปลาย",
-    solutionFile: "alevel-math1-set-A-solution.pdf",
-  },
-  netsat: {
-    subjectId: "netsat-1",
-    student: "พิมพ์ชนก อินทร์คำ",
-    studentCode: "WB-690291",
-    grade: "ม.6",
-    province: "ขอนแก่น",
-    packageName: "NETSAT ภาษาไทย · แพ็กเกตครบทุกพาร์ท",
-    purchaseRef: "MOCK-NETSAT-TH-A-001",
-    requestId: "REQ-MOCK-NETSAT-TH-001",
-    requestReason: "ขอให้ตรวจสอบเวลาสอบที่ระบบบันทึกไว้",
-    attemptId: "ATT-MOCK-NETSAT-TH-A-001",
-    submittedAt: "16 ส.ค. 2569 09:56",
-    duration: "1 ชั่วโมง 18 นาที",
-    total: 76.5,
-    rank: "11/207",
-    partScores: [
-      { name: "การอ่านจับใจความ", score: 28, maximum: 35 },
-      { name: "การใช้ภาษา", score: 24, maximum: 30 },
-      { name: "การคิดวิเคราะห์", score: 24.5, maximum: 35 },
-    ],
-    solutionTitle: "เฉลย NETSAT ภาษาไทย ชุด A",
-    solutionDuration: "19:42 นาที",
-    tutor: "ครูอิง · ติวภาษาไทยและการอ่านวิเคราะห์",
-    solutionFile: "netsat-thai-set-A-guide.pdf",
-  },
-};
-
-const setManagementTabs: { id: SetManagementTab; label: string }[] = [
-  { id: "overview", label: "ภาพรวมชุด" },
-  { id: "content", label: "ข้อสอบและเฉลย" },
-  { id: "offers", label: "รูปแบบการเปิดใช้" },
-  { id: "access", label: "สิทธิ์และคำร้อง" },
-  { id: "activity", label: "การเข้าสอบ" },
-  { id: "results", label: "ผลสอบและ Ranking" },
-  { id: "solutions", label: "สื่อเฉลย" },
-];
-
-const managementTabIcons: Record<SetManagementTab, typeof LuLayoutDashboard> = {
-  overview: LuLayoutDashboard,
-  content: LuFileText,
-  offers: LuTag,
-  access: LuKeyRound,
-  activity: LuActivity,
-  results: LuChartNoAxesCombined,
-  solutions: LuCirclePlay,
-};
-
-const managementImageGroups = [
-  {
-    id: "tgat",
-    title: "ประเภทสอบ → ชุด → พาร์ท/แพ็กเกต · TGAT ชุด A",
-    examples: [
-      [
-        "overview",
-        "ภาพรวมชุด A",
-        "ดูความพร้อมของชุดและงานที่ต้องทำต่อ",
-        "Client ซื้อและสอบได้เมื่อชุดพร้อม · Full TGAT รวม TGAT1–3",
-      ],
-      [
-        "content",
-        "1 · ข้อสอบและเฉลย",
-        "จัดการพาร์ท ไฟล์ข้อสอบ เฉลย และการตรวจคำตอบ",
-        "ผูกไฟล์กับ TGAT1–3 · กำหนดจำนวนข้อและเวลาตามชุด",
-      ],
-      [
-        "offers",
-        "2 · รูปแบบการเปิดใช้",
-        "กำหนดแพ็กเกต ราคา และสถานะที่ผู้เรียนเลือกซื้อ",
-        "แพ็กเกต Full TGAT · 179 บาท · รวม TGAT1–3",
-      ],
-      [
-        "access",
-        "3 · สิทธิ์และคำร้อง",
-        "ตรวจสิทธิ์จากรายการซื้อ และคำร้องสอบใหม่",
-        "ตัวอย่างคำร้องของณิชา · ขอสอบใหม่หลังอินเทอร์เน็ตขัดข้องระหว่าง TGAT3",
-      ],
-      [
-        "activity",
-        "4 · การเข้าสอบ",
-        "ติดตามการเริ่มสอบ การส่งข้อสอบ และสถานะการทำ",
-        "ณิชาเริ่ม TGAT ชุด A แล้วขาดการเชื่อมต่อก่อนส่งคำตอบ",
-      ],
-      [
-        "results",
-        "5 · ผลสอบและ Ranking",
-        "ตรวจคะแนนและจัดการการเผยแพร่ผลสอบ",
-        "คะแนนและ Ranking จากข้อมูลที่บันทึกใน Browser นี้",
-      ],
-      [
-        "solutions",
-        "6 · สื่อเฉลย",
-        "จัดการวิดีโอ เอกสาร และสิทธิ์เข้าถึงเฉลย",
-        "ตัวอย่างวิดีโอ TGAT1 พร้อมข้อมูลติวเตอร์และ PDF",
-      ],
-    ],
-  },
-  {
-    id: "tpat",
-    title: "ประเภทสอบ → วิชาย่อย → ชุด → แพ็กเกต · TPAT1 ชุด A",
-    examples: [
-      [
-        "overview",
-        "ภาพรวมชุด A",
-        "ดูความพร้อมของชุดและงานที่ต้องทำต่อ",
-        "TPAT1–5 เป็นโครงสร้างอนาคต · Client ยังปิดบริการ",
-      ],
-      [
-        "content",
-        "1 · ข้อสอบและเฉลย",
-        "จัดการเอกสารข้อสอบและเฉลยของวิชาย่อยและชุดนี้",
-        "ไฟล์ข้อสอบรอเตรียม · กำหนดรายละเอียดก่อนเปิด",
-      ],
-      [
-        "offers",
-        "2 · รูปแบบการเปิดใช้",
-        "กำหนดแพ็กเกต ราคา และสถานะของชุด A",
-        "ยังไม่มีแพ็กเกตเปิดขาย · Client ยังเลือกไม่ได้",
-      ],
-      [
-        "access",
-        "3 · สิทธิ์และคำร้อง",
-        "ตรวจสิทธิ์แพ็กเกตของผู้เรียนและรายการขอความช่วยเหลือ",
-        "ยังไม่มีสิทธิ์ซื้อ TPAT1 จาก Client",
-      ],
-      [
-        "activity",
-        "4 · การเข้าสอบ",
-        "ดูว่าใครเริ่มสอบ ส่งแล้ว หรือยังทำอยู่",
-        "ยังไม่มีการสอบ TPAT1 จาก Client",
-      ],
-      [
-        "results",
-        "5 · ผลสอบและ Ranking",
-        "ทบทวนผลก่อนเผยแพร่และดูอันดับผู้สอบ",
-        "ยังไม่มีผลสอบ/Ranking TPAT1 จาก Client",
-      ],
-      [
-        "solutions",
-        "6 · สื่อเฉลย",
-        "จัดการสื่อและเอกสารเฉลยของชุดสอบ",
-        "ตัวอย่างสื่อเฉลย TPAT1 สำหรับโครงสร้างอนาคต",
-      ],
-    ],
-  },
-];
-
-function makeId(prefix: string) {
-  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-}
-
-function formatPrice(price: number) {
-  return `${new Intl.NumberFormat("th-TH").format(price)} บาท`;
-}
-
-function samplePayPrice(price: number) {
-  return (
-    ({ 100: 110, 179: 197, 180: 198, 249: 274 } as Record<number, number>)[
-    price
-    ] ?? price
-  );
-}
-
-function flowText(flow: CatalogFlow) {
-  return flow === "set-first"
-    ? "ประเภทสอบ → ชุด → พาร์ท/แพ็กเกต"
-    : "ประเภทสอบ → วิชาย่อย → ชุด → แพ็กเกต";
-}
-
-function compressCoverImage(file: File) {
-  return new Promise<string>((resolve, reject) => {
-    if (!file.type.startsWith("image/")) {
-      reject(new Error("เลือกไฟล์รูปภาพก่อน"));
-      return;
-    }
-    if (file.size > 8 * 1024 * 1024) {
-      reject(new Error("รูปภาพต้องมีขนาดไม่เกิน 8 MB"));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("อ่านไฟล์รูปภาพไม่สำเร็จ"));
-    reader.onload = () => {
-      const image = new window.Image();
-      image.onerror = () => reject(new Error("เปิดไฟล์รูปภาพไม่สำเร็จ"));
-      image.onload = () => {
-        const scale = Math.min(1, 1200 / image.width, 800 / image.height);
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.max(1, Math.round(image.width * scale));
-        canvas.height = Math.max(1, Math.round(image.height * scale));
-        const context = canvas.getContext("2d");
-        if (!context) {
-          reject(new Error("เตรียมรูปภาพไม่สำเร็จ"));
-          return;
-        }
-        context.drawImage(image, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL("image/webp", 0.82));
-      };
-      image.src = String(reader.result);
-    };
-    reader.readAsDataURL(file);
-  });
-}
+import {
+  type SetManagementTab,
+  type PartModalState,
+  type FamilyContentDraft,
+  getTgatDefaultChoiceCount,
+  buildCatalogFamiliesFromApi,
+  setManagementTabs,
+  managementTabIcons,
+  flowText,
+  compressCoverImage,
+} from "./admin/catalog-adapters";
 
 export default function WebBExamCatalog({
   focusFamilyId,
@@ -407,110 +118,229 @@ export default function WebBExamCatalog({
   const isSetPage = Boolean(focusFamilyId && focusSetId);
   const role = useContext(WebBAdminRoleContext);
   const canEdit = role === "Super Admin" || role === "Content";
-  const [families, setFamilies] = useState(initialCatalog);
+  const [families, setFamilies] = useState<CatalogFamily[]>([]);
+  const [catalogLoadError, setCatalogLoadError] = useState("");
+  const mainFamilies = selectMainExamFamilies(families);
   const [selectedId, setSelectedId] = useState(focusFamilyId || "");
   const [subjectId, setSubjectId] = useState("");
   const [setId, setSetId] = useState("");
   const [selectedSetIds, setSelectedSetIds] = useState<string[]>([]);
   const [salesAction, setSalesAction] = useState<
-    "pause-selected" | "open-selected" | "pause-category" | "open-category" | ""
+    "pause-selected" | "open-selected" | ""
   >("");
   const [partModal, setPartModal] = useState<PartModalState | null>(null);
   const [familyContentDraft, setFamilyContentDraft] =
     useState<FamilyContentDraft | null>(null);
-  const [offerModal, setOfferModal] = useState<{
-    id?: string;
-    productId?: string;
-    name: string;
-    price: string;
-    payPrice: string;
-    status: CatalogStatus;
-    parts: string[];
-    error?: string;
-  } | null>(null);
+  const [familyContentSaving, setFamilyContentSaving] = useState(false);
+  const [examSetFormModal, setExamSetFormModal] = useState<{
+    isOpen: boolean;
+    mode: "create" | "edit";
+    set: CatalogSet | null;
+  }>({ isOpen: false, mode: "create", set: null });
+  const [deleteSafetyModal, setDeleteSafetyModal] = useState<{
+    isOpen: boolean;
+    set: CatalogSet | null;
+  }>({ isOpen: false, set: null });
   const [message, setMessage] = useState("");
   const [managementTab, setManagementTab] = useState<SetManagementTab>(
-    focusFamilyId === "tgat" &&
-      focusSetId === "tgat-a" &&
-      initialTab === "offers"
-      ? "content"
-      : initialTab,
+    initialTab === "offers" ? "content" : initialTab,
   );
+  const refreshSetActivity = useRef<() => Promise<void>>(async () => {});
+  const [solutionsAvailable, setSolutionsAvailable] = useState(false);
   const [adminMockData, setAdminMockData] = useState({
-    purchases: [] as DemoPurchase[],
-    requests: [] as {
-      id: string;
-      productId?: string;
-      product: string;
-      examSet?: string;
-      status: string;
-      date?: string;
-    }[],
-    attempts: [] as {
-      id: string;
-      product: string;
-      status: string;
-      score: string;
-      started?: string;
-    }[],
-    rankings: readAdminMockRankings(),
-    solutions: [] as { id: string; product: string; active: boolean }[],
+    purchases: [] as AdminEntitlement[],
+    requestTotal: null as number | null,
+    pendingRetryCount: null as number | null,
+    attempts: null as { total: number; submitted: number; inProgress: number } | null,
+    currentResultCount: null as number | null,
+    historyResultCount: null as number | null,
+    rankingTotal: null as number | null,
+    overviewSetId: "",
+    solutions: [] as { id: string; product: string; active: boolean; title?: string }[],
   });
-  const [imagePreview, setImagePreview] = useState<ImagePreview | null>(null);
   const [examPreviewProductId, setExamPreviewProductId] = useState<string | null>(null);
-  const [examPreviewSettings, setExamPreviewSettings] = useState<CatalogPartSettings | null>(null);
-  const [examPreviewSetName, setExamPreviewSetName] = useState("A");
+  const [examPreviewSet, setExamPreviewSet] = useState<{ id: string; name: string; kind: "paid" | "trial" } | null>(null);
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
-  const [previewChoices, setPreviewChoices] = useState<Record<string, string>>(
-    {},
-  );
   const [loaded, setLoaded] = useState(false);
   const openerRef = useRef<HTMLElement | null>(null);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const querySetId = focusSetId || setId;
 
   useEffect(() => {
-    setManagementTab(
-      focusFamilyId === "tgat" &&
-        focusSetId === "tgat-a" &&
-        initialTab === "offers"
-        ? "content"
-        : initialTab,
-    );
+    if (typeof window !== "undefined") {
+      const urlTab = new URLSearchParams(window.location.search).get("tab") as SetManagementTab | null;
+      const validTabs: SetManagementTab[] = [
+        "overview",
+        "content",
+        "offers",
+        "access",
+        "results",
+        "solutions",
+      ];
+      if (urlTab && validTabs.includes(urlTab)) {
+        setManagementTab(urlTab === "offers" ? "content" : urlTab);
+        return;
+      }
+    }
+    setManagementTab(initialTab === "offers" ? "content" : initialTab);
   }, [focusFamilyId, focusSetId, initialTab]);
 
   useEffect(() => {
+    const onPopState = () => {
+      const urlTab = new URLSearchParams(window.location.search).get("tab") as SetManagementTab | null;
+      const validTabs: SetManagementTab[] = [
+        "overview",
+        "content",
+        "offers",
+        "access",
+        "results",
+        "solutions",
+      ];
+      if (urlTab && validTabs.includes(urlTab)) {
+        setManagementTab(urlTab === "offers" ? "content" : urlTab);
+      } else {
+        setManagementTab("overview");
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  const contentDirtyRef = useRef(false);
+  const [contentSaveRevision, setContentSaveRevision] = useState(0);
+  useEffect(() => {
+    if (!partModal) contentDirtyRef.current = false;
+  }, [partModal]);
+  useEffect(() => {
+    const onSaved = () => {
+      contentDirtyRef.current = false;
+      setContentSaveRevision((revision) => revision + 1);
+      void refreshCatalogData();
+    };
+    window.addEventListener("webb-content-saved", onSaved);
+    return () => window.removeEventListener("webb-content-saved", onSaved);
+  }, []);
+  async function closePartModal() {
+    if (partModal?.mode === "manage" && contentDirtyRef.current && !await confirmWebBAction({
+      title: "มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึก",
+      text: "ต้องการปิดหน้าต่างและละทิ้งการเปลี่ยนแปลงหรือไม่?",
+      confirmText: "ละทิ้งและปิด",
+    })) return;
+    contentDirtyRef.current = false;
+    setPartModal(null);
+  }
+  useEffect(() => {
     if (!partModal) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setPartModal(null);
+      if (event.key === "Escape") void closePartModal();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [partModal]);
 
   useEffect(() => {
-    if (!offerModal) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOfferModal(null);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [offerModal]);
+    let cancelled = false;
+    let refreshRevision = 0;
+    const refresh = async () => {
+      const revision = ++refreshRevision;
+      try {
+        const [taxRes, catRes, entRes, appRes, pendingRes, attRes, resRes, historyRes] = await Promise.all([
+          fetchAdminTaxonomyApi().catch(() => null),
+          fetchAdminCatalogApi().catch(() => null),
+          fetchAdminEntitlementsApi(querySetId ? { examSetId: querySetId, ...(isSetPage ? { catalog: "1" } : {}) } : {}).catch(() => null),
+          querySetId ? fetchAdminApprovalsApi({ examSetId: querySetId, limit: 1 }).catch(() => null) : null,
+          querySetId ? fetchAdminApprovalsApi({ examSetId: querySetId, status: "รอตรวจ", limit: 1 }).catch(() => null) : null,
+          querySetId ? fetchAdminAttemptsApi({ page: 1, examSetId: querySetId, limit: 1 }).catch(() => null) : null,
+          querySetId ? fetchAdminResultsApi({ page: 1, examSetId: querySetId, limit: 1 }).catch(() => null) : null,
+          querySetId ? fetchAdminResultsApi({ page: 1, examSetId: querySetId, limit: 1, scope: "history" }).catch(() => null) : null,
+        ]);
 
-  useEffect(() => {
-    const refresh = () => {
-      setFamilies(readCatalog());
-      setLoaded(true);
+        if (cancelled || revision !== refreshRevision) return;
+
+        if (taxRes?.ok && taxRes.data && catRes?.ok && catRes.data) {
+          const liveFamilies = buildCatalogFamiliesFromApi(taxRes.data, catRes.data);
+          setFamilies(liveFamilies);
+          setCatalogLoadError(!entRes || (querySetId && [appRes, pendingRes, attRes, resRes, historyRes].some((result) => result === null))
+            ? "ข้อมูลบางส่วนโหลดไม่สำเร็จ รายการที่ว่างอาจไม่ใช่ข้อมูลจริง กรุณาลองใหม่"
+            : "");
+        } else {
+          setFamilies([]);
+          setCatalogLoadError("โหลดข้อมูลคลังข้อสอบไม่สำเร็จ กรุณาลองใหม่");
+          setLoaded(true);
+          return;
+        }
+
+        const rankingVersionId = resRes?.report.rankingExamVersionId;
+        const ranking = rankingVersionId ? await fetchAdminResultsRankingApi(rankingVersionId).catch(() => null) : null;
+        if (cancelled || revision !== refreshRevision) return;
+        setAdminMockData((current) => ({
+          purchases: entRes?.data ?? [],
+          requestTotal: appRes?.pagination.total ?? null,
+          pendingRetryCount: pendingRes?.pagination.total ?? null,
+          attempts: attRes?.pagination && attRes.statusCounts ? {
+            total: attRes.pagination.totalItems,
+            submitted: attRes.statusCounts.submitted ?? 0,
+            inProgress: attRes.statusCounts.in_progress ?? 0,
+          } : null,
+          currentResultCount: resRes?.totalItems ?? null,
+          historyResultCount: historyRes?.totalItems ?? null,
+          rankingTotal: ranking && !ranking.suppressed ? ranking.data.length : null,
+          overviewSetId: querySetId,
+          solutions: current.solutions,
+        }));
+        setLoaded(true);
+      } catch (err) {
+        console.warn("Failed to load live data", err);
+        if (!cancelled && revision === refreshRevision) {
+          setFamilies([]);
+          setCatalogLoadError("โหลดข้อมูลคลังข้อสอบไม่สำเร็จ กรุณาลองใหม่");
+          setLoaded(true);
+        }
+      }
     };
-    refresh();
-    window.addEventListener("storage", refresh);
-    return () => window.removeEventListener("storage", refresh);
-  }, []);
+    refreshSetActivity.current = refresh;
+    void refresh();
+    const handleSettingsUpdated = (event: Event) => {
+      const customEvent = event as CustomEvent<{ examSetId: string; partId: string; settings: CatalogPartSettings }>;
+      if (customEvent.detail) {
+        const { examSetId, partId, settings } = customEvent.detail;
+        setFamilies((current) =>
+          current.map((family) => ({
+            ...family,
+            sets: family.sets.map((set) => {
+              if (set.id !== examSetId) return set;
+              const updatedPartSettings = { ...set.partSettings };
+              updatedPartSettings[partId] = settings;
+              const partRef = set.partRefs?.find((p) => p.id === partId);
+              if (partRef) {
+                updatedPartSettings[partRef.title] = settings;
+                if (partRef.code) updatedPartSettings[partRef.code] = settings;
+              }
+              return {
+                ...set,
+                partSettings: updatedPartSettings,
+              };
+            }),
+          })),
+        );
+      }
+      void refresh();
+    };
+    window.addEventListener("webb-catalog-updated", refresh);
+    window.addEventListener(WEBB_ADMIN_RETRY_REQUESTS_UPDATED, refresh);
+    window.addEventListener("webb-exam-part-settings-updated", handleSettingsUpdated);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("webb-catalog-updated", refresh);
+      window.removeEventListener(WEBB_ADMIN_RETRY_REQUESTS_UPDATED, refresh);
+      window.removeEventListener("webb-exam-part-settings-updated", handleSettingsUpdated);
+    };
+  }, [querySetId, isSetPage]);
 
   useEffect(() => {
     if (!selectedId || isSetPage) return;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    lockBodyScroll();
     closeButtonRef.current?.focus();
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -537,7 +367,7 @@ export default function WebBExamCatalog({
     };
     document.addEventListener("keydown", onKeyDown);
     return () => {
-      document.body.style.overflow = previousOverflow;
+      unlockBodyScroll();
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [selectedId, isSetPage]);
@@ -548,44 +378,11 @@ export default function WebBExamCatalog({
 
   useEffect(() => {
     if (!examPreviewProductId) return;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    lockBodyScroll();
     return () => {
-      document.body.style.overflow = previousOverflow;
+      unlockBodyScroll();
     };
   }, [examPreviewProductId]);
-
-  useEffect(() => {
-    const refresh = () => {
-      const requests = readExamRequests();
-      setAdminMockData({
-        purchases: readAdminMockPurchases(),
-        requests,
-        attempts: readAdminMockAttempts(),
-        rankings: readAdminMockRankings(),
-        solutions: safeRead(adminMockKey("mock-solutions"), []),
-      });
-    };
-    refresh();
-    const events = ["storage", WEBB_ADMIN_MOCK_UPDATED];
-    events.forEach((event) => window.addEventListener(event, refresh));
-    return () =>
-      events.forEach((event) => window.removeEventListener(event, refresh));
-  }, []);
-
-  useEffect(() => {
-    if (!imagePreview) return;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setImagePreview(null);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.body.style.overflow = previousOverflow;
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [imagePreview]);
 
   const selected = families.find((family) => family.id === selectedId);
   const focusedSubject =
@@ -605,8 +402,8 @@ export default function WebBExamCatalog({
       ? selected.sets
       : selectedSubject?.sets || [];
   const fallbackSet: CatalogSet = {
-    id: "default-set",
-    name: "A",
+    id: "",
+    name: "",
     parts: [],
     offers: [],
   };
@@ -614,17 +411,71 @@ export default function WebBExamCatalog({
     (isSetPage
       ? sets.find((set) => set.id === focusSetId)
       : sets.find((set) => set.id === setId) || sets[0]) || fallbackSet;
+  const publicationSetId = isSetPage && (managementTab === "overview" || managementTab === "content") && isWebbLiveMode() && selectedSet.primaryOffer?.state !== "trial"
+    ? selectedSet.id : "";
+  const [publicationStatus, setPublicationStatus] = useState<{
+    setId: string;
+    data: Awaited<ReturnType<typeof fetchAdminExamContentStatusApi>> | null;
+  } | null>(null);
+  const overviewPublication = publicationStatus?.setId === publicationSetId ? publicationStatus : null;
+  const partIssues = new Map(overviewPublication?.data?.partIssues?.map(({ partId, message }) => [partId, message]));
+  useEffect(() => {
+    if (!publicationSetId) return;
+    let active = true;
+    setPublicationStatus(null);
+    void fetchAdminExamContentStatusApi(publicationSetId).then((data) => {
+      if (active) setPublicationStatus({ setId: publicationSetId, data });
+    }).catch(() => {
+      if (active) setPublicationStatus({ setId: publicationSetId, data: null });
+    });
+    return () => { active = false; };
+  }, [publicationSetId, contentSaveRevision]);
+  const primaryOffer = getCatalogSetOffer(selectedSet);
+  const managementProductId = primaryOffer?.productId ?? selectedSet.offers[0]?.productId;
+  const solutionsProductId = managementProductId;
+  useEffect(() => {
+    setSolutionsAvailable(false);
+    if (!selectedSet.id || !solutionsProductId) return;
+    let active = true;
+    setAdminMockData((current) => ({ ...current, solutions: [] }));
+    void (async () => {
+      try {
+        const versions = await refreshExamVersions(selectedSet.id, solutionsProductId);
+        const newest = [...versions].sort((a, b) => b.revision - a.revision);
+        const version = newest.find((row) => row.manifest.status === "draft") || newest.find((row) => row.manifest.status === "published") || newest[0];
+        const solutions = version ? await fetchAdminSolutionsApi(version.manifest.examVersionId) : [];
+        if (active) {
+          setAdminMockData((current) => ({ ...current, solutions: solutions.map((solution) => ({ id: solution.id, product: selected?.name || "", active: solution.status === "RELEASED", title: String(solution.content.name || "สื่อเฉลย") })) }));
+          setSolutionsAvailable(true);
+        }
+      } catch (error) {
+        console.error("Unable to load exam solutions", error);
+      }
+    })();
+    return () => { active = false; };
+  }, [selectedSet.id, solutionsProductId, selected?.name]);
   const isTgatA =
-    isSetPage && selected?.id === "tgat" && selectedSet?.id === "tgat-a";
+    isSetPage && (
+      selected?.id === "tgat" ||
+      Boolean(selectedSet?.id && selectedSet.id.startsWith("tgat-")) ||
+      Boolean(selectedSet?.parts && selectedSet.parts.length > 0)
+    );
   const lockTgatAnswerRows =
-    selected?.id === "tgat" && /^TGAT[123]\b/i.test(partModal?.part || "");
-  const managedPartProductId = partModal?.part
-    ?.match(/^TGAT[123]\b/i)?.[0]
-    .toLowerCase();
+    selected?.id === "tgat" && /^TGAT-?[123]\b/i.test(partModal?.part || "");
+  const managedPartProductId = (() => {
+    if (!partModal?.part) return undefined;
+    const partName = partModal.part;
+    if (primaryOffer?.productId) return primaryOffer.productId;
+    const partOffer = selectedSet.offers.find((offer) =>
+      offer.parts.some((part) => part.toLocaleLowerCase() === partName.toLocaleLowerCase())
+    );
+    const tgatMatch = partName.match(/^TGAT-?([123])\b/i);
+    return partOffer?.productId || managementProductId || (tgatMatch ? `tgat${tgatMatch[1]}` : undefined);
+  })();
   const isRelevantProduct = (id?: string, label = "") => {
-    if (selected?.id !== "tgat") return false;
     const normalizedLabel = label.toLocaleLowerCase();
-    if (id && selectedSet?.offers.some((offer) => offer.productId === id))
+    if (selectedSet?.id && id === selectedSet.id) return true;
+    if (id && selectedSet?.offers.some((offer) => offer.productId === id || offer.id === id))
       return true;
     if (
       selectedSet?.offers.some((offer) =>
@@ -634,7 +485,7 @@ export default function WebBExamCatalog({
       return true;
     return (
       selectedSet?.parts.some((part) => {
-        const partCode = part.match(/^TGAT[123]/i)?.[0];
+        const partCode = part.match(/^(TGAT[123]|TPAT[1-5]|A-Level|NETSAT)/i)?.[0];
         return partCode ? new RegExp(partCode, "i").test(label) : false;
       }) || false
     );
@@ -645,70 +496,18 @@ export default function WebBExamCatalog({
     selectedSet.name.toLocaleUpperCase();
   const scopedPurchases = adminMockData.purchases.filter(
     (purchase) =>
-      isRelevantProduct(purchase.productId, purchase.productId) &&
-      matchesSet(purchase.examSet),
+      (purchase.examSetId && selectedSet?.id && purchase.examSetId === selectedSet.id) ||
+      (isRelevantProduct(purchase.productId, purchase.productId) && matchesSet(purchase.examSet)),
   );
-  // Admin keeps the newest mock request at the beginning of the array, so this order
-  // identifies the latest request without parsing localized Thai dates.
-  const scopedRequests = adminMockData.requests.filter(
-    (request) =>
-      isRelevantProduct(request.productId, request.product) &&
-      matchesSet(request.examSet),
-  );
-  const scopedAttempts = adminMockData.attempts.filter(
-    (attempt) =>
-      isRelevantProduct(undefined, attempt.product) &&
-      matchesSet(attempt.product.match(/ชุด\s+([A-D])/i)?.[1]),
-  );
-  const scopedRankings = adminMockData.rankings.filter(
-    (result) =>
-      isRelevantProduct(result.productId, result.productId) &&
-      matchesSet(result.examSet),
-  );
-  const scopedSolutions = adminMockData.solutions.filter((solution) =>
-    isRelevantProduct(undefined, solution.product),
-  );
-  const futureDemoRecord =
-    selected?.id &&
-      selected.id !== "tgat" &&
-      selectedSet?.name === "A" &&
-      selectedSubject?.id === futureDemoRecords[selected.id]?.subjectId
-      ? futureDemoRecords[selected.id]
-      : undefined;
-  const adminProducts = safeRead<
-    {
-      id: string;
-      status?: string;
-      contentStatus?: string;
-      price?: number;
-      payPrice?: number;
-    }[]
-  >(
-    adminMockKey("products"),
-    WEBB_PRODUCTS.map((product) => ({
-      id: product.id,
-      status: product.id === "tgat-full" ? "เปิดขาย" : "ปิดขาย",
-      contentStatus: product.id === "tgat-full" ? "เผยแพร่" : "Draft",
-      price: product.id === "tgat-full" ? 179 : product.price,
-      payPrice:
-        product.id === "tgat-full" ? 197 : samplePayPrice(product.price),
-    })),
-  );
-  const fullTgatAdminProduct = adminProducts.find(
-    (product) => product.id === "tgat-full",
-  );
-  const clientTgatOpen =
-    selected?.id === "tgat" &&
-    selected.status === "open" &&
-    selectedSet?.id === "tgat-a" &&
-    selectedSet.offers.some(
-      (offer) => offer.id === "tgat-a-full" && offer.status === "open",
-    ) &&
-    safeRead(adminMockKey("open-sales"), true) &&
-    fullTgatAdminProduct?.status !== "ปิดขาย" &&
-    fullTgatAdminProduct?.contentStatus === "เผยแพร่" &&
-    getExamPlan("tgat-full", "A").hasSuppliedExam;
-  const unreadAccessCount = scopedRequests[0]?.status === "รอตรวจสอบ" ? 1 : 0;
+  const matchesOverviewSet = adminMockData.overviewSetId === selectedSet?.id;
+  const scopedRankingTotal = (matchesOverviewSet ? adminMockData.rankingTotal : null) ?? "—";
+  const scopedAttempts = matchesOverviewSet ? adminMockData.attempts : null;
+  const scopedRequestTotal = matchesOverviewSet ? adminMockData.requestTotal : null;
+  const currentResultCount = (matchesOverviewSet ? adminMockData.currentResultCount : null) ?? "—";
+  const historyResultCount = (matchesOverviewSet ? adminMockData.historyResultCount : null) ?? "—";
+  const scopedEntitlementCount = scopedPurchases.filter((purchase) => !purchase.billCancelled && purchase.paymentStatus !== "refunded").length;
+  const scopedSolutions = adminMockData.solutions;
+  const unreadAccessCount = matchesOverviewSet ? adminMockData.pendingRetryCount ?? 0 : 0;
 
   function menuNeedsAttention(tabId: SetManagementTab) {
     if (!selectedSet) return false;
@@ -719,153 +518,22 @@ export default function WebBExamCatalog({
 
   function openManagementTab(tabId: SetManagementTab) {
     setManagementTab(tabId);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (tabId === "overview") {
+        url.searchParams.delete("tab");
+      } else {
+        url.searchParams.set("tab", tabId);
+      }
+      window.history.pushState(null, "", url.toString());
+    }
   }
 
   function save(next: CatalogFamily[], notice: string) {
     setFamilies(next);
-    try {
-      localStorage.setItem(catalogStorageKey, JSON.stringify(next));
-      const savedTgat = families.find((family) => family.id === "tgat");
-      const nextTgat = next.find((family) => family.id === "tgat");
-      if (nextTgat && JSON.stringify(savedTgat) !== JSON.stringify(nextTgat)) {
-        const tgatA = nextTgat.sets.find((set) => set.id === "tgat-a");
-        const productRows = safeRead<
-          {
-            id: string;
-            name?: string;
-            parts?: string;
-            sectionIds?: string[];
-            price?: number;
-            payPrice?: number;
-            status?: string;
-            [key: string]: unknown;
-          }[]
-        >(
-          adminMockKey("products"),
-          WEBB_PRODUCTS.map((product, index) => ({
-            id: product.id,
-            name: product.name,
-            parts: product.parts,
-            price: product.price,
-            payPrice: product.price,
-            status: product.id === "tgat-full" ? "เปิดขาย" : "ปิดขาย",
-            version: `TGAT-2026.${index + 1}`,
-            trial: false,
-            contentStatus: product.id === "tgat-full" ? "เผยแพร่" : "Draft",
-          })),
-        );
-        const examSets = safeRead<
-          {
-            id: string;
-            productId: string;
-            name: string;
-            version: string;
-            contentStatus: string;
-            questionCount: number;
-          }[]
-        >(
-          adminMockKey("exam-sets"),
-          WEBB_PRODUCTS.map((product, index) => ({
-            id: `${product.id}:A`,
-            productId: product.id,
-            name: "A",
-            version: `TGAT-2026.${index + 1}`,
-            contentStatus: product.id === "tgat-full" ? "เผยแพร่" : "Draft",
-            questionCount: getExamPlan(product.id, "A").questionCount,
-          })),
-        );
-        const examSettings = safeRead<{ id: string; questionCount: number }[]>(
-          adminMockKey("exam-section-settings"),
-          [],
-        );
-        const previousOffers =
-          savedTgat?.sets.find((set) => set.id === "tgat-a")?.offers || [];
-        const nextOffers = tgatA?.offers || [];
-        const activeOfferIds = new Set(
-          nextOffers.map((offer) => offer.productId || offer.id),
-        );
-        const deletedIds = previousOffers
-          .map((offer) => offer.productId || offer.id)
-          .filter((id) => !activeOfferIds.has(id));
-        let syncedProducts = productRows.filter(
-          (product) => !deletedIds.includes(product.id),
-        );
-        let syncedSets = examSets.filter(
-          (set) => !deletedIds.includes(set.productId),
-        );
-        for (const offer of nextOffers) {
-          const productId = offer.productId || offer.id;
-          const sectionIds = offer.parts
-            .map((part) =>
-              part.match(/^TGAT([123])\b/i)?.[1]
-                ? `tgat${part.match(/^TGAT([123])\b/i)?.[1]}`
-                : "",
-            )
-            .filter(Boolean);
-          const existing = syncedProducts.find(
-            (product) => product.id === productId,
-          );
-          const product = {
-            ...existing,
-            id: productId,
-            name: offer.name,
-            parts: offer.parts
-              .map((part) => part.replace(/^TGAT[123]\s*/i, ""))
-              .join(" + "),
-            sectionIds,
-            price: offer.price,
-            payPrice: offer.payPrice ?? samplePayPrice(offer.price),
-            status:
-              nextTgat.status === "open" && offer.status === "open"
-                ? "เปิดขาย"
-                : "ปิดขาย",
-            version: String(existing?.version || "TGAT-2026.A"),
-            trial: false,
-            contentStatus: String(existing?.contentStatus || "Draft"),
-          };
-          syncedProducts = [
-            ...syncedProducts.filter((item) => item.id !== productId),
-            product,
-          ];
-          const questionCount = sectionIds.reduce(
-            (count, id) =>
-              count +
-              (examSettings.find((section) => section.id === id)
-                ?.questionCount ||
-                ({ tgat1: 60, tgat2: 80, tgat3: 60 } as Record<string, number>)[
-                id
-                ] ||
-                0),
-            0,
-          );
-          const set = {
-            id: `${productId}:A`,
-            productId,
-            name: "A",
-            version: product.version,
-            contentStatus: product.contentStatus,
-            questionCount,
-          };
-          syncedSets = [
-            ...syncedSets.filter((item) => item.id !== set.id),
-            set,
-          ];
-        }
-        localStorage.setItem(
-          adminMockKey("products"),
-          JSON.stringify(syncedProducts),
-        );
-        localStorage.setItem(
-          adminMockKey("exam-sets"),
-          JSON.stringify(syncedSets),
-        );
-        window.dispatchEvent(new Event(WEBB_ADMIN_MOCK_UPDATED));
-      }
-      window.dispatchEvent(new Event("webb-catalog-updated"));
-      setMessage(notice);
-    } catch {
-      setMessage("บันทึกใน Browser ไม่สำเร็จ ข้อมูลยังอยู่ในหน้านี้ชั่วคราว");
-    }
+    window.dispatchEvent(new Event("webb-catalog-updated"));
+    setMessage(notice);
+    if (notice) toast.success(notice);
   }
 
   function updateFamily(
@@ -887,36 +555,85 @@ export default function WebBExamCatalog({
 
   function openFamilyContentEditor(family: CatalogFamily) {
     if (!canEdit) return;
+    const dbId = family.dbId || family.id;
     setFamilyContentDraft({
       id: family.id,
+      dbId,
+      isTgat: (family.code || family.id).toUpperCase() === "TGAT",
+      displayDuration: "",
+      displayCount: "",
+      displayLoading: true,
+      displayLoadError: false,
+      displayConfigured: false,
       name: family.name,
       homeSubtitle: family.homeSubtitle,
       detailDescription: family.detailDescription,
       homeCoverImage: family.homeCoverImage || "",
     });
+    void fetch(`/api/webb/catalog/family-display/${encodeURIComponent(dbId)}`, { cache: "no-store" })
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw new Error("load failed");
+        setFamilyContentDraft((current) => current?.dbId === dbId ? { ...current, displayLoading: false, displayConfigured: Boolean(result.data), displayDuration: result.data ? String(result.data.durationMinutes) : "", displayCount: result.data ? String(result.data.questionCount) : "" } : current);
+      })
+      .catch(() => setFamilyContentDraft((current) => current?.dbId === dbId ? { ...current, displayLoading: false, displayLoadError: true } : current));
   }
 
-  function saveFamilyContent(event: FormEvent<HTMLFormElement>) {
+  async function saveFamilyContent(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!familyContentDraft || !canEdit) return;
+    if (!familyContentDraft || !canEdit || familyContentSaving) return;
+    if (familyContentDraft.displayLoading || familyContentDraft.displayLoadError) return;
+    const { displayDuration, displayCount } = familyContentDraft;
+    if (Boolean(displayDuration.trim()) !== Boolean(displayCount.trim()) || (familyContentDraft.displayConfigured && !displayDuration.trim())) {
+      setFamilyContentDraft({ ...familyContentDraft, error: "กรุณากรอกเวลาและจำนวนข้อให้ครบ" });
+      return;
+    }
     const name = familyContentDraft.name.trim();
     if (!name) {
       setFamilyContentDraft({ ...familyContentDraft, error: "กรอกชื่อวิชาก่อนบันทึก" });
       return;
     }
+    const targetFamily = families.find((f) => f.id === familyContentDraft.id);
+    const dbId = targetFamily?.dbId || targetFamily?.id;
     const next = families.map((family) =>
       family.id === familyContentDraft.id
         ? {
-            ...family,
-            name,
-            homeSubtitle: familyContentDraft.homeSubtitle.trim(),
-            detailDescription: familyContentDraft.detailDescription.trim(),
-            homeCoverImage: familyContentDraft.homeCoverImage || undefined,
-          }
+          ...family,
+          name,
+          homeSubtitle: familyContentDraft.homeSubtitle.trim(),
+          detailDescription: familyContentDraft.detailDescription.trim(),
+          homeCoverImage: familyContentDraft.homeCoverImage || undefined,
+        }
         : family,
     );
+    if (isWebbLiveMode()) {
+      if (!dbId) {
+        setFamilyContentDraft({ ...familyContentDraft, error: "ไม่พบรหัสหมวดวิชาในระบบ" });
+        return;
+      }
+      setFamilyContentSaving(true);
+      try {
+        await saveAdminFamilyContentApi({
+          id: dbId,
+          code: targetFamily?.code || familyContentDraft.id.toUpperCase(),
+          name,
+          description: familyContentDraft.detailDescription.trim(),
+          position: targetFamily?.position ?? 1,
+          visibility: targetFamily?.status === "open" ? "AVAILABLE" : "DRAFT",
+          homeSubtitle: familyContentDraft.homeSubtitle.trim(),
+          homeCoverImage: familyContentDraft.homeCoverImage || null,
+          ...(displayDuration.trim() && displayCount.trim() ? { purchaseDisplay: { durationMinutes: Number(displayDuration), questionCount: Number(displayCount) } } : {}),
+        });
+      } catch (error) {
+        setFamilyContentDraft({ ...familyContentDraft, error: error instanceof Error ? error.message : "บันทึกข้อมูลไม่สำเร็จ กรุณาลองใหม่" });
+        return;
+      } finally {
+        setFamilyContentSaving(false);
+      }
+    }
     save(next, "บันทึกข้อมูลหน้าบ้านของหมวดวิชาแล้ว");
     setFamilyContentDraft(null);
+    if (isWebbLiveMode() && familyContentDraft.isTgat) void refreshCatalogData();
   }
 
   function updateSet(change: (set: CatalogSet) => CatalogSet, notice: string) {
@@ -947,170 +664,173 @@ export default function WebBExamCatalog({
     );
   }
 
-  function getOfferClosureBlockers(offer: CatalogOffer, examSet = selectedSet.name) {
-    const offerComponents = new Set([
-      ...productComponents(offer.productId || offer.id),
-      ...offer.parts.flatMap((part) => {
-        const code = part.match(/^TGAT([123])\b/i)?.[0];
-        return code ? [code.toLowerCase()] : [];
-      }),
-    ]);
-    const matchesOffer = (productOrName: string) => {
-      const partCode = productOrName.match(/\bTGAT([123])\b/i)?.[0].toLowerCase();
-      const components = new Set([
-        ...productComponents(productOrName),
-        ...(partCode ? [partCode] : []),
-      ]);
-      return [...components].some((component) => offerComponents.has(component));
-    };
-    const sameSet = (value?: string) =>
-      (value || "A").toLocaleUpperCase() === examSet.toLocaleUpperCase();
-    const purchases = adminMockData.purchases.filter(
-      (purchase) =>
-        purchase.paymentStatus !== "refunded" &&
-        purchase.examStatus !== "submitted" &&
-        sameSet(purchase.examSet) &&
-        matchesOffer(purchase.productId),
-    );
-    const attempts = adminMockData.attempts.filter(
-      (attempt) =>
-        attempt.status === "กำลังสอบ" &&
-        sameSet(attempt.product.match(/ชุด\s+([A-D])/i)?.[1]) &&
-        matchesOffer(attempt.product),
-    );
-    return { purchases, attempts };
+  async function saveSetSettings(input: CatalogSetSettingsInput) {
+    if (!selectedSet || !canEdit) throw new Error("ไม่มีสิทธิ์แก้ไขชุดสอบ");
+    const response = await fetch(`/api/webb/admin/exam-sets/${encodeURIComponent(selectedSet.id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ durationMinutes: input.durationMinutes, warningMinutes: input.warningMinutes, package: {
+        offerId: input.offerId, name: input.name, price: input.price, payPrice: input.payPrice,
+      } }),
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result?.ok) throw new Error(result?.error || "บันทึกการตั้งค่าชุดสอบไม่สำเร็จ");
+    await refreshCatalogData(true);
   }
 
-  function alertOfferCannotClose(
-    offer: CatalogOffer,
-    examSet = selectedSet.name,
-  ) {
-    const blockers = getOfferClosureBlockers(offer, examSet);
-    if (!blockers.purchases.length && !blockers.attempts.length) return false;
-    const details = [
-      blockers.attempts.length ? `กำลังสอบ ${blockers.attempts.length} คน` : "",
-      blockers.purchases.length ? `ซื้อสิทธิ์แล้วแต่ยังสอบไม่เสร็จ ${blockers.purchases.length} สิทธิ์` : "",
-    ].filter(Boolean).join(" และ ");
-    window.alert(
-      `ไม่สามารถปิดการขาย ${offer.name} ชุด ${examSet} ได้ เนื่องจากมี${details} กรุณารอให้สอบเสร็จก่อน`,
-    );
+  async function persistOfferSalesStatus(offerId: string, status: CatalogStatus) {
+    const response = await fetch(`/api/webb/admin/offers/${encodeURIComponent(offerId)}/status`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: status === "open" ? "ACTIVE" : "INACTIVE" }),
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result?.ok) throw new Error(result?.error || "เปลี่ยนสถานะการขายไม่สำเร็จ");
+  }
+
+  async function updateSelectedSets(status: CatalogStatus): Promise<boolean> {
+    if (!selected || !canEdit || selectedSetIds.length === 0) return false;
+    const selectedIds = new Set(selectedSetIds);
+    const selectedSets = familySets(selected).filter((set) => selectedIds.has(set.id));
+    const mappedOffers = selectedSets.map((set) => ({ set, offer: getCatalogSetOffer(set) }));
+    const unmapped = mappedOffers.filter(({ offer }) => !offer).map(({ set }) => set.name);
+    if (unmapped.length) {
+      const error = `ยังระบุแพ็กเกจรวมไม่ได้สำหรับชุด ${unmapped.join(", ")}`;
+      setMessage(error);
+      toast.error(error);
+      return false;
+    }
+    const offersToUpdate = mappedOffers.flatMap(({ offer }) => {
+      if (!offer) return [];
+      const isOnSale = offer.status === "open" && offer.productOnSale === true;
+      return isOnSale === (status === "open") ? [] : [offer];
+    });
+    try {
+      for (const offer of offersToUpdate) await persistOfferSalesStatus(offer.id, status);
+      await refreshCatalogData(true);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "เปลี่ยนสถานะการขายไม่สำเร็จ";
+      setMessage(message);
+      toast.error(message);
+      await refreshCatalogData();
+      return false;
+    }
+    setMessage(status === "open" ? "เปิดขายชุดที่เลือกแล้ว" : "พักการขายชุดที่เลือกแล้ว");
     return true;
   }
 
-  function setOfferSalesStatus(offer: CatalogOffer, status: CatalogStatus) {
-    if (!canEdit || !selectedSet || offer.status === status) return;
-    if (status === "draft" && alertOfferCannotClose(offer)) return;
-    updateSet(
-      (set) => ({
-        ...set,
-        offers: set.offers.map((item) =>
-          item.id === offer.id ? { ...item, status } : item,
-        ),
-      }),
-      status === "open"
-        ? `เปิดขาย ${offer.name} แล้ว`
-        : `ปิดการขาย ${offer.name} แล้ว`,
-    );
-  }
-
-  function updateSelectedSets(status: CatalogStatus) {
-    if (!selected || !canEdit || selectedSetIds.length === 0) return;
-    const selectedIds = new Set(selectedSetIds);
-    const selectedSets = familySets(selected).filter((set) =>
-      selectedIds.has(set.id),
-    );
-    if (status === "draft") {
-      const blockedOffer = selectedSets
-        .flatMap((set) => set.offers.map((offer) => ({ offer, setName: set.name })))
-        .find(({ offer, setName }) => {
-          if (offer.status !== "open") return false;
-          const blockers = getOfferClosureBlockers(offer, setName);
-          return blockers.purchases.length > 0 || blockers.attempts.length > 0;
-        });
-      if (blockedOffer) {
-        alertOfferCannotClose(blockedOffer.offer, blockedOffer.setName);
-        return;
-      }
-    }
-    if (
-      selectedSets.every((set) =>
-        set.offers.every((offer) => offer.status === status),
-      )
-    ) {
-      setMessage(
-        status === "draft"
-          ? "ชุดที่เลือกพักการขายอยู่แล้ว"
-          : "ชุดที่เลือกเปิดขายอยู่แล้ว",
-      );
-      return;
-    }
-    updateFamily(
-      (family) => ({
-        ...family,
-        sets: family.sets.map((set) =>
-          selectedIds.has(set.id)
-            ? {
-                ...set,
-                offers: set.offers.map((offer) => ({ ...offer, status })),
-              }
-            : set,
-        ),
-        subjects: family.subjects.map((subject) => ({
-          ...subject,
-          sets: subject.sets.map((set) =>
-            selectedIds.has(set.id)
-              ? {
-                  ...set,
-                  offers: set.offers.map((offer) => ({ ...offer, status })),
-                }
-              : set,
-          ),
-        })),
-      }),
-      status === "open"
-        ? "เปิดขายชุดที่เลือกแล้ว"
-        : "พักการขายชุดที่เลือกแล้ว",
-    );
-  }
-
-  function applySalesAction() {
+  async function applySalesAction() {
     if (!selected || !canEdit) return;
-    if (salesAction === "pause-selected") updateSelectedSets("draft");
-    if (salesAction === "open-selected") updateSelectedSets("open");
-    if (salesAction === "pause-category") {
-      if (selected.status === "draft") {
-        setMessage("หมวดนี้พักการขายอยู่แล้ว");
-      } else {
-        const blockedOffer = familySets(selected)
-          .flatMap((set) => set.offers.map((offer) => ({ offer, setName: set.name })))
-          .find(({ offer, setName }) => {
-            if (offer.status !== "open") return false;
-            const blockers = getOfferClosureBlockers(offer, setName);
-            return blockers.purchases.length > 0 || blockers.attempts.length > 0;
-          });
-        if (blockedOffer) {
-          alertOfferCannotClose(blockedOffer.offer, blockedOffer.setName);
-          setSalesAction("");
-          return;
-        }
-        updateFamily(
-          (family) => ({ ...family, status: "draft" }),
-          "พักการขายทั้งหมวดแล้ว",
-        );
+    const completed = salesAction === "pause-selected"
+      ? await updateSelectedSets("draft")
+      : salesAction === "open-selected" ? await updateSelectedSets("open") : false;
+    if (completed) {
+      setSelectedSetIds([]);
+      setSalesAction("");
+    }
+  }
+
+  async function refreshCatalogData(requireReadback = false) {
+    const refreshed = await Promise.all([
+      fetchAdminTaxonomyApi(),
+      fetchAdminCatalogApi(),
+    ]).catch(() => null);
+    if (refreshed?.[0]?.ok && refreshed[1]?.ok) {
+      setFamilies(buildCatalogFamiliesFromApi(refreshed[0].data, refreshed[1].data));
+    } else if (requireReadback) {
+      throw new Error("บันทึกแล้ว แต่โหลดข้อมูลล่าสุดไม่สำเร็จ กรุณารีเฟรชหน้า");
+    }
+  }
+
+  async function loadScoreCategories(partTitle: string): Promise<ScoreCategoryEditorData> {
+    if (!selectedSet) throw new Error("ไม่พบชุดข้อสอบที่เลือก");
+    const partRef = selectedSet.partRefs?.find((part) =>
+      part.title === partTitle || part.id === partTitle || part.code === partTitle,
+    );
+    if (!partRef) throw new Error("ไม่พบรหัสพาร์ทสำหรับโหลดหมวดคะแนน");
+    const settings = await fetchAdminExamPartSettingsApi(selectedSet.id, partRef.id);
+    const projectedSettings = selectedSet.partSettings?.[partRef.id]
+      || selectedSet.partSettings?.[partRef.code]
+      || selectedSet.partSettings?.[partRef.title];
+    return {
+      partId: partRef.id,
+      partTitle: partRef.title,
+      categories: settings?.categories || projectedSettings?.categories || [],
+    };
+  }
+
+  async function saveScoreCategories(input: ScoreCategoryEditorData) {
+    if (!selectedSet || !canEdit) throw new Error("ไม่มีสิทธิ์จัดการหมวดคะแนน");
+    await saveAdminExamPartCategoriesApi(selectedSet.id, input.partId, input.categories);
+    toast.success(`บันทึกหมวดคะแนนของ ${input.partTitle} แล้ว`);
+    await refreshCatalogData();
+  }
+
+  async function handleCreateExamSet(data: {
+    name: string;
+    isActive: boolean;
+    isOnSale: boolean;
+  }) {
+    if (!selected || !canEdit) throw new Error("ไม่มีสิทธิ์สร้างชุดสอบ");
+    const parent = selected.flow === "set-first"
+      ? { familyId: selected.dbId || selected.id }
+      : { subjectId: selectedSubject?.id };
+    if (!parent.familyId && !parent.subjectId) {
+      throw new Error("ไม่พบหมวดหรือวิชาสำหรับสร้างชุดสอบ กรุณาเลือกวิชาก่อน");
+    }
+
+    const res = await createAdminExamSetApi({
+      name: data.name,
+      isActive: data.isOnSale,
+      ...parent,
+    });
+    if (!res.ok) throw new Error("สร้างชุดสอบไม่สำเร็จ");
+    toast.success(`เพิ่มชุดสอบ "${data.name}" เรียบร้อยแล้ว`);
+    await refreshCatalogData();
+  }
+
+  async function handleEditExamSet(data: {
+    name: string;
+    isActive: boolean;
+    isOnSale: boolean;
+  }) {
+    if (!examSetFormModal.set || !canEdit) throw new Error("ไม่มีสิทธิ์แก้ไขชุดสอบ");
+    const targetSet = examSetFormModal.set;
+    const res = await updateAdminExamSetApi(targetSet.id, {
+      name: data.name,
+      isActive: data.isOnSale,
+    });
+    if (!res.ok) throw new Error("แก้ไขชุดสอบไม่สำเร็จ");
+
+    // Synchronize sales status of all offers belonging to this exam set
+    const targetStatus: CatalogStatus = data.isOnSale ? "open" : "draft";
+    const offersToChange = targetSet.offers.filter((o) => o.status !== targetStatus);
+    if (isWebbLiveMode() && offersToChange.length > 0) {
+      for (const offer of offersToChange) {
+        await persistOfferSalesStatus(offer.id, targetStatus);
       }
     }
-    if (salesAction === "open-category" && familyCanOpen(selected)) {
-      if (selected.status === "open") {
-        setMessage("หมวดนี้เปิดการขายอยู่แล้ว");
-      } else {
-        updateFamily(
-          (family) => ({ ...family, status: "open" }),
-          "เปิดการขายทั้งหมวดแล้ว",
-        );
-      }
-    }
-    setSelectedSetIds([]);
-    setSalesAction("");
+
+    toast.success(
+      `บันทึกการแก้ไขชุดสอบ "${data.name}" (${data.isOnSale ? "เปิดขายแล้ว" : "ยังไม่เปิดขาย"}) เรียบร้อยแล้ว`
+    );
+    await refreshCatalogData();
+  }
+
+  async function handleDeactivateExamSet(setIdToDeactivate: string) {
+    if (!canEdit) throw new Error("ไม่มีสิทธิ์แก้ไขชุดสอบ");
+    const res = await updateAdminExamSetApi(setIdToDeactivate, { isActive: false });
+    if (!res.ok) throw new Error("ปิดใช้งานชุดสอบไม่สำเร็จ");
+    toast.info("ปิดการใช้งานชุดสอบแล้ว (ซ่อนจากหน้าร้าน)");
+    await refreshCatalogData();
+  }
+
+  async function handleDeleteExamSet(setIdToDelete: string) {
+    if (!canEdit) throw new Error("ไม่มีสิทธิ์ลบชุดสอบ");
+    const res = await deleteAdminExamSetApi(setIdToDelete);
+    if (!res.ok) throw new Error("ลบชุดสอบไม่สำเร็จ");
+    toast.success("ลบชุดสอบออกจากระบบเรียบร้อยแล้ว");
+    await refreshCatalogData();
   }
 
   function chooseFamily(id: string) {
@@ -1119,7 +839,6 @@ export default function WebBExamCatalog({
     setSetId("");
     setSelectedSetIds([]);
     setSalesAction("");
-    setPreviewChoices({});
     setMessage("");
   }
 
@@ -1132,7 +851,7 @@ export default function WebBExamCatalog({
   }
 
 
-  function openPartModal(mode: PartModalState["mode"], part?: string) {
+  async function openPartModal(mode: PartModalState["mode"], part?: string) {
     const settings = part ? selectedSet?.partSettings?.[part] : undefined;
     const tutorPartId = part?.match(/^TGAT([123])\b/i)?.[1];
     const tutorKind = selected?.id === "alevel" ? "a-level" : selected?.id || "tgat";
@@ -1144,9 +863,11 @@ export default function WebBExamCatalog({
     const normalizedPart = part ? normalizeTitle(part) : "";
     const tutorDraft = part
       ? tutors.find((tutor) => tutor.id === (tutorPartId ? `tgat${tutorPartId}` : "")) ||
-        tutors.find((tutor) => normalizeTitle(tutor.title) === normalizedPart)
+      tutors.find((tutor) => normalizeTitle(tutor.title) === normalizedPart)
       : undefined;
-    setPartModal({
+    const partRef = selectedSet?.partRefs?.find((item) => item.title === part || item.id === part || item.code === part);
+    const tutorId = tutorDraft?.id || partRef?.id || (tutorPartId ? `tgat${tutorPartId}` : `${selected?.id || "category"}-${selectedSubject?.id || "set"}-${normalizedPart}`);
+    const draft: PartModalState = {
       mode,
       part,
       name: part || "",
@@ -1156,12 +877,12 @@ export default function WebBExamCatalog({
         settings?.choiceCount === undefined
           ? ""
           : String(
-              Math.max(
-                settings.choiceCount,
-                getTgatDefaultChoiceCount(part),
-              ),
+            Math.max(
+              settings.choiceCount,
+              getTgatDefaultChoiceCount(part),
             ),
-      scoreMaximum: settings?.scoreMaximum?.toString() || "",
+          ),
+      scoreMaximum: "100",
       examFileName: settings?.examFileName || "",
       answerFileName: settings?.answerFileName || "",
       answers: (settings?.answers || []).map((answer) => ({
@@ -1169,25 +890,49 @@ export default function WebBExamCatalog({
         score: String(answer.score),
       })),
       contentStatus: settings?.contentStatus || "Draft",
-      ...(tutorDraft ? { tutorDraft: { ...tutorDraft, bullets: [...tutorDraft.bullets] } } : {}),
-      ...(part ? { tutorId: tutorDraft?.id || (tutorPartId ? `tgat${tutorPartId}` : `${selected?.id || "category"}-${selectedSubject?.id || "set"}-${normalizedPart}`) } : {}),
-    });
-  }
-
-  function openExamPreview(part: string) {
-    const productId = part.match(/^TGAT[123]\b/i)?.[0].toLowerCase();
-    if (!productId || !selectedSet || !selected) return;
-    const plan = getExamPlan(productId, selectedSet.name);
-    if (!plan.hasSuppliedExam) {
-      setMessage(`ยังไม่มีไฟล์ข้อสอบสำหรับ Preview ของ ${part} ชุด ${selectedSet.name}`);
+      ...(mode === "edit" ? { tutorDraft: tutorDraft && !isWebbLiveMode() ? { ...tutorDraft, bullets: [...tutorDraft.bullets] } : { id: tutorId || "", title: part || "", tutor: "", image: "", education: "", experience: "", bullets: ["", "", ""] } } : {}),
+      ...(part ? { tutorId } : {}),
+    };
+    if (isWebbLiveMode() && mode === "edit" && partRef && selectedSet) {
+      setPartModal(draft);
+      try {
+        const result = await fetchAdminExamPartTutorApi(selectedSet.id, partRef.id);
+        if (result.data) {
+          setPartModal((current) => {
+            if (!current || current.part !== part) return current;
+            return {
+              ...current,
+              tutorId: partRef.id,
+              tutorDraft: { ...result.data!, bullets: [...result.data!.bullets] },
+            };
+          });
+        }
+      } catch (error) {
+        setPartModal((current) => {
+          if (!current || current.part !== part) return current;
+          return {
+            ...current,
+            error: error instanceof Error ? error.message : "โหลดข้อมูลติวเตอร์ไม่สำเร็จ",
+          };
+        });
+      }
       return;
     }
-    setExamPreviewSettings(selectedSet.partSettings?.[part] || null);
-    setExamPreviewSetName(selectedSet.name);
+    setPartModal(draft);
+  }
+
+  async function openExamPreview(part: string) {
+    if (!selectedSet || !selected) return;
+    const productId =
+      part.match(/^(TGAT[123]|TPAT[1-5]|A-Level|NETSAT)\b/i)?.[0].toLowerCase() ||
+      selectedSubject?.id?.toLowerCase() ||
+      selected.id.toLowerCase();
+    const kind = selectedSet.primaryOffer?.state === "trial" ? "trial" : "paid";
+    setExamPreviewSet({ id: selectedSet.id, name: selectedSet.name, kind });
     setExamPreviewProductId(productId);
   }
 
-  function savePartModal(event: FormEvent<HTMLFormElement>) {
+  async function savePartModal(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!partModal || !selectedSet || !canEdit) return;
     const name =
@@ -1196,8 +941,6 @@ export default function WebBExamCatalog({
         : partModal.name.trim();
     if (!name)
       return setPartModal({ ...partModal, error: "กรอกชื่อพาร์ทก่อนบันทึก" });
-    if (partModal.mode === "edit" && !partModal.tutorDraft?.tutor.trim())
-      return setPartModal({ ...partModal, error: "กรอกชื่อติวเตอร์ประจำรายการก่อนบันทึก" });
     if (
       partModal.mode !== "manage" &&
       selectedSet.parts.some(
@@ -1211,7 +954,6 @@ export default function WebBExamCatalog({
       partModal.questionCount,
       partModal.durationMinutes,
       partModal.choiceCount,
-      partModal.scoreMaximum,
     ];
     if (
       numericFields.some(
@@ -1223,7 +965,7 @@ export default function WebBExamCatalog({
       return setPartModal({
         ...partModal,
         error:
-          "จำนวนข้อ เวลา ตัวเลือก และคะแนน ต้องเป็นจำนวนเต็มมากกว่า 0 หรือเว้นว่างไว้",
+          "จำนวนข้อ เวลา และตัวเลือก ต้องเป็นจำนวนเต็มมากกว่า 0 หรือเว้นว่างไว้",
       });
     }
     if (
@@ -1262,9 +1004,7 @@ export default function WebBExamCatalog({
       ...(partModal.choiceCount.trim()
         ? { choiceCount: Number(partModal.choiceCount) }
         : {}),
-      ...(partModal.scoreMaximum.trim()
-        ? { scoreMaximum: Number(partModal.scoreMaximum) }
-        : {}),
+      scoreMaximum: 100,
       examFileName: partModal.examFileName.trim(),
       answerFileName: partModal.answerFileName.trim(),
       contentStatus: partModal.contentStatus,
@@ -1273,15 +1013,88 @@ export default function WebBExamCatalog({
         score: Number(answer.score),
       })),
     };
+    const partRef = selectedSet.partRefs?.find((p) => p.title === name || p.title === partModal.part || p.id === partModal.part || p.code === partModal.part);
+    let createdPartRef = partRef;
+    if (isWebbLiveMode() && partModal.mode === "add") {
+      const productId = selectedSet.offers.find((offer) => offer.productId)?.productId;
+      if (!productId) {
+        setPartModal({ ...partModal, error: "ไม่พบ Product ที่เชื่อมกับชุดสอบนี้" });
+        return;
+      }
+      const codeBase = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48);
+      try {
+        const created = await createAdminExamPartApi(selectedSet.id, {
+          productId,
+          code: `${codeBase || "part"}-${Date.now()}`.slice(0, 64),
+          title: name,
+        });
+        createdPartRef = { id: created.id, code: created.code, title: created.title, position: created.position };
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "บันทึก Part ไม่สำเร็จ";
+        toast.error(msg);
+        setPartModal({ ...partModal, error: msg });
+        return;
+      }
+    }
+    if (isWebbLiveMode() && partRef && selectedSet.id && partModal.mode !== "edit") {
+      try {
+        const previous = await fetchAdminExamPartSettingsApi(selectedSet.id, partRef.id);
+        const nextSettings = {
+          questionCount: settings.questionCount ?? previous?.questionCount ?? 60,
+          questionStart: settings.questionStart ?? previous?.questionStart ?? 1,
+          durationMinutes: settings.durationMinutes ?? previous?.durationMinutes ?? selectedSet.partSettings?.[partRef.title]?.durationMinutes ?? 60,
+          choiceCount: settings.choiceCount ?? previous?.choiceCount ?? 4,
+          scoreMaximum: settings.scoreMaximum ?? 100,
+          responseMode: previous?.responseMode ?? "single" as const,
+          categories: previous?.categories || [],
+          categoryScoring: previous?.categoryScoring,
+          hideMultipleAnswerLabels: previous?.hideMultipleAnswerLabels,
+          answers: (settings.answers?.length ? settings.answers : previous?.answers || []).map((answer, index) => ({ ...answer,
+            ...(previous?.answers?.[index]?.type ? { type: previous.answers[index].type } : {}),
+            ...(previous?.answers?.[index]?.categoryId ? { categoryId: previous.answers[index].categoryId } : {}),
+          })),
+        };
+        await saveAdminExamPartSettingsApi(selectedSet.id, partRef.id, nextSettings);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : "บันทึกข้อมูลข้อสอบไม่สำเร็จ";
+        toast.error(msg);
+        setPartModal({ ...partModal, error: msg });
+        return;
+      }
+    }
     if (partModal.tutorDraft && selected) {
-      const tutorKind = selected.id === "alevel" ? "a-level" : selected.id;
-      const currentTutors = getTutorsForCategory(tutorKind);
-      const nextTutors = [...currentTutors];
-      const tutorIndex = nextTutors.findIndex((tutor) => tutor.id === partModal.tutorDraft?.id);
       const updatedTutor = { ...partModal.tutorDraft, title: name };
-      if (tutorIndex >= 0) nextTutors[tutorIndex] = updatedTutor;
-      else nextTutors.push(updatedTutor);
-      saveTutorsForCategory(tutorKind, nextTutors);
+      if (isWebbLiveMode()) {
+        const tutorPart = createdPartRef || partRef;
+        if (!tutorPart) {
+          const msg = "ไม่พบรายการพาร์ทสำหรับบันทึกข้อมูลติวเตอร์";
+          toast.error(msg);
+          setPartModal({ ...partModal, error: msg });
+          return;
+        }
+        try {
+          await saveAdminExamPartTutorApi(selectedSet.id, tutorPart.id, {
+            ...updatedTutor,
+            id: tutorPart.id,
+            title: name,
+          education: updatedTutor.education || "",
+          experience: updatedTutor.experience || "",
+          });
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : "บันทึกข้อมูลติวเตอร์ไม่สำเร็จ";
+          toast.error(msg);
+          setPartModal({ ...partModal, error: msg });
+          return;
+        }
+      } else {
+        const tutorKind = selected.id === "alevel" ? "a-level" : selected.id;
+        const currentTutors = getTutorsForCategory(tutorKind);
+        const nextTutors = [...currentTutors];
+        const tutorIndex = nextTutors.findIndex((tutor) => tutor.id === partModal.tutorDraft?.id);
+        if (tutorIndex >= 0) nextTutors[tutorIndex] = updatedTutor;
+        else nextTutors.push(updatedTutor);
+        saveTutorsForCategory(tutorKind, nextTutors);
+      }
     }
     updateSet(
       (set) => {
@@ -1297,6 +1110,10 @@ export default function WebBExamCatalog({
               ? [...set.parts, name]
               : set.parts.map((part) => (part === previousPart ? name : part)),
           partSettings,
+          ...(partModal.mode === "edit" && partRef ? { partRefs: set.partRefs?.map((item) => item.id === partRef.id ? { ...item, title: name } : item) } : {}),
+          ...(createdPartRef && partModal.mode === "add"
+            ? { partRefs: [...(set.partRefs || []), createdPartRef] }
+            : {}),
           ...(partModal.mode === "edit" && previousPart !== name
             ? {
               offers: set.offers.map((offer) => ({
@@ -1314,145 +1131,30 @@ export default function WebBExamCatalog({
     setPartModal(null);
   }
 
-  function addOffer() {
-    if (!selectedSet || !canEdit) return;
-    setOfferModal({
-      name: "",
-      price: "179",
-      payPrice: "197",
-      status: "draft",
-      parts: [...selectedSet.parts],
-    });
-  }
-
-  function editOffer(offer: CatalogOffer) {
-    setOfferModal({
-      id: offer.id,
-      productId: offer.productId,
-      name: offer.name,
-      price: String(offer.price),
-      payPrice: String(offer.payPrice ?? samplePayPrice(offer.price)),
-      status: offer.status,
-      parts: [...offer.parts],
-    });
-  }
-
-  function saveOfferModal(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!offerModal || !selectedSet || !canEdit) return;
-    const name = offerModal.name.trim();
-    const price = Number(offerModal.price);
-    const payPrice = Number(offerModal.payPrice);
-    if (!name)
-      return setOfferModal({
-        ...offerModal,
-        error: "กรอกชื่อแพ็กเกตก่อนบันทึก",
-      });
-    if (!offerModal.price.trim() || !Number.isInteger(price) || price < 0)
-      return setOfferModal({
-        ...offerModal,
-        error: "กรอกราคาเป็นจำนวนเต็มตั้งแต่ 0 บาท",
-      });
-    if (
-      !offerModal.payPrice.trim() ||
-      !Number.isInteger(payPrice) ||
-      payPrice < 0
-    )
-      return setOfferModal({
-        ...offerModal,
-        error: "กรอกยอดเรียกเก็บเป็นจำนวนเต็มตั้งแต่ 0 บาท",
-      });
-    if (
-      selectedSet.offers.some(
-        (offer) =>
-          offer.id !== offerModal.id &&
-          offer.name.toLocaleLowerCase() === name.toLocaleLowerCase(),
-      )
-    )
-      return setOfferModal({
-        ...offerModal,
-        error: "มีแพ็กเกตชื่อนี้ในชุดแล้ว",
-      });
-    const id = offerModal.id || makeId("offer");
-    const productId =
-      offerModal.productId ||
-      (selected?.id === "tgat"
-        ? `tgat-custom-${id.replace(/[^a-z0-9-]/gi, "-").toLowerCase()}`
-        : undefined);
-    const offer: CatalogOffer = {
-      id,
-      ...(productId ? { productId } : {}),
-      name,
-      price,
-      payPrice,
-      status: offerModal.status,
-      parts: offerModal.parts.filter((part) =>
-        selectedSet.parts.includes(part),
-      ),
-    };
-    const currentOffer = selectedSet.offers.find((item) => item.id === id);
-    if (
-      currentOffer?.status === "open" &&
-      offer.status === "draft" &&
-      alertOfferCannotClose(currentOffer)
-    ) {
-      setOfferModal({
-        ...offerModal,
-        error: "ยังปิดการขายไม่ได้ เนื่องจากมีสิทธิ์สอบที่ยังไม่เสร็จ",
-      });
-      return;
-    }
-    updateSet(
-      (set) => ({
-        ...set,
-        offers: offerModal.id
-          ? set.offers.map((item) => (item.id === id ? offer : item))
-          : [...set.offers, offer],
-      }),
-      `${offerModal.id ? "อัปเดต" : "สร้าง"} ${name} แล้ว`,
-    );
-    setOfferModal(null);
-  }
-
-  async function removeItem(
-    kind: "part" | "offer",
-    id: string,
-  ) {
-    if (!canEdit) return;
+  async function removeItem(partId: string) {
+    if (!canEdit || !selectedSet) return;
     const confirmed = await confirmWebBAction({
       title: "ลบรายการนี้หรือไม่?",
-      text: "รายการจะถูกลบออกจาก ข้อมูลจำลองหลังบ้านในเบราว์เซอร์นี้",
+      text: "รายการจะถูกลบออกจากระบบ",
       confirmText: "ลบรายการ",
       danger: true,
     });
     if (!confirmed) return;
-    if (kind === "part") {
-      updateSet((set) => {
-        const partSettings = { ...set.partSettings };
-        delete partSettings[id];
-        return {
-          ...set,
-          parts: set.parts.filter((part) => part !== id),
-          partSettings,
-          offers: set.offers.map((offer) => ({
-            ...offer,
-            parts: offer.parts.filter((part) => part !== id),
-          })),
-        };
-      }, "ลบพาร์ทและถอดออกจากแพ็กเกตแล้ว");
-    } else {
-      updateSet(
-        (set) => ({
-          ...set,
-          offers: set.offers.filter((offer) => offer.id !== id),
-        }),
-        "ลบแพ็กเกตแล้ว",
-      );
+    try {
+      await deleteAdminExamPartApi(selectedSet.id, partId);
+      await refreshCatalogData(true);
+      setMessage("ลบพาร์ทแล้ว");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "ลบพาร์ทไม่สำเร็จ";
+      setMessage(message);
+      toast.error(message);
+      await refreshCatalogData();
     }
   }
 
   return (
     <main className="space-y-6 text-slate-900">
+      {catalogLoadError && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{catalogLoadError} <button type="button" className="underline" onClick={() => window.location.reload()}>ลองอีกครั้ง</button></p>}
       <header className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <div
           className={
@@ -1494,7 +1196,6 @@ export default function WebBExamCatalog({
               className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto py-1"
             >
               {setManagementTabs
-                .filter((tab) => !isTgatA || tab.id !== "offers")
                 .map((tab) => {
                   const warning = menuNeedsAttention(tab.id);
                   const active = managementTab === tab.id;
@@ -1550,27 +1251,19 @@ export default function WebBExamCatalog({
           aria-label="ประเภทสอบ"
           className="grid gap-3 md:grid-cols-2 xl:grid-cols-4"
         >
-          {families.map((family) => (
+          {mainFamilies.map((family) => (
             <div
               key={family.id}
               className={`relative rounded-2xl border px-4 pb-4 pt-5 shadow-sm ${selected?.id === family.id ? "border-indigo-500 bg-indigo-50 ring-1 ring-indigo-200" : "border-slate-200 bg-white hover:border-indigo-300"}`}
             >
               {(() => {
-                const openSetCount = familySets(family).filter((set) =>
-                  set.offers.some((offer) => offer.status === "open"),
-                ).length;
-                const statusLabel =
-                  family.id === "tgat" && openSetCount > 0
-                    ? `เปิดขายแล้ว ${openSetCount} ชุด`
-                    : family.status === "open"
-                      ? "เปิดการขาย"
-                      : "ยังไม่เปิดขาย";
+                const status = catalogFamilySaleStatus(family);
                 return (
-              <span
-                className={`absolute right-4 top-0 z-10 -translate-y-1/2 rounded-full border px-2.5 py-0.5 text-[11px] font-bold shadow-sm ${family.status === "open" || openSetCount > 0 ? "border-emerald-200 bg-white text-emerald-700" : "border-slate-200 bg-white text-slate-500"}`}
-              >
-                {statusLabel}
-              </span>
+                  <span
+                    className={`absolute right-4 top-0 z-10 -translate-y-1/2 rounded-full border px-2.5 py-0.5 text-[11px] font-bold shadow-sm ${status.active ? "border-emerald-200 bg-white text-emerald-700" : "border-slate-200 bg-white text-slate-500"}`}
+                  >
+                    {status.label}
+                  </span>
                 );
               })()}
               <div className="flex items-start justify-between gap-2">
@@ -1608,12 +1301,7 @@ export default function WebBExamCatalog({
                 </span>
               </button>
               <span className="mt-2 block text-xs text-slate-500">
-                {familySets(family).length} ชุด ·{" "}
-                {familySets(family).reduce(
-                  (total, set) => total + set.offers.length,
-                  0,
-                )}{" "}
-                แพ็กเกต
+                {familySets(family).length} ชุด
               </span>
             </div>
           ))}
@@ -1637,9 +1325,8 @@ export default function WebBExamCatalog({
         selected &&
         selectedSet &&
         managementTab !== "content" &&
-        managementTab !== "offers" &&
-        (!isTgatA || managementTab === "overview") && (
-          <section className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        (!isTgatA || managementTab === "overview" || managementTab === "access") && (
+          <section className={`space-y-5 rounded-2xl border border-slate-200 bg-white shadow-sm ${managementTab === "access" ? "p-3 sm:p-5" : "p-5"}`}>
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 {/* <p className="text-xs font-bold text-indigo-700">
@@ -1664,6 +1351,37 @@ export default function WebBExamCatalog({
                     ? " · วิชาย่อยนี้มีชุดสอบแยกกัน"
                     : ""}
                 </p>
+                {publicationSetId && (() => {
+                  const status = overviewPublication?.data;
+                  const failed = overviewPublication && !status;
+                  const warning = status && (status.hasDraft || !status.published);
+                  const tone = failed ? "border-rose-600 bg-rose-50 text-rose-950"
+                    : warning ? "border-amber-500 bg-amber-50 text-amber-950"
+                      : status ? "border-emerald-600 bg-emerald-50 text-emerald-950" : "border-slate-300 bg-slate-50 text-slate-700";
+                  const Icon = failed || warning ? LuCircleAlert : status ? LuCircleCheck : LuInfo;
+                  return (
+                    <section aria-label="สถานะเผยแพร่ทั้งชุด" className={`flex items-start gap-3 rounded-r-lg border-l-4 px-4 py-3 ${tone}`}>
+                      <Icon aria-hidden="true" className="mt-0.5 size-5 shrink-0" />
+                      <div className="min-w-0 space-y-1.5">
+                        <h3 className="text-sm font-medium">สถานะเผยแพร่ทั้งชุด</h3>
+                        <p role={failed ? "alert" : "status"} className="font-bold">
+                          {!overviewPublication ? "กำลังโหลดสถานะเผยแพร่…" : !status ? "โหลดสถานะเผยแพร่ของชุดสอบไม่สำเร็จ"
+                            : status.hasDraft ? "ยังไม่เผยแพร่เวอร์ชันใหม่" : status.published ? "เผยแพร่แล้ว" : "ยังไม่เผยแพร่"}
+                        </p>
+                        {!!status?.issues?.length && (
+                          <ul className="list-disc space-y-1 pl-5 text-sm">
+                            {status.issues.map((issue, index) => <li key={index}>{issue}</li>)}
+                          </ul>
+                        )}
+                        {warning && (
+                          <button type="button" onClick={() => openManagementTab("content")} className="py-1 text-sm font-semibold underline underline-offset-4">
+                            ไปที่ข้อสอบและเฉลย
+                          </button>
+                        )}
+                      </div>
+                    </section>
+                  );
+                })()}
                 <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
                   {[
                     [
@@ -1674,40 +1392,29 @@ export default function WebBExamCatalog({
                         : "ยังไม่ตั้งค่า",
                     ],
                     [
-                      "แพ็กเกต",
-                      String(selectedSet.offers.length),
-                      selectedSet.offers
-                        .map((offer) => offer.name)
-                        .join(" · ") || "ยังไม่สร้างแพ็กเกต",
+                      "ชื่อแพ็กเกจรวม",
+                      primaryOffer?.name || "—",
+                      selectedSet.primaryOffer?.state === "ambiguous"
+                        ? "กรุณาตรวจสอบรายการที่ผูกกับชุดสอบ"
+                        : primaryOffer?.saleBlockedByPart ? "พักขาย · ปิดทุกพาร์ทในแพ็กเกจ"
+                        : isCatalogSetOnSale(primaryOffer)
+                          ? "เปิดขาย"
+                          : "ยังไม่เปิดขาย",
                     ],
                     [
                       "สิทธิ์ / คำร้อง",
-                      String(
-                        scopedPurchases.filter(
-                          (purchase) => purchase.paymentStatus !== "refunded",
-                        ).length +
-                        scopedRequests.length +
-                        (futureDemoRecord ? 2 : 0),
-                      ),
-                      `${scopedPurchases.filter((purchase) => purchase.paymentStatus !== "refunded").length + (futureDemoRecord ? 1 : 0)} สิทธิ์ · ${scopedRequests.length + (futureDemoRecord ? 1 : 0)} คำร้อง`,
+                      scopedRequestTotal === null ? "—" : String(scopedEntitlementCount + scopedRequestTotal),
+                      `${scopedEntitlementCount} สิทธิ์ · ${scopedRequestTotal ?? "—"} คำร้อง`,
                     ],
                     [
                       "การเข้าสอบ",
-                      String(
-                        scopedAttempts.length + (futureDemoRecord ? 1 : 0),
-                      ),
-                      `${scopedAttempts.filter((attempt) => attempt.status === "ส่งแล้ว").length + (futureDemoRecord ? 1 : 0)} ส่งแล้ว · ${scopedAttempts.filter((attempt) => attempt.status === "กำลังสอบ").length} กำลังสอบ`,
+                      String(scopedAttempts?.total ?? "—"),
+                      `${scopedAttempts?.submitted ?? "—"} ส่งแล้ว · ${scopedAttempts?.inProgress ?? "—"} กำลังสอบ`,
                     ],
                     [
                       "ผลสอบ",
-                      String(
-                        scopedAttempts.filter(
-                          (attempt) =>
-                            attempt.status === "ส่งแล้ว" &&
-                            attempt.score !== "—",
-                        ).length + (futureDemoRecord ? 1 : 0),
-                      ),
-                      `${scopedRankings.length + (futureDemoRecord ? 1 : 0)} Ranking · ${scopedSolutions.length + (futureDemoRecord ? 1 : 0)} สื่อเฉลย`,
+                      String(currentResultCount),
+                      `${currentResultCount} ผลปัจจุบัน · ${historyResultCount} ผลในประวัติ · ${scopedRankingTotal} Ranking · ${solutionsAvailable ? scopedSolutions.length : "—"} สื่อเฉลย`,
                     ],
                   ].map(([label, value, detail]) => (
                     <article
@@ -1717,7 +1424,7 @@ export default function WebBExamCatalog({
                       <p className="text-xs font-semibold text-slate-500">
                         {label}
                       </p>
-                      <p className="mt-1 text-2xl font-extrabold text-slate-900">
+                      <p className="mt-1 text-lg font-extrabold text-slate-900">
                         {value}
                       </p>
                       <p className="mt-1 text-xs leading-5 text-slate-600">
@@ -1726,424 +1433,63 @@ export default function WebBExamCatalog({
                     </article>
                   ))}
                 </div>
-                {!isTgatA && (
-                  <section
-                    id="offer-summary"
-                    className="space-y-3 rounded-xl border border-slate-200 p-4"
-                  >
-                    <div>
-                      <h3 className="font-bold">2 · รูปแบบการเปิดใช้</h3>
-                      <p className="mt-1 text-sm text-slate-600">
-                        สรุปแพ็กเกต ราคา และสถานะการเลือกของชุดนี้
-                      </p>
-                    </div>
-                    <div className="overflow-x-auto rounded-xl border border-slate-200">
-                      <table className="w-full min-w-[680px] text-left text-sm">
-                        <thead className="bg-slate-50 text-xs text-slate-500">
-                          <tr>
-                            <th className="px-4 py-3">
-                              แพ็กเกตที่ผู้เรียนเลือก
-                            </th>
-                            <th className="px-4 py-3">ข้อสอบที่รวม</th>
-                            <th className="px-4 py-3">ราคา / ยอดชำระ</th>
-                            <th className="px-4 py-3">สถานะหน้าบ้าน</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {selectedSet.offers.map((offer) => {
-                            const configuredProduct = adminProducts.find(
-                              (product) => product.id === offer.productId,
-                            );
-                            const basePrice =
-                              configuredProduct?.price ?? offer.price;
-                            const payPrice =
-                              configuredProduct?.payPrice ??
-                              offer.payPrice ??
-                              samplePayPrice(basePrice);
-                            return (
-                              <tr key={offer.id}>
-                                <td className="px-4 py-3 font-semibold">
-                                  {offer.name}
-                                </td>
-                                <td className="px-4 py-3">
-                                  {offer.parts.join(" · ") || "ยังไม่ผูกพาร์ท"}
-                                </td>
-                                <td className="px-4 py-3">
-                                  <b>{formatPrice(payPrice)}</b>
-                                  <small className="mt-1 block text-xs text-slate-500">
-                                    ราคาสินค้า {formatPrice(basePrice)}
-                                  </small>
-                                </td>
-                                <td className="px-4 py-3">
-                                  {selected.id === "tgat" &&
-                                    offer.id === "tgat-a-full"
-                                    ? clientTgatOpen
-                                      ? "เปิดซื้อ · ไฟล์พร้อม · ข้อมูลตัวอย่าง"
-                                      : "ปิดชั่วคราว · ข้อมูลตัวอย่าง หลังบ้าน"
-                                    : "ร่าง · ปิดการเลือก"}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                          {selectedSet.offers.length === 0 && (
-                            <tr>
-                              <td
-                                colSpan={4}
-                                className="px-4 py-6 text-center text-slate-500"
-                              >
-                                ยังไม่มีแพ็กเกตในชุดนี้
-                              </td>
-                            </tr>
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
-                  </section>
-                )}
 
               </>
             )}
-            {managementTab === "access" &&
-              (selected.id !== "tgat" ? (
-                futureDemoRecord ? (
-                  <div className="space-y-3">
-                    <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
-                      ข้อมูลตัวอย่างสำหรับนำเสนอ · บริการ {selected.name}{" "}
-                      ยังปิดอยู่และไม่มีการซื้อหรือสิทธิ์จริงจาก Client
-                    </p>
-                    <div className="overflow-x-auto rounded-xl border border-slate-200">
-                      <table className="w-full min-w-[850px] text-left text-sm">
-                        <thead className="bg-slate-50 text-xs text-slate-500">
-                          <tr>
-                            <th className="px-4 py-3">ผู้เรียนตัวอย่าง</th>
-                            <th className="px-4 py-3">แพ็กเกต / ชุด</th>
-                            <th className="px-4 py-3">สิทธิ์ตัวอย่าง</th>
-                            <th className="px-4 py-3">คำร้องตัวอย่าง</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          <tr>
-                            <td className="px-4 py-3">
-                              <b>{futureDemoRecord.student}</b>
-                              <small className="mt-1 block text-xs text-slate-500">
-                                {futureDemoRecord.studentCode} ·{" "}
-                                {futureDemoRecord.grade} ·{" "}
-                                {futureDemoRecord.province}
-                              </small>
-                            </td>
-                            <td className="px-4 py-3">
-                              {futureDemoRecord.packageName} · ชุด{" "}
-                              {selectedSet.name}
-                              <small className="mt-1 block text-xs text-slate-500">
-                                {futureDemoRecord.purchaseRef}
-                              </small>
-                            </td>
-                            <td className="px-4 py-3">
-                              <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-800">
-                                สิทธิ์จำลอง · ยังไม่มีสิทธิ์จริง
-                              </span>
-                            </td>
-                            <td className="px-4 py-3">
-                              <b>{futureDemoRecord.requestId}</b>
-                              <small className="mt-1 block text-xs leading-5 text-slate-500">
-                                {futureDemoRecord.requestReason}
-                              </small>
-                              <span className="mt-1 inline-block rounded-full bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-800">
-                                รอตรวจ · ตัวอย่าง
-                              </span>
-                            </td>
-                          </tr>
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-5">
-                    <h3 className="font-bold">
-                      ยังไม่มีรายการสิทธิ์หรือคำร้องจากผู้เรียน
-                    </h3>
-                    <p className="mt-1 text-sm leading-6 text-slate-600">
-                      {selected.name} ยังปิดบริการในหน้าบ้าน ·
-                      โครงสร้างชุดและแพ็กเกตเป็นแผนในอนาคต
-                      จึงยังไม่มีการซื้อหรือคำร้อง
-                    </p>
-                  </div>
-                )
-              ) : (
-                <div className="space-y-4">
-                  <div className="overflow-x-auto rounded-xl border border-slate-200">
-                    <table className="w-full min-w-[650px] text-left text-sm">
-                      <thead className="bg-slate-50 text-xs text-slate-500">
-                        <tr>
-                          <th className="px-4 py-3">ผู้ซื้อ</th>
-                          <th className="px-4 py-3">แพ็กเกต / ชุด</th>
-                          <th className="px-4 py-3">สิทธิ์สอบ</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100">
-                        {scopedPurchases.map((purchase) => (
-                          <tr key={purchase.ref}>
-                            <td className="px-4 py-3">
-                              {purchase.profileSnapshot.firstName}{" "}
-                              {purchase.profileSnapshot.lastName}{" "}
-                              <span className="text-xs text-slate-400">
-                                {purchase.ref}
-                              </span>
-                            </td>
-                            <td className="px-4 py-3">
-                              Full TGAT · ชุด {purchase.examSet || "A"}
-                            </td>
-                            <td className="px-4 py-3">
-                              {purchase.paymentStatus === "refunded"
-                                ? "คืนเงินแล้ว · ไม่มีสิทธิ์"
-                                : "มีสิทธิ์สอบ"}
-                            </td>
-                          </tr>
-                        ))}
-                        {scopedPurchases.length === 0 && (
-                          <tr>
-                            <td
-                              colSpan={3}
-                              className="px-4 py-6 text-center text-slate-500"
-                            >
-                              ยังไม่มีรายการซื้อชุดนี้
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                  <WebBExamApprovals
-                    compact
-                    productId="tgat-full"
-                    examSet={selectedSet?.name}
-                  />
-                </div>
-              ))}
-            {managementTab === "activity" &&
-              (selected.id !== "tgat" ? (
-                futureDemoRecord ? (
-                  <div className="space-y-3">
-                    <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
-                      ประวัติสอบนี้เป็นข้อมูลตัวอย่างสำหรับนำเสนอ · ยังไม่มี
-                      Attempt จริงจาก Client
-                    </p>
-                    <div className="overflow-x-auto rounded-xl border border-slate-200">
-                      <table className="w-full min-w-[850px] text-left text-sm">
-                        <thead className="bg-slate-50 text-xs text-slate-500">
-                          <tr>
-                            <th className="px-4 py-3">รหัส Attempt</th>
-                            <th className="px-4 py-3">ผู้เรียน</th>
-                            <th className="px-4 py-3">ชุด / แพ็กเกต</th>
-                            <th className="px-4 py-3">ส่งข้อสอบเมื่อ</th>
-                            <th className="px-4 py-3">เวลาที่ใช้</th>
-                            <th className="px-4 py-3">สถานะ</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          <tr>
-                            <td className="px-4 py-3 font-semibold">
-                              {futureDemoRecord.attemptId}
-                            </td>
-                            <td className="px-4 py-3">
-                              {futureDemoRecord.student}
-                              <small className="mt-1 block text-xs text-slate-500">
-                                {futureDemoRecord.studentCode}
-                              </small>
-                            </td>
-                            <td className="px-4 py-3">
-                              ชุด {selectedSet.name}
-                              <small className="mt-1 block text-xs text-slate-500">
-                                {futureDemoRecord.packageName}
-                              </small>
-                            </td>
-                            <td className="px-4 py-3">
-                              {futureDemoRecord.submittedAt}
-                            </td>
-                            <td className="px-4 py-3">
-                              {futureDemoRecord.duration}
-                            </td>
-                            <td className="px-4 py-3">
-                              <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800">
-                                ส่งแล้ว · ข้อมูลตัวอย่าง
-                              </span>
-                            </td>
-                          </tr>
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 text-sm leading-6 text-slate-600">
-                    ยังไม่มีการสอบ {selected.name} จาก Client เพราะบริการปิดอยู่
-                  </div>
-                )
-              ) : (
-                <div className="overflow-x-auto rounded-xl border border-slate-200">
-                  <table className="w-full min-w-[650px] text-left text-sm">
-                    <thead className="bg-slate-50 text-xs text-slate-500">
-                      <tr>
-                        <th className="px-4 py-3">รหัส Attempt</th>
-                        <th className="px-4 py-3">ชุด</th>
-                        <th className="px-4 py-3">สถานะ</th>
-                        <th className="px-4 py-3">คะแนน</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {scopedAttempts.map((attempt) => (
-                        <tr key={attempt.id}>
-                          <td className="px-4 py-3">{attempt.id}</td>
-                          <td className="px-4 py-3">
-                            ชุด{" "}
-                            {attempt.product.match(/ชุด\s+([A-D])/i)?.[1] ||
-                              "A"}
-                          </td>
-                          <td className="px-4 py-3">{attempt.status}</td>
-                          <td className="px-4 py-3">{attempt.score}</td>
-                        </tr>
-                      ))}
-                      {scopedAttempts.length === 0 && (
-                        <tr>
-                          <td
-                            colSpan={4}
-                            className="px-4 py-6 text-center text-slate-500"
-                          >
-                            ยังไม่มีประวัติการสอบ TGAT ในชุดนี้
-                          </td>
-                        </tr>
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              ))}
-            {managementTab === "results" &&
-              (selected.id !== "tgat" ? (
-                futureDemoRecord ? (
-                  <div className="space-y-4">
-                    <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
-                      ผลสอบและ Ranking เป็นข้อมูลตัวอย่างสำหรับนำเสนอ ·
-                      ไม่มีผลสอบจริงของ {selected.name} ใน Client
-                    </p>
-                    <div className="grid gap-4 lg:grid-cols-[1.15fr_.85fr]">
-                      <article className="rounded-xl border border-slate-200 p-4">
-                        <div className="flex flex-wrap items-start justify-between gap-2">
-                          <div>
-                            <h3 className="font-bold">
-                              ผลสอบฉบับสมบูรณ์ · ชุด {selectedSet.name}
-                            </h3>
-                            <p className="mt-1 text-sm text-slate-600">
-                              {futureDemoRecord.student} ·{" "}
-                              {futureDemoRecord.studentCode} · ส่งเมื่อ{" "}
-                              {futureDemoRecord.submittedAt}
-                            </p>
-                          </div>
-                          <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-800">
-                            คะแนนรวม {futureDemoRecord.total}/100
-                          </span>
-                        </div>
-                        <div className="mt-4 divide-y divide-slate-100 rounded-lg border border-slate-100">
-                          {futureDemoRecord.partScores.map((part) => (
-                            <div
-                              key={part.name}
-                              className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm"
-                            >
-                              <span>{part.name}</span>
-                              <b>
-                                {part.score}/{part.maximum}
-                              </b>
-                            </div>
-                          ))}
-                        </div>
-                        <div className="mt-3 rounded-lg bg-slate-50 p-3 text-sm">
-                          <b>เวลาที่ใช้</b>
-                          <span className="ml-2 text-slate-600">
-                            {futureDemoRecord.duration} · สอบครั้งที่ 1
-                          </span>
-                        </div>
-                      </article>
-                      <article className="rounded-xl border border-amber-200 bg-amber-50 p-4">
-                        <h3 className="font-bold">Ranking ตัวอย่าง</h3>
-                        <p className="mt-2 text-2xl font-extrabold text-slate-900">
-                          อันดับ {futureDemoRecord.rank}
-                        </p>
-                        <p className="mt-1 text-xs leading-5 text-slate-600">
-                          เทียบผู้ส่งข้อสอบสำเร็จในชุดและเวอร์ชันเดียวกัน
-                        </p>
-                      </article>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 text-sm leading-6 text-slate-600">
-                    ยังไม่มีผลสอบหรือ Ranking ของ {selected.name} จาก Client
-                    เพราะบริการปิดอยู่
-                  </div>
-                )
-              ) : (
-                <article className="rounded-xl border border-slate-200 p-4">
-                  <h3 className="font-bold">ผลคะแนนจากการส่งข้อสอบ</h3>
-                  <p className="mt-1 text-sm text-slate-600">
-                    {
-                      scopedAttempts.filter(
-                        (attempt) =>
-                          attempt.status === "ส่งแล้ว" && attempt.score !== "—",
-                      ).length
-                    }{" "}
-                    Attempt มีคะแนน · {scopedRankings.length} รายการใน Ranking
-                  </p>
-                  <p className="mt-4 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
-                    Client เปิดดูผลหลังส่งข้อสอบ และ Ranking
-                    อ่านจากผลสอบที่บันทึกในตัวอย่างนี้
-                  </p>
-                </article>
-              ))}
+            {managementTab === "access" && (
+              <CatalogSetAccess
+                purchases={scopedPurchases}
+                familyName={selected.name}
+                setName={selectedSet.name}
+                onChanged={() => refreshSetActivity.current()}
+              />
+            )}
+            {managementTab === "results" && (
+              <article className="rounded-xl border border-slate-200 p-4">
+                <h3 className="font-bold">ผลคะแนนจากการส่งข้อสอบ</h3>
+                <p className="mt-1 text-sm text-slate-600">
+                  {currentResultCount} ผลปัจจุบัน · {historyResultCount} ผลในประวัติ · {scopedRankingTotal} รายการใน Ranking
+                </p>
+                <p className="mt-4 rounded-lg bg-slate-50 p-3 text-xs text-slate-600">
+                  Client เปิดดูผลหลังส่งข้อสอบ และ Ranking อ่านจากผลสอบที่บันทึกในระบบฐานข้อมูล
+                </p>
+              </article>
+            )}
             {managementTab === "solutions" &&
               selected.id === "tgat" && (
                 <WebBAdminDemo
                   key={`tgat-solution-media-${selectedSet.id}`}
                   activeScreen="exam-management"
                   initialExamTab="solutions"
-                  initialProductId="tgat-full"
+                  initialProductId={managementProductId || initialProductId}
+                  initialSetId={selectedSet.id}
                   embedded
+            hideProductSelector
                 />
               )}
             {managementTab === "solutions" &&
-              selected.id !== "tgat" &&
-              (futureDemoRecord ? (
-                <section className="space-y-3 rounded-xl border border-slate-200 p-4">
-                  <div>
-                    <h3 className="font-bold">
-                      สื่อเฉลยสำหรับผู้เรียน · {selected.name} ชุด{" "}
-                      {selectedSet.name}
-                    </h3>
-                    <p className="mt-1 text-xs text-slate-500">
-                      ตัวอย่างสำหรับโครงสร้างอนาคต · ยังไม่แสดงใน Client
-                      เพราะบริการปิดอยู่
-                    </p>
+              selected.id !== "tgat" && (
+                !solutionsAvailable ? (
+                  <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600">ไม่สามารถแสดงข้อมูลสื่อเฉลยได้</p>
+                ) : scopedSolutions.length > 0 ? (
+                  <div className="space-y-3 rounded-xl border border-slate-200 p-4">
+                    {scopedSolutions.map((sol) => (
+                      <div key={sol.id} className="rounded-xl bg-slate-50 p-4">
+                        <p className="font-semibold">{sol.title || `สื่อเฉลย ${selected.name} ชุด ${selectedSet.name}`}</p>
+                        <span className="mt-2 inline-flex rounded-full bg-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700">
+                          {sol.active ? "เผยแพร่แล้ว" : "ยังไม่เผยแพร่"}
+                        </span>
+                      </div>
+                    ))}
                   </div>
-                  <div className="rounded-xl bg-slate-50 p-4">
-                    <p className="font-semibold">
-                      {futureDemoRecord.solutionTitle} ·{" "}
-                      {futureDemoRecord.solutionDuration}
-                    </p>
-                    <p className="mt-1 text-sm text-slate-600">
-                      {futureDemoRecord.tutor}
-                    </p>
-                    <p className="mt-3 text-sm">
-                      ไฟล์ PDF: {futureDemoRecord.solutionFile}
-                    </p>
-                    <span className="mt-3 inline-flex rounded-full bg-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700">
-                      ยังไม่เผยแพร่
-                    </span>
-                  </div>
-                </section>
-              ) : (
-                <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600">
-                  ยังไม่มีสื่อเฉลยตัวอย่างสำหรับ {selected.name}
-                </p>
-              ))}
+                ) : (
+                  <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-600">
+                    ยังไม่มีสื่อเฉลยสำหรับ {selected.name} ชุด {selectedSet.name}
+                  </p>
+                )
+              )}
             <p className="text-xs text-slate-500">
-              ข้อมูลผู้เรียนและเหตุการณ์ในหน้านี้จำลองขึ้นเพื่อการนำเสนอ ·
-              ยังไม่เชื่อมฐานข้อมูลจริง
+              ข้อมูลเชื่อมต่อกับฐานข้อมูลระบบจริง
             </p>
           </section>
         )}
@@ -2151,937 +1497,88 @@ export default function WebBExamCatalog({
       {selected &&
         (!isSetPage ||
           (selectedSet &&
-            (managementTab === "content" || managementTab === "offers"))) && (
-          <WebBModalPortal enabled={!isSetPage}>
-            <div
-              className={
-                isSetPage
-                  ? "space-y-5"
-                  : "fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/75 p-0 backdrop-blur-sm sm:p-4"
-              }
-              onMouseDown={(event) => {
-                if (!isSetPage && event.target === event.currentTarget)
-                  closeModal();
-              }}
-            >
-              <div
-                ref={dialogRef}
-                role={isSetPage ? undefined : "dialog"}
-                aria-modal={isSetPage ? undefined : true}
-                aria-labelledby={isSetPage ? undefined : "catalog-dialog-title"}
-                className={
-                  isSetPage
-                    ? "space-y-5"
-                    : "flex h-full w-full max-w-6xl flex-col overflow-hidden bg-slate-50 shadow-2xl sm:h-[min(92vh,900px)] sm:rounded-2xl"
-                }
-              >
-                {!isSetPage && (
-                  <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-4">
-                    <div>
-                      <h2
-                        id="catalog-dialog-title"
-                        className="text-lg font-extrabold"
-                      >
-                        คลังข้อสอบ / {selected.name}
-                      </h2>
-                      <p className="mt-1 text-xs font-semibold text-slate-500">
-                        รูปแบบการเลือก · {flowText(selected.flow)}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => openFamilyContentEditor(selected)}
-                        disabled={!canEdit}
-                        aria-label={`แก้ไขหน้าบ้าน ${selected.name}`}
-                        title={`แก้ไขชื่อ รูปปก และรายละเอียด ${selected.name}`}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        <LuPencil aria-hidden="true" className="size-4" />
-                        แก้ไข
-                      </button>
-                      <button
-                        ref={closeButtonRef}
-                        type="button"
-                        onClick={closeModal}
-                        className={secondaryButton}
-                        aria-label={`ปิดรายละเอียด ${selected.name}`}
-                      >
-                        <LuX aria-hidden="true" className="size-4" />
-                      </button>
-                    </div>
-                  </div>
-                )}
-                <div
-                  className={
-                    isSetPage
-                      ? "space-y-5"
-                      : "min-h-0 flex-1 space-y-5 overflow-y-auto p-4 sm:p-6"
-                  }
-                >
-                  {message && !isSetPage && (
-                    <div
-                      role="status"
-                      className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900"
-                    >
-                      {message}
-                    </div>
-                  )}
-
-                  <section
-                    aria-label={`จัดการ ${selected.name}`}
-                    className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
-                  >
-                    {!isSetPage && selected.flow === "subject-first" && (
-                      <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div>
-                            <h3 className="font-bold"> เลือกวิชาย่อย</h3>
-                            <p className="mt-1 text-xs text-slate-500">
-                              เลือกหนึ่งวิชาเพื่อดูชุดสอบที่อยู่ภายใน
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">
-                              {selected.subjects.length} วิชา
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="overflow-x-auto rounded-xl border border-slate-200">
-                          <table className="w-full min-w-[600px] table-fixed text-left text-sm">
-                            <thead className="bg-slate-50 text-xs font-bold text-slate-500">
-                              <tr>
-                                <th className="w-[30%] px-3 py-3">วิชามาตรฐาน</th>
-                                <th className="w-[25%] px-3 py-3">
-                                  ชุด / แพ็กเกต
-                                </th>
-                                <th className="w-[20%] px-3 py-3">สถานะข้อมูล</th>
-                                <th className="w-[25%] px-3 py-3 text-right">
-                                  การทำงาน
-                                </th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-slate-100">
-                              {selected.subjects.map((subject) => {
-                                const active = selectedSubject?.id === subject.id;
-                                const offers = subject.sets.reduce(
-                                  (count, set) => count + set.offers.length,
-                                  0,
-                                );
-                                return (
-                                  <tr
-                                    key={subject.id}
-                                    className={
-                                      active
-                                        ? "bg-indigo-50/70"
-                                        : "bg-white hover:bg-slate-50"
-                                    }
-                                  >
-                                    <td className="px-3 py-3">
-                                      <span className="inline-flex max-w-full rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-800">
-                                        {subject.name}
-                                      </span>
-                                    </td>
-                                    <td className="px-3 py-3 text-xs text-slate-600">
-                                      {subject.sets.length} ชุด · {offers} แพ็กเกต
-                                    </td>
-                                    <td className="px-3 py-3">
-                                      <span
-                                        className={`rounded-full px-2.5 py-1 text-xs font-semibold ${subject.sets.length ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}
-                                      >
-                                        {subject.sets.length
-                                          ? "มีชุดสอบ"
-                                          : "ยังไม่มีชุด"}
-                                      </span>
-                                    </td>
-                                    <td className="px-3 py-3 text-right">
-                                      <button
-                                        type="button"
-                                        onClick={() => {
-                                          setSubjectId(subject.id);
-                                          setSetId("");
-                                          setSelectedSetIds([]);
-                                          setPreviewChoices({});
-                                        }}
-                                        className={
-                                          active
-                                            ? primaryButton
-                                            : secondaryButton
-                                        }
-                                      >
-                                        {active ? "เลือกแล้ว" : "ดูชุดสอบ"}
-                                      </button>
-                                    </td>
-                                  </tr>
-                                );
-                              })}
-                              {selected.subjects.length === 0 && (
-                                <tr>
-                                  <td
-                                    colSpan={4}
-                                    className="px-4 py-8 text-center text-sm text-slate-500"
-                                  >
-                                    ยังไม่มีวิชาย่อย กด “เพิ่มวิชาย่อย”
-                                    เพื่อเริ่มต้น
-                                  </td>
-                                </tr>
-                              )}
-                            </tbody>
-                          </table>
-                        </div>
-                      </div>
-                    )}
-
-                    {!isSetPage &&
-                      (selected.flow === "set-first" || selectedSubject) && (
-                        <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div>
-                              <h3 className="font-bold">
-                                {" "}
-                                เลือกชุดสอบ
-                                {selectedSubject
-                                  ? `ของ ${selectedSubject.name}`
-                                  : ""}
-                              </h3>
-                              <p className="mt-1 text-xs text-slate-500">
-                                แต่ละแถวคือหนึ่งชุด กด “จัดการชุดนี้”
-                                เพื่อเปิดหน้าจัดการข้อสอบโดยตรง
-                              </p>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const headers = ["ชื่อชุด", "พาร์ท/วิชาย่อย", "จำนวนแพ็กเกต", "สถานะขาย"];
-                                  const rows = sets.map((s) => {
-                                    const openOffers = s.offers.filter((o) => o.status === "open").length;
-                                    return [
-                                      `ชุด ${s.name}`,
-                                      s.parts.join(" · ") || "ไม่มีพาร์ทย่อย",
-                                      `${s.offers.length} แพ็กเกต`,
-                                      openOffers ? `เปิด ${openOffers} แพ็กเกต` : "ยังไม่เปิดขาย",
-                                    ];
-                                  });
-                                  downloadCsvData(`exam_sets_${selected.id}_${new Date().toISOString().slice(0, 10)}`, headers, rows);
-                                }}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50"
-                                title="ดาวน์โหลด CSV รายการชุดสอบ"
-                              >
-                                <LuDownload className="size-3.5 text-slate-500" />
-                                <span>ดาวน์โหลด CSV</span>
-                              </button>
-                              <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">
-                                {sets.length} ชุด
-                              </span>
-                              {/* <span
-                                className={`rounded-full px-3 py-1.5 text-xs font-bold ${selected.status === "open" ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-600"}`}
-                              >
-                                {selected.status === "open"
-                                  ? "หมวดเปิดขาย"
-                                  : "หมวดยังไม่เปิดขาย"}
-                              </span> */}
-                            </div>
-                          </div>
-                          <div className="overflow-x-auto rounded-xl border border-slate-200">
-                            <table className="w-full min-w-[690px] table-fixed text-left text-sm">
-                              <thead className="bg-slate-50 text-xs font-bold text-slate-500">
-                                <tr>
-                                  <th className="w-[8%] px-3 py-3">
-                                    <input
-                                      type="checkbox"
-                                      aria-label="เลือกทุกชุดสอบ"
-                                      checked={
-                                        sets.length > 0 &&
-                                        sets.every((set) =>
-                                          selectedSetIds.includes(set.id),
-                                        )
-                                      }
-                                      disabled={!canEdit || sets.length === 0}
-                                      onChange={(event) =>
-                                        setSelectedSetIds(
-                                          event.target.checked
-                                            ? sets.map((set) => set.id)
-                                            : [],
-                                        )
-                                      }
-                                      className="size-4 accent-[#211d4f]"
-                                    />
-                                  </th>
-                                  <th className="w-[12%] px-3 py-3">ชุดสอบ</th>
-                                  <th className="w-[32%] px-3 py-3">
-                                    พาร์ท / รายวิชา
-                                  </th>
-                                  <th className="w-[14%] px-3 py-3">แพ็กเกต</th>
-                                  <th className="w-[14%] px-3 py-3">สถานะ</th>
-                                  <th className="w-[20%] px-3 py-3 text-right">
-                                    การทำงาน
-                                  </th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-slate-100">
-                                {sets.map((set) => {
-                                  const openOffers = set.offers.filter(
-                                    (offer) => offer.status === "open",
-                                  ).length;
-                                  return (
-                                    <tr
-                                      key={set.id}
-                                      className="bg-white hover:bg-slate-50"
-                                    >
-                                      <td className="px-3 py-3">
-                                        <input
-                                          type="checkbox"
-                                          aria-label={`เลือกชุด ${set.name}`}
-                                          checked={selectedSetIds.includes(set.id)}
-                                          disabled={!canEdit}
-                                          onChange={(event) =>
-                                            setSelectedSetIds((current) =>
-                                              event.target.checked
-                                                ? [...current, set.id]
-                                                : current.filter(
-                                                    (id) => id !== set.id,
-                                                  ),
-                                            )
-                                          }
-                                          className="size-4 accent-[#211d4f]"
-                                        />
-                                      </td>
-                                      <td className="px-3 py-3">
-                                        <b>ชุด {set.name}</b>
-                                      </td>
-                                      <td className="px-3 py-3">
-                                        <div className="flex flex-wrap gap-1">
-                                          {set.parts.length ? (
-                                            set.parts.map((part) => (
-                                              <span
-                                                key={part}
-                                                className="inline-flex max-w-full rounded-full bg-violet-50 px-2 py-1 text-[11px] font-semibold leading-4 text-violet-800"
-                                              >
-                                                {part}
-                                              </span>
-                                            ))
-                                          ) : (
-                                            <span className="text-xs text-slate-400">
-                                              ไม่มีพาร์ทย่อย
-                                            </span>
-                                          )}
-                                        </div>
-                                      </td>
-                                      <td className="px-3 py-3 text-xs text-slate-600">
-                                        {set.offers.length} แพ็กเกต
-                                      </td>
-                                      <td className="px-3 py-3">
-                                        <span
-                                          className={`rounded-full px-2.5 py-1 text-xs font-semibold ${openOffers ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-500"}`}
-                                        >
-                                          {openOffers
-                                            ? "เปิดขายแล้ว"
-                                            : "ยังไม่เปิดขาย"}
-                                        </span>
-                                      </td>
-                                      <td className="px-3 py-3 text-right">
-                                        <div className="flex items-center justify-end gap-2">
-                                          <Link
-                                            href={`/webb/admin/exam-catalog/${encodeURIComponent(selected.id)}/${encodeURIComponent(set.id)}`}
-                                            className={primaryButton}
-                                          >
-                                            จัดการชุดนี้
-                                          </Link>
-                                        </div>
-                                      </td>
-                                    </tr>
-                                  );
-                                })}
-                                {sets.length === 0 && (
-                                  <tr>
-                                    <td
-                                      colSpan={6}
-                                      className="px-4 py-8 text-center text-sm text-slate-500"
-                                    >
-                                      ยังไม่มีชุดสอบ กด “เพิ่มชุดสอบ”
-                                      เพื่อเริ่มต้น
-                                    </td>
-                                  </tr>
-                                )}
-                              </tbody>
-                            </table>
-                          </div>
-                        </div>
-                      )}
-
-                    {isSetPage && selectedSet && (
-                      <div className="space-y-4">
-                        {managementTab === "content" && (
-                          <div className="rounded-xl border border-slate-200 p-4">
-                            <h3 className="font-bold">
-                              เนื้อหาในชุด {selectedSet.name}
-                            </h3>
-                            <>
-                              <div className="mt-3 overflow-x-auto rounded-xl border border-slate-200">
-                                <table className="w-full min-w-[900px] text-left text-sm">
-                                  <thead className="bg-slate-50 text-xs font-semibold text-slate-500">
-                                    <tr>
-                                      <th className="px-4 py-3">พาร์ท / วิชา</th>
-                                      <th className="px-4 py-3">สถานะ</th>
-                                      <th className="px-4 py-3">อยู่ในแพ็กเกต</th>
-                                      <th className="px-4 py-3 text-right">
-                                        จัดการ
-                                      </th>
-                                    </tr>
-                                  </thead>
-                                  <tbody className="divide-y divide-slate-100">
-                                    {selectedSet.parts.map((part) => {
-                                      const settings =
-                                        selectedSet.partSettings?.[part];
-                                      const contentStatus =
-                                        settings?.contentStatus || "Draft";
-                                      const completionPercent =
-                                        contentStatus === "เผยแพร่"
-                                          ? 100
-                                          : contentStatus === "รอตรวจ"
-                                            ? 60
-                                            : 0;
-                                      const completionTextTone =
-                                        completionPercent === 100
-                                          ? "text-emerald-700"
-                                          : completionPercent >= 60
-                                            ? "text-amber-700"
-                                            : "text-rose-700";
-                                      return (
-                                        <tr key={part}>
-                                          <td className="px-4 py-3 font-semibold">
-                                            {part}
-                                          </td>
-                                          <td className="px-4 py-3">
-                                            <span
-                                              className={`text-xs font-semibold ${completionTextTone}`}
-                                            >
-                                              ดำเนินการแล้ว {completionPercent}%
-                                            </span>
-                                          </td>
-                                          <td className="px-4 py-3 text-xs text-slate-600">
-                                            {selectedSet.offers
-                                              .filter((offer) =>
-                                                offer.parts.includes(part),
-                                              )
-                                              .map((offer) => offer.name)
-                                              .join(" · ") || "ยังไม่ผูกแพ็กเกต"}
-                                          </td>
-                                          <td className="px-4 py-3">
-                                            <div className="flex justify-end gap-2">
-                                              <button
-                                                type="button"
-                                                onClick={() =>
-                                                  openPartModal("manage", part)
-                                                }
-                                                className={primaryButton}
-                                              >
-                                                จัดการ
-                                              </button>
-                                              {selected.id === "tgat" && (
-                                                <button
-                                                  type="button"
-                                                  onClick={() => openExamPreview(part)}
-                                                  aria-label={`Preview ข้อสอบ ${part}`}
-                                                  title={`Preview ข้อสอบ ${part} ก่อนเปิดขาย`}
-                                                  className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
-                                                >
-                                                  <LuEye aria-hidden="true" className="size-4" />
-                                                  Preview
-                                                </button>
-                                              )}
-                                              {canEdit && (
-                                                <>
-                                                  <button
-                                                    type="button"
-                                                    aria-label={`แก้ไขชื่อและข้อมูลติวเตอร์ ${part}`}
-                                                    title={`แก้ไขชื่อและข้อมูลติวเตอร์ ${part}`}
-                                                    onClick={() =>
-                                                      openPartModal("edit", part)
-                                                    }
-                                                    className="inline-flex h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                                                  >
-                                                    <LuPencil
-                                                      aria-hidden="true"
-                                                      className="size-3.5"
-                                                    />
-                                                  </button>
-                                                  <button
-                                                    type="button"
-                                                    aria-label={`ลบ ${part}`}
-                                                    title={`ลบ ${part}`}
-                                                    onClick={() =>
-                                                      void removeItem(
-                                                        "part",
-                                                        part,
-                                                      )
-                                                    }
-                                                    className="inline-flex size-10 items-center justify-center rounded-xl border border-rose-200 text-rose-700 hover:bg-rose-50"
-                                                  >
-                                                    <LuTrash2
-                                                      aria-hidden="true"
-                                                      className="size-4"
-                                                    />
-                                                  </button>
-                                                </>
-                                              )}
-                                            </div>
-                                          </td>
-                                        </tr>
-                                      );
-                                    })}
-                                    {selectedSet.parts.length === 0 && (
-                                      <tr>
-                                        <td
-                                          colSpan={5}
-                                          className="px-4 py-6 text-center text-slate-500"
-                                        >
-                                          ยังไม่มีพาร์ทข้อสอบ
-                                        </td>
-                                      </tr>
-                                    )}
-                                  </tbody>
-                                </table>
-                              </div>
-                              {canEdit && (
-                                <button
-                                  type="button"
-                                  onClick={() => openPartModal("add")}
-                                  className={`${primaryButton} mt-4`}
-                                >
-                                  <LuPlus
-                                    aria-hidden="true"
-                                    className="mr-1 inline size-4"
-                                  />
-                                  สร้างพาร์ท / วิชา
-                                </button>
-                              )}
-                              {isTgatA && (
-                                <div className="mt-6 border-t border-slate-200 pt-5">
-                                  <div className="flex flex-wrap items-center justify-between gap-3">
-                                    <div>
-                                      <h3 className="font-bold">
-                                        สินค้าและแพ็กเกตของชุด {selectedSet.name}
-                                      </h3>
-                                      <p className="mt-1 text-xs text-slate-500">
-                                        เลือกพาร์ทจากเนื้อหาด้านบน
-                                        แล้วกำหนดราคาและสถานะขายในหน้าต่างเดียว
-                                      </p>
-                                    </div>
-                                    {canEdit && (
-                                      <button
-                                        type="button"
-                                        onClick={addOffer}
-                                        className={`${primaryButton} inline-flex items-center`}
-                                      >
-                                        <LuPlus
-                                          aria-hidden="true"
-                                          className="mr-1 size-4"
-                                        />
-                                        สร้างแพ็กเกต
-                                      </button>
-                                    )}
-                                  </div>
-                                  <div className="mt-3 overflow-x-auto rounded-xl border border-slate-200">
-                                    <table className="w-full min-w-[680px] text-left text-sm">
-                                      <thead className="bg-slate-50 text-xs font-semibold text-slate-500">
-                                        <tr>
-                                          <th className="px-4 py-3">
-                                            สินค้า / แพ็กเกต
-                                          </th>
-                                          <th className="px-4 py-3">
-                                            เนื้อหาที่รวม
-                                          </th>
-                                          <th className="px-4 py-3">
-                                            ราคาสินค้าจริง / ยอดรวม Payso
-                                          </th>
-                                          <th className="px-4 py-3 text-right">
-                                            จัดการ
-                                          </th>
-                                        </tr>
-                                      </thead>
-                                      <tbody className="divide-y divide-slate-100">
-                                        {selectedSet.offers.map((offer) => (
-                                          <tr key={offer.id}>
-                                            <td className="px-4 py-3 font-semibold">
-                                              {offer.name}
-                                            </td>
-                                            <td className="px-4 py-3">
-                                              <div className="flex flex-wrap gap-1">
-                                                {offer.parts.map((part) => (
-                                                  <span
-                                                    key={part}
-                                                    className="rounded-full bg-violet-50 px-2 py-1 text-[11px] font-semibold text-violet-800"
-                                                  >
-                                                    {part.split(" ")[0]}
-                                                  </span>
-                                                ))}
-                                                {offer.parts.length === 0 && (
-                                                  <span className="text-xs text-slate-400">
-                                                    ยังไม่เลือกเนื้อหา
-                                                  </span>
-                                                )}
-                                              </div>
-                                            </td>
-                                            <td className="px-4 py-3">
-                                              <b>
-                                                {formatPrice(
-                                                  offer.payPrice ??
-                                                  samplePayPrice(offer.price),
-                                                )}
-                                              </b>
-                                              <small className="mt-1 block text-xs text-slate-500">
-                                                ราคาสินค้า{" "}
-                                                {formatPrice(offer.price)}
-                                              </small>
-                                            </td>
-                                            <td className="px-4 py-3">
-                                              <div className="flex justify-end gap-2">
-                                                <button
-                                                  type="button"
-                                                  disabled={!canEdit}
-                                                  onClick={() =>
-                                                    setOfferSalesStatus(
-                                                      offer,
-                                                      offer.status === "open" ? "draft" : "open",
-                                                    )
-                                                  }
-                                                  aria-label={`${offer.status === "open" ? "ปิดการขาย" : "เปิดขาย"} ${offer.name}`}
-                                                  className={`rounded-xl border px-3 py-2 text-xs font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${offer.status === "open" ? "border-amber-200 text-amber-800 hover:bg-amber-50" : "border-emerald-200 text-emerald-800 hover:bg-emerald-50"}`}
-                                                >
-                                                  {offer.status === "open" ? "ปิดการขาย" : "เปิดขาย"}
-                                                </button>
-                                                <button
-                                                  type="button"
-                                                  aria-label={`แก้ไข ${offer.name}`}
-                                                  title={`แก้ไข ${offer.name}`}
-                                                  onClick={() => editOffer(offer)}
-                                                  className="inline-flex size-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                                                >
-                                                  <LuPencil
-                                                    aria-hidden="true"
-                                                    className="size-4"
-                                                  />
-                                                </button>
-                                                <button
-                                                  type="button"
-                                                  onClick={() =>
-                                                    void removeItem(
-                                                      "offer",
-                                                      offer.id,
-                                                    )
-                                                  }
-                                                  aria-label={`ลบแพ็กเกต ${offer.name}`}
-                                                  title={`ลบแพ็กเกต ${offer.name}`}
-                                                  className="inline-flex size-10 items-center justify-center rounded-xl border border-rose-200 text-rose-700 hover:bg-rose-50"
-                                                >
-                                                  <LuTrash2
-                                                    aria-hidden="true"
-                                                    className="size-4"
-                                                  />
-                                                </button>
-                                              </div>
-                                            </td>
-                                          </tr>
-                                        ))}
-                                        {selectedSet.offers.length === 0 && (
-                                          <tr>
-                                            <td
-                                              colSpan={5}
-                                              className="px-4 py-6 text-center text-slate-500"
-                                            >
-                                              ยังไม่มีสินค้าและแพ็กเกตในชุดนี้
-                                            </td>
-                                          </tr>
-                                        )}
-                                      </tbody>
-                                    </table>
-                                  </div>
-                                </div>
-                              )}
-                            </>
-                          </div>
-                        )}
-
-                        {managementTab === "offers" && (
-                          <div className="rounded-xl border border-slate-200 p-4">
-                            <div className="flex flex-wrap items-center justify-between gap-3">
-                              <div>
-                                <h3 className="font-bold">
-                                  แพ็กเกตของชุด {selectedSet.name}
-                                </h3>
-                                <p className="mt-1 text-xs text-slate-500">
-                                  จัดการชื่อ เนื้อหาที่รวม ราคา
-                                  และสถานะในหน้าต่างเดียว · สถานะ Draft
-                                  จะยังไม่แสดงให้ผู้เรียนเลือก
-                                </p>
-                              </div>
-                              {canEdit && (
-                                <button
-                                  type="button"
-                                  onClick={addOffer}
-                                  className={`${primaryButton} inline-flex items-center`}
-                                >
-                                  <LuPlus
-                                    aria-hidden="true"
-                                    className="mr-1.5 size-4"
-                                  />
-                                  เพิ่มแพ็กเกต
-                                </button>
-                              )}
-                            </div>
-                            <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200">
-                              <table className="w-full min-w-[760px] text-left text-sm">
-                                <thead className="bg-slate-50 text-xs font-semibold text-slate-500">
-                                  <tr>
-                                    <th className="px-4 py-3">ชื่อแพ็กเกต</th>
-                                    <th className="px-4 py-3">เนื้อหาที่รวม</th>
-                                    <th className="px-4 py-3">
-                                      ราคาสินค้าจริง / ยอดรวม Payso
-                                    </th>
-                                    <th className="px-4 py-3">สถานะ</th>
-                                    <th className="px-4 py-3 text-right">
-                                      จัดการ
-                                    </th>
-                                  </tr>
-                                </thead>
-                                <tbody className="divide-y divide-slate-100">
-                                  {selectedSet.offers.map((offer) => (
-                                    <tr key={offer.id}>
-                                      <td className="px-4 py-3 font-semibold">
-                                        {offer.name}
-                                      </td>
-                                      <td className="px-4 py-3">
-                                        <div className="flex flex-wrap gap-1">
-                                          {offer.parts.map((part) => (
-                                            <span
-                                              key={part}
-                                              className="rounded-full bg-violet-50 px-2 py-1 text-[11px] font-semibold text-violet-800"
-                                            >
-                                              {part}
-                                            </span>
-                                          ))}
-                                          {offer.parts.length === 0 && (
-                                            <span className="text-xs text-slate-400">
-                                              ยังไม่เลือกเนื้อหา
-                                            </span>
-                                          )}
-                                        </div>
-                                      </td>
-                                      <td className="px-4 py-3">
-                                        <b>
-                                          {formatPrice(
-                                            offer.payPrice ??
-                                            samplePayPrice(offer.price),
-                                          )}
-                                        </b>
-                                        <small className="mt-1 block text-xs text-slate-500">
-                                          ราคาสินค้า {formatPrice(offer.price)}
-                                        </small>
-                                      </td>
-                                      <td className="px-4 py-3">
-                                        <span
-                                          className={`rounded-full px-2.5 py-1 text-xs font-semibold ${offer.status === "open" ? "bg-emerald-50 text-emerald-700" : "bg-slate-100 text-slate-600"}`}
-                                        >
-                                          {offer.status === "open"
-                                            ? "เปิดขาย"
-                                            : "ยังไม่เปิดขาย"}
-                                        </span>
-                                      </td>
-                                      <td className="px-4 py-3">
-                                        <div className="flex justify-end gap-2">
-                                          {canEdit && (
-                                            <>
-                                              <button
-                                                type="button"
-                                                aria-label={`แก้ไข ${offer.name}`}
-                                                title={`แก้ไข ${offer.name}`}
-                                                onClick={() => editOffer(offer)}
-                                                className="inline-flex size-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                                              >
-                                                <LuPencil
-                                                  aria-hidden="true"
-                                                  className="size-4"
-                                                />
-                                              </button>
-                                              <button
-                                                type="button"
-                                                aria-label={`ลบแพ็กเกต ${offer.name}`}
-                                                title={`ลบแพ็กเกต ${offer.name}`}
-                                                onClick={() =>
-                                                  void removeItem(
-                                                    "offer",
-                                                    offer.id,
-                                                  )
-                                                }
-                                                className="inline-flex size-10 items-center justify-center rounded-xl border border-rose-200 text-rose-700 hover:bg-rose-50"
-                                              >
-                                                <LuTrash2
-                                                  aria-hidden="true"
-                                                  className="size-4"
-                                                />
-                                              </button>
-                                            </>
-                                          )}
-                                        </div>
-                                      </td>
-                                    </tr>
-                                  ))}
-                                  {selectedSet.offers.length === 0 && (
-                                    <tr>
-                                      <td
-                                        colSpan={5}
-                                        className="px-4 py-6 text-center text-slate-500"
-                                      >
-                                        ยังไม่มีแพ็กเกตในชุดนี้
-                                      </td>
-                                    </tr>
-                                  )}
-                                </tbody>
-                              </table>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {!isSetPage && (
-                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 p-4">
-                        <div>
-                          <b className="text-sm">สถานะหมวด {selected.name}</b>
-                          <p className="mt-1 text-xs text-slate-500">
-                            เปิดหมวดได้เมื่อมีแพ็กเกตที่เปิดอย่างน้อยหนึ่งรายการ ·
-                            แพ็กเกตที่เป็นร่างยังเลือกไม่ได้
-                          </p>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          {selectedSetIds.length > 0 && (
-                            <span
-                              className="text-xs font-semibold text-slate-600"
-                              aria-live="polite"
-                            >
-                              เลือก {selectedSetIds.length} ชุด
-                            </span>
-                          )}
-                          {canEdit && (
-                            <>
-                              <div className="min-w-[250px]">
-                                <AdminSelect
-                                  value={salesAction}
-                                  onChange={(value) =>
-                                    setSalesAction(
-                                      value as typeof salesAction,
-                                    )
-                                  }
-                                  placeholder="เลือกคำสั่งสถานะการขาย"
-                                  ariaLabel="เลือกคำสั่งสถานะการขาย"
-                                  options={[
-                                    {
-                                      value: "pause-selected",
-                                      label: "พักการขายชุดที่เลือก",
-                                    },
-                                    {
-                                      value: "open-selected",
-                                      label: "เปิดขายชุดที่เลือก",
-                                    },
-                                    {
-                                      value: "pause-category",
-                                      label: "พักการขายทั้งหมวด",
-                                    },
-                                    {
-                                      value: "open-category",
-                                      label: "เปิดการขายทั้งหมวด",
-                                    },
-                                  ]}
-                                />
-                              </div>
-                              <button
-                                type="button"
-                                disabled={
-                                  !salesAction ||
-                                  ((salesAction === "pause-selected" ||
-                                    salesAction === "open-selected") &&
-                                    selectedSetIds.length === 0) ||
-                                  (salesAction === "open-category" &&
-                                    !familyCanOpen(selected))
-                                }
-                                onClick={applySalesAction}
-                                className={primaryButton}
-                              >
-                                นำไปใช้
-                              </button>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </section>
-
-
-                  {/* {!isSetPage && <section aria-label="ตัวอย่างเส้นทางผู้สมัคร" className="rounded-2xl border border-amber-200 bg-amber-50 p-5 shadow-sm">
-        <p className="text-xs font-bold text-amber-800">PREVIEW · ตัวอย่างใน Admin</p>
-        <h2 className="mt-1 text-xl font-bold">ผู้สมัครจะเลือกอะไรตามลำดับ</h2>
-        <p className="mt-1 text-sm text-slate-600">กดวิชาย่อยและชุดด้านบนเพื่อดูแพ็กเกตของเส้นทางนั้น สถานะสีเทาแสดงรายการที่ยังเลือกซื้อไม่ได้</p>
-        <div className="mt-4 grid gap-3 md:grid-cols-3">
-          <div className="rounded-xl bg-white p-4"><p className="text-xs font-bold text-slate-500">ประเภทสอบ</p><b className="mt-1 block">{selected.name}</b><p className="mt-1 text-xs text-slate-500">{selected.status === "open" ? "แสดงและเลือกได้" : "แสดง แต่ปิดการเลือกซื้อ"}</p></div>
-          <div className="rounded-xl bg-white p-4"><p className="text-xs font-bold text-slate-500">{selected.flow === "subject-first" ? "วิชาย่อย / ชุด" : "ชุด / พาร์ท"}</p><b className="mt-1 block">{selectedSubject ? `${selectedSubject.name} / ` : ""}{selectedSet ? `ชุด ${selectedSet.name}` : "รอเพิ่มข้อมูล"}</b><p className="mt-1 text-xs text-slate-500">{selectedSet?.parts.length ? selectedSet.parts.join(" · ") : "ไม่มีพาร์ทย่อยในชุดนี้"}</p></div>
-          <div className="rounded-xl bg-white p-4"><p className="text-xs font-bold text-slate-500">แพ็กเกตที่เลือกได้</p><b className="mt-1 block">{selectedSet?.offers.filter((offer) => selected.status === "open" && offer.status === "open").length || 0} จาก {selectedSet?.offers.length || 0} แพ็กเกต</b><p className="mt-1 text-xs text-slate-500">ราคาและสถานะแยกตามแพ็กเกต</p></div>
-        </div>
-        <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          {sets.map((set) => <div key={set.id} className="rounded-xl border border-amber-200 bg-white p-3">
-            <b className="text-sm">ชุด {set.name}</b>
-            <div className="mt-2 flex flex-col gap-2">
-              {set.offers.map((offer) => {
-                const enabled = selected.status === "open" && offer.status === "open";
-                const picked = previewChoices[set.id] === offer.id;
-                return <button key={offer.id} type="button" disabled={!enabled} aria-pressed={picked} onClick={() => setPreviewChoices((current) => ({ ...current, [set.id]: current[set.id] === offer.id ? "" : offer.id }))}
-                  className={`${choiceButton} text-left ${!enabled ? "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400" : picked ? "border-slate-900 bg-slate-900 text-white" : "border-slate-300 bg-white text-slate-800 hover:border-slate-900"}`}>
-                  {offer.name} · {formatPrice(offer.payPrice ?? samplePayPrice(offer.price))}{!enabled ? " · ยังไม่เปิดขาย" : ""}
-                </button>;
-              })}
-              {set.offers.length === 0 && <span className="text-xs text-slate-500">ยังไม่มีแพ็กเกต</span>}
-            </div>
-          </div>)}
-          {sets.length === 0 && <span className="text-sm text-slate-500">ยังไม่มีชุดในเส้นทางนี้</span>}
-        </div>
-        <div className="mt-4 rounded-xl border border-amber-200 bg-white p-4 text-sm">
-          <b>สรุปที่เลือก</b>
-          {(() => {
-            const picked = sets.flatMap((set) => {
-              const offer = set.offers.find((item) => item.id === previewChoices[set.id] && item.status === "open");
-              return offer && selected.status === "open" ? [{ set, offer }] : [];
-            });
-            return <p className="mt-1 text-slate-600">{picked.length ? picked.map(({ set, offer }) => `ชุด ${set.name}: ${offer.name}`).join(" + ") : "ยังไม่ได้เลือกแพ็กเกต"} · รวม {formatPrice(picked.reduce((total, { offer }) => total + offer.price, 0))}</p>;
-          })()}
-        </div>
-        <p className="mt-4 text-xs leading-5 text-slate-600">ภาพนี้ใช้ประกอบการนำเสนอในหลังบ้าน ข้อมูลการสมัครและราคาบนหน้า Client ยังคงใช้ข้อมูลเดิมที่ตรวจผ่านแล้ว</p>
-      </section>} */}
-                </div>
-              </div>
-            </div>
-          </WebBModalPortal>
+            managementTab === "content")) && (
+          <ExamSetDetailModal
+            model={{
+              isSetPage,
+              selected,
+              selectedSubject,
+              selectedSet,
+              dialogRef,
+              closeButtonRef,
+              closeModal,
+              openFamilyContentEditor,
+              canEdit,
+              flowText,
+              setSubjectId,
+              setSetId,
+              sets,
+              selectedSetIds,
+              setSelectedSetIds,
+              salesAction,
+              setSalesAction,
+              applySalesAction,
+              onSaveSetSettings: saveSetSettings,
+              onLoadScoreCategories: loadScoreCategories,
+              onSaveScoreCategories: saveScoreCategories,
+              removeItem,
+              refreshCatalog: refreshCatalogData,
+              message,
+              managementTab,
+              partIssues,
+              openPartModal,
+              openExamPreview,
+              downloadCsvData,
+              onAddSet: () => setExamSetFormModal({ isOpen: true, mode: "create", set: null }),
+              onEditSet: (set) => setExamSetFormModal({ isOpen: true, mode: "edit", set }),
+              onDeleteSet: (set) => setDeleteSafetyModal({ isOpen: true, set }),
+            }}
+          />
         )}
+
+      {selected && (
+        <>
+          <ExamSetFormModal
+            isOpen={examSetFormModal.isOpen}
+            mode={examSetFormModal.mode}
+            family={selected}
+            subject={selectedSubject}
+            initialSet={examSetFormModal.set}
+            onClose={() => setExamSetFormModal({ isOpen: false, mode: "create", set: null })}
+            onSubmit={examSetFormModal.mode === "create" ? handleCreateExamSet : handleEditExamSet}
+          />
+          <ExamSetDeleteSafetyModal
+            isOpen={deleteSafetyModal.isOpen}
+            set={deleteSafetyModal.set}
+            family={selected}
+            subject={selectedSubject}
+            onClose={() => setDeleteSafetyModal({ isOpen: false, set: null })}
+            onConfirmDelete={handleDeleteExamSet}
+            onDeactivate={handleDeactivateExamSet}
+          />
+        </>
+      )}
 
       {isTgatA &&
         managementTab === "content" &&
         selectedSet.parts.length > 0 && (
           <p className="text-xs text-slate-500">
-            เปิดแถวพาร์ทด้วยปุ่ม “จัดการ” เพื่อกำหนดจำนวนข้อ เวลา รูปแบบคำตอบ
-            เฉลย และไฟล์ข้อสอบ · ทุกค่าบันทึกเป็น ข้อมูลตัวอย่าง
-            ในเบราว์เซอร์นี้
+            เปิดแถวพาร์ทด้วยปุ่ม “จัดการ” เพื่อกำหนดจำนวนข้อ รูปแบบคำตอบ
+            เฉลย และไฟล์ข้อสอบ แล้วตรวจข้อมูลก่อนบันทึกใช้กับนักเรียน
           </p>
         )}
       {isTgatA &&
-        ["access", "activity", "results", "solutions"].includes(
+        ["results", "solutions"].includes(
           managementTab,
         ) && (
           <WebBAdminDemo
+            key={`${managementTab}-${selectedSet.id}-${managementProductId || initialProductId || ""}`}
             activeScreen="exam-management"
             initialExamTab={managementTab}
-            initialProductId={initialProductId}
+            initialProductId={managementProductId || initialProductId}
+            initialSetId={selectedSet.id}
             embedded
+            hideProductSelector
             onStepChange={(tab, productId) => {
               if (productId) {
                 const part = selectedSet?.parts.find((item) =>
@@ -3097,1002 +1594,67 @@ export default function WebBExamCatalog({
           />
         )}
 
-      {partModal && (
-        <WebBModalPortal>
-          <div
-            className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/75 p-3 backdrop-blur-sm sm:p-6"
-            onMouseDown={(event) => {
-              if (event.target === event.currentTarget) setPartModal(null);
-            }}
-          >
-            <section
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="catalog-part-modal-title"
-              className={`flex ${partModal.mode === "manage" ? "h-[94vh] max-h-[94vh] w-full max-w-[96vw] xl:max-w-[1600px] 2xl:max-w-[1720px]" : "max-h-[94vh] w-full max-w-5xl"} flex-col overflow-hidden rounded-2xl bg-white shadow-2xl`}
-            >
-              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
-                <div>
-                  {partModal.mode === "manage" ? (
-                    <div>
-                      {/* <div className="flex items-center gap-2">
-                        <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-xs font-bold text-indigo-700">
-                          {selected?.name}
-                          {selectedSubject ? ` · ${selectedSubject.name}` : ""} · ชุด {selectedSet?.name}
-                          {partModal.part ? ` · ${partModal.part}` : ""}
-                        </span>
-                      </div> */}
-                      <h2
-                        id="catalog-part-modal-title"
-                        className="mt-1 text-lg font-bold text-slate-900"
-                      >
-                        คลังข้อสอบและเฉลยคำตอบ
-                      </h2>
-                      <p className="mt-0.5 text-xs text-slate-500">
-                        จัดการไฟล์ข้อสอบ เวอร์ชัน และเฉลยคำตอบที่ใช้ตรวจคะแนนก่อนเผยแพร่
-                      </p>
-                    </div>
-                  ) : (
-                    <div>
-                      <p className="text-xs font-semibold text-indigo-700">
-                        {selected?.name}
-                        {selectedSubject ? ` · ${selectedSubject.name}` : ""} · ชุด{" "}
-                        {selectedSet?.name}
-                      </p>
-                      <h2
-                        id="catalog-part-modal-title"
-                        className="mt-1 text-lg font-bold"
-                      >
-                        {partModal.mode === "add"
-                          ? "สร้างพาร์ท / วิชา"
-                          : isTgatA
-                            ? `แก้ไขชื่อพาร์ทและติวเตอร์ · ${partModal.part}`
-                            : `แก้ไข ${partModal.part}`}
-                      </h2>
-                    </div>
-                  )}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPartModal(null)}
-                  className={secondaryButton}
-                  aria-label="ปิดหน้าต่าง"
-                >
-                  <LuX aria-hidden="true" className="size-4" />
-                </button>
-              </div>
-              <div className={partModal.mode === "manage" ? "flex-1 min-h-0 overflow-hidden flex flex-col p-4 sm:p-5" : "min-h-0 overflow-y-auto p-4"}>
-                {isTgatA && partModal.mode === "manage" ? (
-                  managedPartProductId ? (
-                    <WebBAdminDemo
-                      key={managedPartProductId}
-                      activeScreen="exam-management"
-                      initialExamTab="content"
-                      initialProductId={managedPartProductId}
-                      embedded
-                      hideProductSelector
-                    />
-                  ) : (
-                    <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">
-                      พาร์ทที่เพิ่มใหม่ยังไม่มีสินค้าและไฟล์ข้อสอบใน Client
-                      จัดการชื่อได้จากปุ่มแก้ไขในตาราง
-                    </p>
-                  )
-                ) : (
-                  <form onSubmit={savePartModal} className="space-y-4">
-                    {partModal.mode !== "manage" && (
-                      <label className="block text-sm font-semibold">
-                        ชื่อพาร์ท / วิชา
-                        <WebBAdminInput
-                          autoFocus
-                          value={partModal.name}
-                          onChange={(event) =>
-                            setPartModal({
-                              ...partModal,
-                              name: event.target.value,
-                              error: undefined,
-                            })
-                          }
-                          className={`mt-2 ${inputClass}`}
-                          placeholder="เช่น พาร์ทการคิดวิเคราะห์"
-                        />
-                      </label>
-                    )}
-                    {partModal.mode === "edit" && partModal.tutorDraft && (
-                      <section className="space-y-4 rounded-xl border border-indigo-100 bg-indigo-50/40 p-4">
-                        <div>
-                          <h3 className="font-bold text-slate-900">ข้อมูลติวเตอร์ประจำรายการ</h3>
-                          <p className="mt-1 text-xs text-slate-600">แก้ไขข้อมูลติวเตอร์ของ {partModal.part} พร้อมชื่อพาร์ทในฟอร์มเดียวกัน</p>
-                        </div>
-                        {partModal.tutorDraft ? (
-                          <>
-                        <div className="grid gap-3 sm:grid-cols-2">
-                          <label className="text-sm font-semibold">
-                            ชื่อติวเตอร์
-                            <WebBAdminInput
-                              value={partModal.tutorDraft.tutor}
-                              onChange={(event) => setPartModal({
-                                ...partModal,
-                                tutorDraft: { ...partModal.tutorDraft!, tutor: event.target.value },
-                              })}
-                              className={`mt-1 ${inputClass}`}
-                              placeholder="ชื่อที่แสดงบนหน้า Client"
-                            />
-                          </label>
-                          <label className="text-sm font-semibold">
-                            วุฒิการศึกษา / มหาวิทยาลัย
-                            <WebBAdminInput
-                              value={partModal.tutorDraft.education || ""}
-                              onChange={(event) => setPartModal({
-                                ...partModal,
-                                tutorDraft: { ...partModal.tutorDraft!, education: event.target.value },
-                              })}
-                              className={`mt-1 ${inputClass}`}
-                              placeholder="เช่น ครุศาสตร์ จุฬาลงกรณ์มหาวิทยาลัย"
-                            />
-                          </label>
-                          <label className="text-sm font-semibold sm:col-span-2">
-                            รูปโปรไฟล์ติวเตอร์
-                            <div className="mt-1 flex flex-wrap items-center gap-3">
-                              {partModal.tutorDraft.image && (
-                                <Image
-                                  src={partModal.tutorDraft.image}
-                                  alt={partModal.tutorDraft.tutor || "รูปติวเตอร์"}
-                                  width={48}
-                                  height={48}
-                                  unoptimized
-                                  className="size-12 rounded-full object-cover"
-                                />
-                              )}
-                              <input
-                                type="file"
-                                accept="image/png,image/jpeg,image/webp"
-                                aria-label="เลือกรูปโปรไฟล์ติวเตอร์"
-                                className="block max-w-full text-xs text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-white file:px-3 file:py-2 file:font-semibold file:text-indigo-700"
-                                onChange={(event) => {
-                                  const file = event.target.files?.[0];
-                                  if (!file) return;
-                                  const reader = new FileReader();
-                                  reader.onload = () => {
-                                    if (typeof reader.result === "string") {
-                                      setPartModal((current) => current?.tutorDraft
-                                        ? { ...current, tutorDraft: { ...current.tutorDraft, image: reader.result as string } }
-                                        : current);
-                                    }
-                                  };
-                                  reader.readAsDataURL(file);
-                                }}
-                              />
-                            </div>
-                          </label>
-                          <label className="text-sm font-semibold sm:col-span-2">
-                            หัวข้อหลัก
-                            <WebBAdminInput
-                              value={partModal.tutorDraft.experience || ""}
-                              onChange={(event) => setPartModal({
-                                ...partModal,
-                                tutorDraft: { ...partModal.tutorDraft!, experience: event.target.value },
-                              })}
-                              className={`mt-1 ${inputClass}`}
-                              placeholder="เช่น ประสบการณ์สอน 5 ปี"
-                            />
-                          </label>
-                        </div>
-                        <div>
-                          <p className="mb-2 text-sm font-semibold">หัวข้อย่อย (3 รายการ)</p>
-                          <div className="grid gap-2 sm:grid-cols-3">
-                            {[0, 1, 2].map((index) => (
-                              <WebBAdminInput
-                                key={index}
-                                aria-label={`หัวข้อย่อยติวเตอร์ ${index + 1}`}
-                                value={partModal.tutorDraft!.bullets[index] || ""}
-                                onChange={(event) => {
-                                  const bullets = [...partModal.tutorDraft!.bullets];
-                                  bullets[index] = event.target.value;
-                                  setPartModal({
-                                    ...partModal,
-                                    tutorDraft: { ...partModal.tutorDraft!, bullets },
-                                  });
-                                }}
-                                className={inputClass}
-                                placeholder={`หัวข้อย่อย ${index + 1}`}
-                              />
-                            ))}
-                          </div>
-                        </div>
-                          </>
-                        ) : (
-                          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-slate-300 bg-white p-4">
-                            <p className="text-sm text-slate-600">
-                              รายการนี้ยังไม่มีข้อมูลติวเตอร์
-                            </p>
-                            <button
-                              type="button"
-                              onClick={() => setPartModal({
-                                ...partModal,
-                                tutorDraft: {
-                                  id: partModal.tutorId || `${selected?.id || "category"}-${selectedSubject?.id || "set"}-${partModal.part || "part"}`,
-                                  title: partModal.name || partModal.part || "",
-                                  tutor: "",
-                                  image: "",
-                                  education: "",
-                                  experience: "",
-                                  bullets: ["", "", ""],
-                                },
-                              })}
-                              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white hover:bg-indigo-700"
-                            >
-                              <LuPlus className="size-4" aria-hidden="true" />
-                              เพิ่มข้อมูลติวเตอร์
-                            </button>
-                          </div>
-                        )}
-                      </section>
-                    )}
-                    {!isTgatA && (
-                      <>
-                        <p className="rounded-lg bg-indigo-50 px-3 py-2 text-xs leading-5 text-indigo-900">
-                          ข้อมูลตัวอย่างสำหรับโครงสร้างอนาคต ตั้งค่าข้อสอบ ไฟล์
-                          และสถานะได้โดยไม่เปิดบริการฝั่งผู้เรียน
-                        </p>
-                        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                          {(
-                            [
-                              ["questionCount", "จำนวนข้อ"],
-                              ["durationMinutes", "เวลาสอบ (นาที)"],
-                              ["choiceCount", "จำนวนตัวเลือก"],
-                              ["scoreMaximum", "คะแนนเต็ม"],
-                            ] as const
-                          ).map(([key, label]) => (
-                            <label key={key} className="text-sm font-semibold">
-                              {label}
-                              {key === "choiceCount" && selected?.id === "tgat" && (
-                                <small className="mt-1 block font-normal text-slate-500">
-                                  ค่าเริ่มต้น {getTgatDefaultChoiceCount(partModal.part)} ตัวเลือก · เพิ่มได้สูงสุด 10
-                                </small>
-                              )}
-                              {key === "choiceCount" && selected?.id === "tgat" ? (
-                                <div className="mt-1">
-                                  <AdminSelect
-                                    value={
-                                      partModal.choiceCount ||
-                                      String(getTgatDefaultChoiceCount(partModal.part))
-                                    }
-                                    onChange={(value) =>
-                                      setPartModal({
-                                        ...partModal,
-                                        choiceCount: value,
-                                        error: undefined,
-                                      })
-                                    }
-                                    options={Array.from(
-                                      {
-                                        length:
-                                          11 -
-                                          getTgatDefaultChoiceCount(partModal.part),
-                                      },
-                                      (_, index) => {
-                                        const count =
-                                          getTgatDefaultChoiceCount(partModal.part) +
-                                          index;
-                                        return {
-                                          value: String(count),
-                                          label: `${count} ตัวเลือก`,
-                                        };
-                                      },
-                                    )}
-                                    ariaLabel="จำนวนตัวเลือก"
-                                  />
-                                </div>
-                              ) : (
-                                <WebBAdminInput
-                                  type="number"
-                                  min="1"
-                                  step="1"
-                                  value={partModal[key]}
-                                  onChange={(event) =>
-                                    setPartModal({
-                                      ...partModal,
-                                      [key]: event.target.value,
-                                      error: undefined,
-                                    })
-                                  }
-                                  className={`mt-1 ${inputClass}`}
-                                  placeholder="ยังไม่กำหนด"
-                                />
-                              )}
-                            </label>
-                          ))}
-                        </div>
-                        <div className="grid gap-3 sm:grid-cols-2">
-                          <label className="text-sm font-semibold">
-                            ไฟล์ข้อสอบ
-                            <WebBAdminInput
-                              value={partModal.examFileName}
-                              onChange={(event) =>
-                                setPartModal({
-                                  ...partModal,
-                                  examFileName: event.target.value,
-                                })
-                              }
-                              className={`mt-1 ${inputClass}`}
-                              placeholder="เช่น TPAT1-set-A.pdf"
-                            />
-                          </label>
-                          <label className="text-sm font-semibold">
-                            ไฟล์เฉลย
-                            <WebBAdminInput
-                              value={partModal.answerFileName}
-                              onChange={(event) =>
-                                setPartModal({
-                                  ...partModal,
-                                  answerFileName: event.target.value,
-                                })
-                              }
-                              className={`mt-1 ${inputClass}`}
-                              placeholder="เช่น TPAT1-set-A-solution.pdf"
-                            />
-                          </label>
-                        </div>
-                        <label className="block max-w-sm text-sm font-semibold">
-                          สถานะเนื้อหา
-                          <div className="mt-1">
-                            <AdminSelect
-                              value={partModal.contentStatus}
-                              onChange={(value) =>
-                                setPartModal({
-                                  ...partModal,
-                                  contentStatus:
-                                    value as PartModalState["contentStatus"],
-                                })
-                              }
-                              options={["Draft", "รอตรวจ", "เผยแพร่"].map(
-                                (value) => ({ value, label: value }),
-                              )}
-                              ariaLabel="สถานะเนื้อหา"
-                            />
-                          </div>
-                        </label>
-                        <section className="space-y-3 rounded-xl border border-slate-200 p-4">
-                          <div>
-                            <h3 className="font-bold">เฉลยรายข้อ</h3>
-                            <p className="mt-1 text-xs text-slate-500">
-                              เพิ่มคำตอบและคะแนนของแต่ละข้อ ·
-                              บันทึกเป็นข้อมูลจำลองของประเภทสอบนี้
-                            </p>
-                          </div>
-                          <div className="overflow-x-auto rounded-lg border border-slate-200">
-                            <table className="w-full min-w-[520px] text-left text-sm">
-                              <thead className="bg-slate-50 text-xs font-semibold text-slate-500">
-                                <tr>
-                                  <th className="px-3 py-2.5">ข้อ</th>
-                                  <th className="px-3 py-2.5">คำตอบ</th>
-                                  <th className="px-3 py-2.5">คะแนน</th>
-                                  {!lockTgatAnswerRows && (
-                                    <th className="px-3 py-2.5 text-right">
-                                      จัดการ
-                                    </th>
-                                  )}
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-slate-100">
-                                {partModal.answers.map((answer, index) => (
-                                  <tr key={index}>
-                                    <td className="px-3 py-2.5 font-semibold">
-                                      {index + 1}
-                                    </td>
-                                    <td className="px-3 py-2.5">
-                                      <WebBAdminInput
-                                        aria-label={`เฉลยข้อ ${index + 1}`}
-                                        value={answer.value}
-                                        onChange={(event) =>
-                                          setPartModal({
-                                            ...partModal,
-                                            answers: partModal.answers.map(
-                                              (item, itemIndex) =>
-                                                itemIndex === index
-                                                  ? {
-                                                    ...item,
-                                                    value: event.target.value,
-                                                  }
-                                                  : item,
-                                            ),
-                                            error: undefined,
-                                          })
-                                        }
-                                        className={inputClass}
-                                        placeholder="กรอกคำตอบ"
-                                      />
-                                    </td>
-                                    <td className="px-3 py-2.5">
-                                      <WebBAdminInput
-                                        aria-label={`คะแนนข้อ ${index + 1}`}
-                                        type="number"
-                                        min="0"
-                                        step="0.25"
-                                        value={answer.score}
-                                        onChange={(event) =>
-                                          setPartModal({
-                                            ...partModal,
-                                            answers: partModal.answers.map(
-                                              (item, itemIndex) =>
-                                                itemIndex === index
-                                                  ? {
-                                                    ...item,
-                                                    score: event.target.value,
-                                                  }
-                                                  : item,
-                                            ),
-                                            error: undefined,
-                                          })
-                                        }
-                                        className="w-24 rounded-xl border border-slate-200 px-3 py-2.5 text-sm"
-                                      />
-                                    </td>
-                                    {!lockTgatAnswerRows && (
-                                      <td className="px-3 py-2.5 text-right">
-                                        <button
-                                          type="button"
-                                          aria-label={`ลบเฉลยข้อ ${index + 1}`}
-                                          title={`ลบเฉลยข้อ ${index + 1}`}
-                                          onClick={() =>
-                                            setPartModal({
-                                              ...partModal,
-                                              answers: partModal.answers.filter(
-                                                (_, itemIndex) =>
-                                                  itemIndex !== index,
-                                              ),
-                                            })
-                                          }
-                                          className="inline-flex size-10 items-center justify-center rounded-xl border border-rose-200 text-rose-700 hover:bg-rose-50"
-                                        >
-                                          <LuTrash2
-                                            aria-hidden="true"
-                                            className="size-4"
-                                          />
-                                        </button>
-                                      </td>
-                                    )}
-                                  </tr>
-                                ))}
-                                {partModal.answers.length === 0 && (
-                                  <tr>
-                                    <td
-                                      colSpan={lockTgatAnswerRows ? 3 : 4}
-                                      className="px-3 py-5 text-center text-xs text-slate-500"
-                                    >
-                                      ยังไม่มีเฉลยรายข้อ
-                                    </td>
-                                  </tr>
-                                )}
-                              </tbody>
-                            </table>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setPartModal({
-                                ...partModal,
-                                answers: [
-                                  ...partModal.answers,
-                                  { value: "", score: "1" },
-                                ],
-                                error: undefined,
-                              })
-                            }
-                            className={secondaryButton}
-                          >
-                            <LuPlus
-                              aria-hidden="true"
-                              className="mr-1.5 inline size-4"
-                            />
-                            เพิ่มเฉลยรายข้อ
-                          </button>
-                        </section>
-                      </>
-                    )}
-                    {partModal.error && (
-                      <p
-                        role="alert"
-                        className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700"
-                      >
-                        {partModal.error}
-                      </p>
-                    )}
-                    <div className="flex justify-end border-t border-slate-100 pt-4">
-                      <button type="submit" className={primaryButton}>
-                        บันทึกข้อมูล
-                      </button>
-                    </div>
-                  </form>
-                )}
-              </div>
-            </section>
-          </div>
-        </WebBModalPortal>
-      )}
+      <ExamSetPartEditorModal
+        model={{
+          partModal,
+          setPartModal,
+          closePartModal,
+          markContentDirty: () => { contentDirtyRef.current = true; },
+          selected,
+          selectedSubject,
+          selectedSet,
+          isTgatA,
+          managedPartProductId,
+          savePartModal,
+          lockTgatAnswerRows,
+        }}
+      />
 
-      <hr className="text-red-500" />
+      {isSetPage && <hr className="text-red-500" />}
 
-      {offerModal && (
-        <WebBModalPortal>
-          <div
-            className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/75 p-3 backdrop-blur-sm sm:p-6"
-            onMouseDown={(event) => {
-              if (event.target === event.currentTarget) setOfferModal(null);
-            }}
-          >
-            <section
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="catalog-offer-modal-title"
-              className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl"
-            >
-              <div className="flex items-start justify-between gap-4">
-                <div>
-                  <p className="text-xs font-bold text-indigo-700">
-                    {selected?.name}
-                    {selectedSubject ? ` · ${selectedSubject.name}` : ""} · ชุด{" "}
-                    {selectedSet?.name} · แพ็กเกต
-                  </p>
-                  <h2
-                    id="catalog-offer-modal-title"
-                    className="mt-1 text-xl font-extrabold"
-                  >
-                    {offerModal.id ? "แก้ไขแพ็กเกต" : "สร้างแพ็กเกต"}
-                  </h2>
-                  <p className="mt-1 text-sm text-slate-500">
-                    กำหนดชื่อ เนื้อหา ราคาสินค้าจริง และยอดเรียกเก็บ
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setOfferModal(null)}
-                  className={secondaryButton}
-                  aria-label="ปิดหน้าต่าง"
-                >
-                  <LuX aria-hidden="true" className="size-4" />
-                </button>
-              </div>
-              <form onSubmit={saveOfferModal} className="mt-5 space-y-4">
-                <label className="block text-sm font-semibold">
-                  ชื่อสินค้า / แพ็กเกต
-                  <WebBAdminInput
-                    autoFocus
-                    value={offerModal.name}
-                    onChange={(event) =>
-                      setOfferModal({
-                        ...offerModal,
-                        name: event.target.value,
-                        error: undefined,
-                      })
-                    }
-                    placeholder={
-                      selected?.id === "tgat"
-                        ? "เช่น Full TGAT หรือ TGAT2 + TGAT3"
-                        : "เช่น แพ็กเกตครบทุกพาร์ท"
-                    }
-                    className={`mt-1.5 ${inputClass}`}
-                  />
-                </label>
-                <fieldset>
-                  <legend className="text-sm font-semibold">
-                    เนื้อหาที่รวมในแพ็กเกต
-                  </legend>
-                  <p className="mt-1 text-xs text-slate-500">
-                    เลือกพาร์ทหรือวิชาที่ผู้เรียนจะได้รับ
-                  </p>
-                  <div className="mt-2 grid gap-2 sm:grid-cols-2">
-                    {selectedSet?.parts.map((part) => (
-                      <label
-                        key={part}
-                        className="flex items-start gap-2 rounded-xl border border-slate-200 p-3 text-sm"
-                      >
-                        <WebBAdminInput
-                          type="checkbox"
-                          checked={offerModal.parts.includes(part)}
-                          onChange={() =>
-                            setOfferModal({
-                              ...offerModal,
-                              parts: offerModal.parts.includes(part)
-                                ? offerModal.parts.filter((item) => item !== part)
-                                : [...offerModal.parts, part],
-                            })
-                          }
-                          className="mt-0.5"
-                        />
-                        <span>{part}</span>
-                      </label>
-                    ))}
-                  </div>
-                  {selectedSet?.parts.length === 0 && (
-                    <p className="mt-2 text-xs text-amber-800">
-                      เพิ่มพาร์ท / วิชาในเมนูข้อสอบและเฉลยก่อน
-                      แล้วกลับมาเลือกเนื้อหาได้
-                    </p>
-                  )}
-                </fieldset>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <label className="block text-sm font-semibold">
-                    ราคาสินค้าจริง (บาท)
-                    <WebBAdminInput
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={offerModal.price}
-                      onChange={(event) =>
-                        setOfferModal({
-                          ...offerModal,
-                          price: event.target.value,
-                          error: undefined,
-                        })
-                      }
-                      className={`mt-1.5 ${inputClass}`}
-                    />
-                  </label>
-                  <label className="block text-sm font-semibold">
-                    ยอดเรียกเก็บรวม Payso (บาท)
-                    <WebBAdminInput
-                      type="number"
-                      min="0"
-                      step="1"
-                      value={offerModal.payPrice}
-                      onChange={(event) =>
-                        setOfferModal({
-                          ...offerModal,
-                          payPrice: event.target.value,
-                          error: undefined,
-                        })
-                      }
-                      className={`mt-1.5 ${inputClass}`}
-                    />
-                  </label>
-                </div>
-                <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
-                  ยอดเรียกเก็บตั้งแยกจากราคาสินค้าได้ · ค่าบริการ PromptPay QR และ
-                  VAT ของ Payso แสดงแยกตามรายงาน
-                </p>
-                <label className="block max-w-sm text-sm font-semibold">
-                  สถานะขาย
-                  <div className="mt-1.5">
-                    <AdminSelect
-                      value={offerModal.status}
-                      onChange={(value) =>
-                        setOfferModal({
-                          ...offerModal,
-                          status: value as CatalogStatus,
-                        })
-                      }
-                      options={[
-                        { value: "draft", label: "ยังไม่เปิดขาย" },
-                        { value: "open", label: "เปิดขาย" },
-                      ]}
-                      ariaLabel="สถานะขาย"
-                    />
-                  </div>
-                </label>
-                {offerModal.error && (
-                  <p
-                    role="alert"
-                    className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700"
-                  >
-                    {offerModal.error}
-                  </p>
-                )}
-                <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
-                  <button
-                    type="button"
-                    onClick={() => setOfferModal(null)}
-                    className={secondaryButton}
-                  >
-                    ยกเลิก
-                  </button>
-                  <button type="submit" className={primaryButton}>
-                    บันทึกแพ็กเกต
-                  </button>
-                </div>
-              </form>
-            </section>
-          </div>
-        </WebBModalPortal>
-      )}
+      {examPreviewProductId && examPreviewSet && portalTarget && (() => {
+        const examProduct = WEBB_PRODUCTS.find((product) => product.id === examPreviewProductId) || {
+          id: examPreviewProductId,
+          name: examPreviewProductId.toUpperCase(),
+          parts: "",
+          description: "",
+          price: 0,
+          color: "#211d4f",
+        };
+        return createPortal(
+          <div className="wb-exam-preview-shell fixed inset-0 z-[10000] h-[100dvh] w-screen overflow-y-auto bg-white" role="dialog" aria-modal="true" aria-label={`Preview ข้อสอบ ${examProduct.name}`}>
+            <div className="sticky top-0 z-[10002] flex shrink-0 items-center justify-between border-b border-indigo-950 bg-[#211d4f] px-4 py-2.5 text-white shadow-md">
 
-      {!isSetPage && (
-        <section
-          aria-label="ตัวอย่างรูปแบบการเลือกข้อสอบ"
-          className="space-y-3"
-        >
-          <div>
-            <h2 className="text-lg font-extrabold">
-              ภาพจำลองเส้นทางและเมนูหลังบ้าน
-            </h2>
-          </div>
-          <div className="grid gap-4 lg:grid-cols-2">
-            {(() => {
-              const preview = {
-                src: "/images/webb/exam-flow-both-types.webp",
-                alt: "ตัวอย่างเส้นทางเลือกข้อสอบของนักเรียน A เปรียบเทียบ TGAT แบบประเภทสอบ ชุด พาร์ทและแพ็กเกต กับ TPAT แบบประเภทสอบ วิชาย่อย ชุดและแพ็กเกต",
-                width: 1600,
-                height: 1000,
-              };
-              return (
-                <button
-                  type="button"
-                  onClick={() => setImagePreview(preview)}
-                  aria-label={`ขยายภาพ: ${preview.alt}`}
-                  title="กดเพื่อดูภาพขนาดใหญ่"
-                  className="block w-full cursor-zoom-in rounded-2xl text-left focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-300"
-                >
-                  <Image
-                    {...preview}
-                    sizes="100vw"
-                    className="h-auto w-full rounded-2xl border border-slate-200 shadow-sm transition-shadow hover:shadow-lg"
-                  />
-                </button>
-              );
-            })()}
-          </div>
-          <div className="space-y-8 pt-3">
-            {managementImageGroups.map((group) => (
-              <section
-                key={group.id}
-                aria-label={`ตัวอย่างเมนู ${group.title}`}
-                className="space-y-3"
+              <button
+                type="button"
+                onClick={() => setExamPreviewProductId(null)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-white/15 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-white/25 transition-colors cursor-pointer"
               >
-                <div>
-                  <h3 className="text-lg font-extrabold">
-                    ตัวอย่างหน้าที่ของแต่ละเมนู · {group.title}
-                  </h3>
-                  <p className="mt-1 text-sm text-slate-500">
-                    แต่ละภาพอธิบายว่างานนี้ใช้ทำอะไร ·
-                    ข้อมูลนักเรียนและสถานะเป็นข้อมูลจำลองสำหรับนำเสนอ ·
-                    กดภาพเพื่อดูรายละเอียด
-                  </p>
-                </div>
-                <div className="grid gap-4 lg:grid-cols-2">
-                  {group.examples.map(([id, label, purpose, sample]) => {
-                    const preview = {
-                      src: `/images/webb/exam-menu-${group.id}-${id}.webp`,
-                      alt: `${group.title} · ${label} ใช้สำหรับ${purpose} ตัวอย่าง: ${sample}`,
-                      width: 1600,
-                      height: 1000,
-                    };
-                    return (
-                      <figure key={id} className="space-y-2">
-                        <button
-                          type="button"
-                          onClick={() => setImagePreview(preview)}
-                          aria-label={`ขยายภาพ: ${preview.alt}`}
-                          title="กดเพื่อดูภาพขนาดใหญ่"
-                          className="block w-full cursor-zoom-in rounded-2xl text-left focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-indigo-300"
-                        >
-                          <Image
-                            {...preview}
-                            sizes="(max-width: 1024px) 100vw, 50vw"
-                            className="h-auto w-full rounded-2xl border border-slate-200 shadow-sm transition-shadow hover:shadow-lg"
-                          />
-                        </button>
-                        <figcaption>
-                          <b className="text-sm">{label}</b>
-                          <p className="mt-0.5 text-xs leading-5 text-slate-500">
-                            {purpose} · ตัวอย่างภาพ: {sample} ·
-                            ข้อมูลประกอบเพื่อการนำเสนอ
-                          </p>
-                        </figcaption>
-                      </figure>
-                    );
-                  })}
-                </div>
-              </section>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {examPreviewProductId && portalTarget && (() => {
-        const examProduct = WEBB_PRODUCTS.find((product) => product.id === examPreviewProductId);
-        return examProduct ? createPortal(
-          <div className="fixed inset-0 z-[10000] h-[100dvh] w-screen overflow-y-auto bg-white" role="dialog" aria-modal="true" aria-label={`Preview ข้อสอบ ${examProduct.name}`}>
+                กลับหน้ารายการ
+              </button>
+            </div>
             <WebBExam
-              key={`preview-${examPreviewProductId}`}
+              key={`preview-${examPreviewSet?.id}`}
               product={examProduct}
-              examSet={examPreviewSetName}
+              examSet={examPreviewSet?.name}
               previewMode
-              previewAnswerKey={examPreviewSettings?.answers || []}
-              previewScoreMaximum={examPreviewSettings?.scoreMaximum}
+              previewKind={examPreviewSet?.kind}
+              previewExamSetId={examPreviewSet?.id}
               onPreviewExit={() => setExamPreviewProductId(null)}
             />
           </div>,
           portalTarget,
-        ) : null;
+        );
       })()}
 
-      {imagePreview &&
-        portalTarget &&
-        createPortal(
-          <div
-            className="fixed inset-0 z-[9999] h-screen w-screen overflow-hidden bg-slate-950/95 [height:100dvh]"
-            onMouseDown={(event) => {
-              if (event.target === event.currentTarget) setImagePreview(null);
-            }}
-          >
-            <section
-              role="dialog"
-              aria-modal="true"
-              aria-label="ภาพตัวอย่างขนาดเต็มจอ"
-              className="relative h-full w-full"
-            >
-              <button
-                type="button"
-                autoFocus
-                onClick={() => setImagePreview(null)}
-                aria-label="ปิดภาพขนาดใหญ่"
-                title="ปิดภาพ"
-                className="absolute right-3 top-3 z-10 inline-flex items-center gap-2 rounded-xl border border-white/30 bg-slate-950/75 px-4 py-2.5 text-sm font-semibold text-white shadow-lg backdrop-blur hover:bg-slate-800 sm:right-5 sm:top-5"
-              >
-                ปิด <LuX aria-hidden="true" className="size-4" />
-              </button>
-              <Image
-                src={imagePreview.src}
-                alt={imagePreview.alt}
-                fill
-                sizes="100vw"
-                quality={100}
-                priority
-                className="object-contain p-1 sm:p-3"
-              />
-            </section>
-          </div>,
-          portalTarget,
-        )}
-
-      {familyContentDraft && (
-        <WebBModalPortal>
-          <div
-            className="fixed inset-0 z-[10000] flex items-center justify-center bg-slate-950/70 p-3 backdrop-blur-sm sm:p-6"
-            onMouseDown={(event) => {
-              if (event.target === event.currentTarget) setFamilyContentDraft(null);
-            }}
-          >
-            <section
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="family-content-title"
-              className="max-h-[94vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white shadow-2xl"
-            >
-              <header className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
-                <div>
-                  <h2 id="family-content-title" className="text-lg font-bold text-slate-900">
-                    แก้ไขข้อมูลหน้าบ้าน · {familyContentDraft.name}
-                  </h2>
-                  <p className="mt-1 text-xs text-slate-500">
-                    ข้อมูลตัวอย่างจะบันทึกในเบราว์เซอร์นี้และแสดงบนหน้าบ้าน
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setFamilyContentDraft(null)}
-                  aria-label="ปิดหน้าต่างแก้ไข"
-                  title="ปิดหน้าต่าง"
-                  className="inline-flex rounded-lg p-2 text-slate-500 hover:bg-slate-100"
-                >
-                  <LuX aria-hidden="true" className="size-4" />
-                </button>
-              </header>
-              <form onSubmit={saveFamilyContent} className="space-y-4 p-5">
-                <label className="block text-sm font-semibold text-slate-700">
-                  ชื่อหมวดวิชา
-                  <WebBAdminInput
-                    autoFocus
-                    value={familyContentDraft.name}
-                    onChange={(event) =>
-                      setFamilyContentDraft({
-                        ...familyContentDraft,
-                        name: event.target.value,
-                        error: undefined,
-                      })
-                    }
-                    className={`mt-1.5 ${inputClass}`}
-                    placeholder="เช่น TGAT"
-                  />
-                </label>
-                <label className="block text-sm font-semibold text-slate-700">
-                  คำอธิบายสั้นบนการ์ดหน้าบ้าน
-                  <WebBAdminInput
-                    value={familyContentDraft.homeSubtitle}
-                    onChange={(event) =>
-                      setFamilyContentDraft({
-                        ...familyContentDraft,
-                        homeSubtitle: event.target.value,
-                      })
-                    }
-                    className={`mt-1.5 ${inputClass}`}
-                    placeholder="เช่น ความถนัดทั่วไป"
-                  />
-                </label>
-                <div className="grid gap-4 sm:grid-cols-[1.2fr_.8fr]">
-                  <label className="block text-sm font-semibold text-slate-700">
-                    รูปปกหมวดวิชา
-                    <input
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      aria-label={`เลือกรูปปก ${familyContentDraft.name}`}
-                      className="mt-1.5 block w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-normal text-slate-600 file:mr-3 file:rounded-lg file:border-0 file:bg-indigo-50 file:px-3 file:py-2 file:font-semibold file:text-indigo-700"
-                      onChange={async (event) => {
-                        const file = event.currentTarget.files?.[0];
-                        if (!file) return;
-                        try {
-                          const homeCoverImage = await compressCoverImage(file);
-                          setFamilyContentDraft((current) =>
-                            current
-                              ? { ...current, homeCoverImage, error: undefined }
-                              : current,
-                          );
-                        } catch (error) {
-                          setFamilyContentDraft((current) =>
-                            current
-                              ? {
-                                  ...current,
-                                  error:
-                                    error instanceof Error
-                                      ? error.message
-                                      : "อ่านไฟล์รูปภาพไม่สำเร็จ",
-                                }
-                              : current,
-                          );
-                        }
-                      }}
-                    />
-                    <span className="mt-1 block text-xs font-normal text-slate-500">
-                      PNG, JPG หรือ WebP · ไม่เกิน 8 MB
-                    </span>
-                  </label>
-                  <Image
-                    src={familyContentDraft.homeCoverImage || WEBB_MOCK_IMAGE}
-                    alt={`ตัวอย่างรูปปก ${familyContentDraft.name}`}
-                    width={640}
-                    height={360}
-                    unoptimized
-                    className="h-28 w-full rounded-xl border border-slate-200 object-cover"
-                  />
-                </div>
-                <label className="block text-sm font-semibold text-slate-700">
-                  รายละเอียดหน้าแนะนำวิชา
-                  <textarea
-                    value={familyContentDraft.detailDescription}
-                    onChange={(event) =>
-                      setFamilyContentDraft({
-                        ...familyContentDraft,
-                        detailDescription: event.target.value,
-                      })
-                    }
-                    rows={5}
-                    className={`mt-1.5 ${inputClass}`}
-                    placeholder="กรอกรายละเอียดที่จะแสดงเมื่อผู้เรียนกดดูรายละเอียด"
-                  />
-                </label>
-                {familyContentDraft.error && (
-                  <p role="alert" className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">
-                    {familyContentDraft.error}
-                  </p>
-                )}
-                <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
-                  <button
-                    type="button"
-                    onClick={() => setFamilyContentDraft(null)}
-                    className={secondaryButton}
-                  >
-                    ยกเลิก
-                  </button>
-                  <button type="submit" className={primaryButton}>
-                    บันทึกข้อมูล
-                  </button>
-                </div>
-              </form>
-            </section>
-          </div>
-        </WebBModalPortal>
-      )}
+      <WebBFamilyContentModal
+        model={{
+          familyContentDraft,
+          setFamilyContentDraft,
+          saveFamilyContent,
+          familyContentSaving,
+        }}
+      />
     </main>
   );
 }

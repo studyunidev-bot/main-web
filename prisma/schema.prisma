@@ -102,6 +102,11 @@ model User {
   updatedSettings       SystemSetting[]  @relation("UpdatedSystemSettings")
   processedForfeitRequests ForfeitRequest[] @relation("ProcessedForfeitRequests")
   createdImportPreviews ImportPreview[] @relation("CreatedImportPreviews")
+  webbAdminMemberships WebbAdminMembership[]
+  webbPreviewRounds WebbPreviewRound[]
+  webbReviewRecords   WebbReviewRecord[] @relation("WebbReviewReviewer")
+  webbUpdatedSettings WebbSystemSetting[] @relation("WebbSettingUpdater")
+  webbSessionRevocations WebbAdminSessionRevocation[] @relation("WebbAdminSessionRevoker")
 }
 
 model Student {
@@ -395,4 +400,958 @@ model RateLimitBucket {
 
   @@unique([siteId, bucketKey])
   @@index([windowEndsAt])
+}
+
+// ==========================================
+// Webb (Online Mock Exam Web B) Data Models
+// ==========================================
+
+enum WebbOrderStatus {
+  PENDING
+  PAID
+  EXPIRED
+  FAILED
+  REFUNDED
+  CANCELLED
+
+  @@map("webb_order_status")
+}
+
+enum WebbExamStatus {
+  available
+  started
+  submitted
+  interrupted
+
+  @@map("webb_exam_status")
+}
+
+enum WebbExamVersionStatus {
+  DRAFT
+  IN_REVIEW
+  PUBLISHED
+  RETIRED
+
+  @@map("webb_exam_version_status")
+}
+
+enum WebbSolutionStatus {
+  DRAFT
+  RELEASED
+  RETIRED
+
+  @@map("webb_solution_status")
+}
+
+enum WebbStudentRequestType {
+  RETRY
+  REFUND
+  REVOKE
+
+  @@map("webb_student_request_type")
+}
+
+enum WebbStudentRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+
+  @@map("webb_student_request_status")
+}
+
+enum WebbExamContentMode {
+  PDF
+  STRUCTURED
+
+  @@map("webb_exam_content_mode")
+}
+
+enum WebbOfferStatus {
+  DRAFT
+  ACTIVE
+  INACTIVE
+  RETIRED
+
+  @@map("webb_offer_status")
+}
+
+enum WebbVersionBindingStatus {
+  KNOWN
+  LEGACY_UNKNOWN @map("legacy-unknown")
+
+  @@map("webb_version_binding_status")
+}
+
+enum WebbCatalogVisibility {
+  DRAFT
+  COMING_SOON
+  AVAILABLE
+  HIDDEN
+  RETIRED
+
+  @@map("webb_catalog_visibility")
+}
+
+model WebbAdminRole {
+  id          String                  @id @default(uuid())
+  key         String                  @unique
+  name        String
+  permissions Json
+  isActive    Boolean                 @default(true)
+  memberships WebbAdminMembership[]
+  createdAt   DateTime                @default(now())
+  updatedAt   DateTime                @updatedAt
+
+  @@map("webb_admin_roles")
+}
+
+model WebbAdminMembership {
+  id        String        @id @default(uuid())
+  userId    String
+  user      User          @relation(fields: [userId], references: [id], onDelete: Restrict)
+  roleId    String
+  role      WebbAdminRole @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  isActive  Boolean       @default(true)
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  @@unique([userId, roleId])
+  @@index([roleId, isActive])
+  @@map("webb_admin_memberships")
+}
+
+model WebbProduct {
+  id          String        @id @default(uuid())
+  code        String        @unique
+  name        String
+  description String?
+  isActive    Boolean       @default(true)
+  isPublished Boolean       @default(false)
+  isOnSale    Boolean       @default(false)
+  isTrial     Boolean       @default(false)
+  offers      WebbOffer[]
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@map("webb_products")
+}
+
+model WebbExamFamily {
+  id          String                @id @default(uuid())
+  code        String                @unique
+  name        String
+  description String?
+  homeSubtitle String?
+  homeCoverImage String?             @db.Text
+  position    Int                   @default(0)
+  visibility  WebbCatalogVisibility @default(DRAFT)
+  groups      WebbSubjectGroup[]
+  subjects    WebbSubject[]
+  directExamSets WebbExamSet[]
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+
+  @@map("webb_exam_families")
+}
+
+model WebbSubjectGroup {
+  id          String                @id @default(uuid())
+  familyId    String
+  family      WebbExamFamily        @relation(fields: [familyId], references: [id], onDelete: Restrict)
+  code        String
+  name        String
+  description String?
+  position    Int                   @default(0)
+  visibility  WebbCatalogVisibility @default(DRAFT)
+  subjects    WebbSubject[]
+  createdAt   DateTime              @default(now())
+  updatedAt   DateTime              @updatedAt
+
+  @@unique([familyId, code])
+  @@unique([familyId, id])
+  @@index([familyId, position])
+  @@map("webb_subject_groups")
+}
+
+model WebbSubject {
+  id             String                @id @default(uuid())
+  familyId       String
+  family         WebbExamFamily        @relation(fields: [familyId], references: [id], onDelete: Restrict)
+  subjectGroupId String?
+  subjectGroup   WebbSubjectGroup?     @relation(fields: [familyId, subjectGroupId], references: [familyId, id], onDelete: Restrict)
+  code           String
+  name           String
+  description    String?
+  position       Int                   @default(0)
+  visibility     WebbCatalogVisibility @default(DRAFT)
+  examSets       WebbExamSet[]
+  createdAt      DateTime              @default(now())
+  updatedAt      DateTime              @updatedAt
+
+  @@unique([familyId, code])
+  @@unique([familyId, id])
+  @@index([familyId, subjectGroupId, position])
+  @@map("webb_subjects")
+}
+
+model WebbExamSet {
+  id        String            @id @default(uuid())
+  code      String
+  name      String
+  familyId  String?
+  family    WebbExamFamily? @relation(fields: [familyId], references: [id], onDelete: Restrict)
+  subjectId String?
+  subject   WebbSubject? @relation(fields: [subjectId], references: [id], onDelete: Restrict)
+  position  Int               @default(0)
+  durationMinutes Int?
+  legacyVersionLabel String?
+  isActive  Boolean           @default(true)
+  offers    WebbOfferSet[]
+  versions  WebbExamVersion[]
+  parts     WebbExamPart[]
+  orderItems WebbOrderItem[]
+  purchases WebbPurchase[]
+  createdAt DateTime          @default(now())
+  updatedAt DateTime          @updatedAt
+
+  @@unique([code, name])
+  @@index([subjectId])
+  @@index([familyId, position])
+  @@map("webb_exam_sets")
+}
+
+model WebbOffer {
+  id          String           @id @default(uuid())
+  productId   String
+  product     WebbProduct      @relation(fields: [productId], references: [id], onDelete: Restrict)
+  code        String           @unique
+  name        String
+  description String?
+  price       Decimal          @db.Decimal(10, 2)
+  payPrice    Decimal?         @db.Decimal(10, 2)
+  currencyCode String?         @db.VarChar(3)
+  taxTreatment String?
+  status      WebbOfferStatus  @default(DRAFT)
+  requiredParts Json
+  examSets    WebbOfferSet[]
+  orderItems  WebbOrderItem[]
+  purchases   WebbPurchase[]
+  orderBundles WebbOrderBundle[]
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  @@index([productId, status])
+  @@map("webb_offers")
+}
+
+model WebbOfferSet {
+  offerId             String
+  offer               WebbOffer  @relation(fields: [offerId], references: [id], onDelete: Restrict)
+  examSetId           String
+  examSet             WebbExamSet @relation(fields: [examSetId], references: [id], onDelete: Restrict)
+  examVersionId       String?
+  examVersion         WebbExamVersion? @relation(fields: [examVersionId], references: [id], onDelete: Restrict)
+  versionBindingStatus WebbVersionBindingStatus @default(LEGACY_UNKNOWN)
+  position            Int        @default(0)
+  createdAt           DateTime   @default(now())
+
+  @@id([offerId, examSetId])
+  @@index([examSetId, position])
+  @@map("webb_offer_sets")
+}
+
+model WebbExamVersion {
+  id                 String                  @id @default(uuid())
+  examSetId          String
+  examSet            WebbExamSet             @relation(fields: [examSetId], references: [id], onDelete: Restrict)
+  parentVersionId    String?
+  parentVersion      WebbExamVersion?        @relation("WebbExamVersionRevision", fields: [parentVersionId], references: [id], onDelete: Restrict)
+  revisions          WebbExamVersion[]        @relation("WebbExamVersionRevision")
+  revision           Int
+  status             WebbExamVersionStatus   @default(DRAFT)
+  manifest           Json
+  manifestHash       String
+  contentHash        String
+  contentAuthorIds   String[]                @default([])
+  answerKeyRevisionId String? @unique
+  publishedAnswerKeyRevision WebbAnswerKeyRevision? @relation("WebbPublishedAnswerKeyRevision", fields: [answerKeyRevisionId], references: [id], onDelete: Restrict)
+  scoringRevisionId  String? @unique
+  publishedScoringRevision WebbScoringRevision? @relation("WebbPublishedScoringRevision", fields: [scoringRevisionId], references: [id], onDelete: Restrict)
+  canonicalization   String                  @default("RFC8785-v1")
+  publishedAt        DateTime?
+  durationMinutesSnapshot Int?
+  artifacts          WebbExamVersionArtifact[]
+  solutions          WebbExamSolution[]
+  questions          WebbExamQuestion[]
+  parts              WebbExamVersionPart[]
+  answerKeyRevisions WebbAnswerKeyRevision[]
+  scoringRevisions   WebbScoringRevision[]
+  reviews            WebbReviewRecord[]
+  purchases          WebbPurchase[]
+  attempts           WebbAttempt[]
+  results            WebbExamResult[]
+  scoreRegrades      WebbResultRegrade[]
+  trialAttempts      WebbTrialAttempt[]
+  trialResults       WebbTrialResult[]
+  previewRounds      WebbPreviewRound[]
+  orderItems         WebbOrderItem[]
+  offerSets          WebbOfferSet[]
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @updatedAt
+
+  @@unique([examSetId, revision])
+  @@index([examSetId, status])
+  @@index([parentVersionId])
+  @@map("webb_exam_versions")
+}
+
+model WebbExamQuestion {
+  id            String         @id @default(uuid())
+  examVersionId String
+  examVersion   WebbExamVersion @relation(fields: [examVersionId], references: [id], onDelete: Restrict)
+  partId        String
+  versionPartId String?
+  versionPart   WebbExamVersionPart? @relation(fields: [versionPartId], references: [id], onDelete: Restrict)
+  questionKey   String
+  revision      Int
+  content       Json
+  createdAt     DateTime       @default(now())
+
+  @@unique([examVersionId, questionKey])
+  @@index([examVersionId, partId])
+  @@map("webb_exam_questions")
+}
+
+model WebbExamVersionArtifact {
+  id            String          @id @default(uuid())
+  examVersionId String
+  examVersion   WebbExamVersion @relation(fields: [examVersionId], references: [id], onDelete: Restrict)
+  artifactId    String
+  partId        String?
+  versionPartId String?
+  versionPart   WebbExamVersionPart? @relation(fields: [versionPartId], references: [id], onDelete: Restrict)
+  objectKey     String
+  objectVersion String
+  sha256        String
+  byteLength    BigInt
+  mediaType     String
+  retirements   WebbArtifactRetirement[]
+  createdAt     DateTime        @default(now())
+
+  @@unique([examVersionId, artifactId])
+  @@index([sha256])
+  @@map("webb_exam_version_artifacts")
+}
+
+model WebbArtifactRetirement {
+  id            String @id @default(uuid())
+  examVersionId String
+  artifactId    String
+  artifact      WebbExamVersionArtifact @relation(fields: [examVersionId, artifactId], references: [examVersionId, artifactId], onDelete: Restrict)
+  actorId       String
+  reason        String
+  retiredAt     DateTime @default(now())
+
+  @@unique([examVersionId, artifactId])
+  @@index([retiredAt])
+  @@map("webb_artifact_retirements")
+}
+
+model WebbExamSolution {
+  id                 String             @id @default(uuid())
+  examVersionId      String
+  examVersion        WebbExamVersion    @relation(fields: [examVersionId], references: [id], onDelete: Restrict)
+  manifestHash       String
+  scopeKey           String
+  partId             String?
+  content            Json
+  contentHash        String
+  status             WebbSolutionStatus @default(DRAFT)
+  createdById        String
+  releasedById       String?
+  releasedAt         DateTime?
+  retiredAt          DateTime?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  @@unique([examVersionId, scopeKey])
+  @@index([examVersionId, status])
+  @@map("webb_exam_solutions")
+}
+
+model WebbExamPart {
+  id        String                 @id @default(uuid())
+  examSetId String
+  examSet   WebbExamSet            @relation(fields: [examSetId], references: [id], onDelete: Restrict)
+  code      String
+  title     String
+  position  Int
+  versions  WebbExamVersionPart[]
+  createdAt DateTime               @default(now())
+  updatedAt DateTime               @updatedAt
+
+  @@unique([examSetId, code])
+  @@unique([examSetId, position])
+  @@index([examSetId])
+  @@map("webb_exam_parts")
+}
+
+model WebbExamVersionPart {
+  id             String                    @id @default(uuid())
+  examVersionId  String
+  examVersion    WebbExamVersion           @relation(fields: [examVersionId], references: [id], onDelete: Restrict)
+  partId         String
+  part           WebbExamPart              @relation(fields: [partId], references: [id], onDelete: Restrict)
+  partCodeSnapshot String
+  titleSnapshot  String
+  position       Int
+  contentMode    WebbExamContentMode
+  metadataSnapshot Json?
+  questions      WebbExamQuestion[]
+  answerSlots    WebbExamAnswerSlot[]
+  artifacts      WebbExamVersionArtifact[]
+  createdAt      DateTime                  @default(now())
+
+  @@unique([examVersionId, partId])
+  @@unique([examVersionId, position])
+  @@unique([examVersionId, id])
+  @@index([partId])
+  @@map("webb_exam_version_parts")
+}
+
+/// Explicit admin-authored response positions for a PDF Part. Never inferred from the PDF.
+model WebbExamAnswerSlot {
+  id            String              @id @default(uuid())
+  examVersionId String
+  partId        String
+  slotKey       String
+  ordinal       Int
+  responseType  String
+  versionPart   WebbExamVersionPart @relation(fields: [examVersionId, partId], references: [examVersionId, partId], onDelete: Restrict)
+  createdAt     DateTime            @default(now())
+
+  @@unique([examVersionId, slotKey])
+  @@unique([examVersionId, partId, ordinal])
+  @@unique([examVersionId, id])
+  @@index([examVersionId, partId])
+  @@map("webb_exam_answer_slots")
+}
+
+model WebbAnswerKeyRevision {
+  id            String          @id @default(uuid())
+  examVersionId String
+  examVersion   WebbExamVersion @relation(fields: [examVersionId], references: [id], onDelete: Restrict)
+  revision      Int
+  answerKey     Json
+  contentHash   String
+  attempts      WebbAttempt[]
+  results       WebbExamResult[]
+  trialAttempts WebbTrialAttempt[]
+  publishedForVersion WebbExamVersion? @relation("WebbPublishedAnswerKeyRevision")
+  createdAt     DateTime        @default(now())
+
+  @@unique([examVersionId, revision])
+  @@unique([examVersionId, id])
+  @@map("webb_answer_key_revisions")
+}
+
+model WebbScoringRevision {
+  id            String          @id @default(uuid())
+  examVersionId String
+  examVersion   WebbExamVersion @relation(fields: [examVersionId], references: [id], onDelete: Restrict)
+  revision      Int
+  rules         Json
+  dynamicRules  Json?
+  contentHash   String
+  attempts      WebbAttempt[]
+  results       WebbExamResult[]
+  trialAttempts WebbTrialAttempt[]
+  publishedForVersion WebbExamVersion? @relation("WebbPublishedScoringRevision")
+  createdAt     DateTime        @default(now())
+
+  @@unique([examVersionId, revision])
+  @@unique([examVersionId, id])
+  @@map("webb_scoring_revisions")
+}
+
+model WebbReviewRecord {
+  id            String          @id @default(uuid())
+  examVersionId String
+  examVersion   WebbExamVersion @relation(fields: [examVersionId], references: [id], onDelete: Restrict)
+  reviewerId    String
+  reviewer      User            @relation("WebbReviewReviewer", fields: [reviewerId], references: [id], onDelete: Restrict)
+  decision      String
+  evidence      Json
+  createdAt     DateTime        @default(now())
+
+  @@index([examVersionId, createdAt])
+  @@map("webb_review_records")
+}
+
+model WebbStudentProfile {
+  id          String         @id @default(uuid())
+  userId      String?        @unique
+  citizenId   String?
+  firstName   String
+  lastName    String
+  displayName String?
+  email       String
+  phone       String?
+  province    String?
+  school      String?
+  education   String?
+  avatar      String?
+  status      String         @default("ปกติ")
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  orders      WebbOrder[]
+  purchases   WebbPurchase[]
+  account     WebbStudentAccount?
+  requests    WebbStudentRequest[]
+  trialAttempts WebbTrialAttempt[]
+
+  @@index([email])
+  @@index([citizenId])
+  @@map("webb_student_profiles")
+}
+
+model WebbStudentAccount {
+  id             String             @id @default(uuid())
+  studentId      String             @unique
+  student        WebbStudentProfile @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  passwordReset WebbStudentPasswordReset?
+  username       String             @unique
+  emailNormalized String            @unique
+  passwordHash   String
+  isActive       Boolean            @default(true)
+  lastLoginAt    DateTime?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  @@map("webb_student_accounts")
+}
+
+model WebbStudentPasswordReset {
+  id             String             @id @default(uuid())
+  accountId      String             @unique
+  account        WebbStudentAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  otpHash        String
+  expiresAt      DateTime
+  resendAfter    DateTime
+  verifiedAt     DateTime?
+  attempts       Int                @default(0)
+  createdAt      DateTime           @default(now())
+
+  @@index([expiresAt])
+  @@map("webb_student_password_resets")
+}
+
+model WebbAuthRateLimitBucket {
+  bucketKey    String   @id
+  hits         Int
+  windowEndsAt DateTime @db.Timestamptz(3)
+
+  @@index([windowEndsAt])
+  @@map("webb_auth_rate_limit_buckets")
+}
+
+model WebbOrder {
+  id          String          @id @default(uuid())
+  orderRef    String          @unique // e.g. DO-2570-0001
+  studentId   String
+  student     WebbStudentProfile @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  baseAmount  Float
+  chargedAmount Float
+  paymentMethod String        @default("PromptPay QR")
+  status      WebbOrderStatus @default(PENDING)
+  paidAt      DateTime?
+  day         String          // YYYY-MM-DD
+  note        String?
+  currencyCode String?         @db.VarChar(3)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  items       WebbOrderItem[]
+  purchases   WebbPurchase[]
+  bundle      WebbOrderBundle?
+  refundDecision WebbRefundDecision?
+
+  @@index([studentId])
+  @@index([status])
+  @@map("webb_orders")
+}
+
+model WebbOrderBundle {
+  id              String   @id @default(uuid())
+  orderId         String   @unique
+  order           WebbOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  offerId         String
+  offer           WebbOffer @relation(fields: [offerId], references: [id], onDelete: Restrict)
+  composition     Json
+  compositionHash String
+  currencyCode    String   @db.VarChar(3)
+  taxTreatment    String
+  createdAt       DateTime @default(now())
+
+  @@map("webb_order_bundles")
+}
+
+model WebbOrderItem {
+  id          String    @id @default(uuid())
+  orderId     String
+  order       WebbOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  productId   String    // e.g. tgat1, tgat-full
+  title       String
+  price       Float
+  setId       String    @default("A")
+  offerId     String?
+  offer       WebbOffer? @relation(fields: [offerId], references: [id], onDelete: Restrict)
+  examSetId   String?
+  examSet     WebbExamSet? @relation(fields: [examSetId], references: [id], onDelete: Restrict)
+  examVersionId String?
+  examVersion WebbExamVersion? @relation(fields: [examVersionId], references: [id], onDelete: Restrict)
+  manifestHash String?
+  createdAt   DateTime  @default(now())
+
+  requiredPartIds String[] @default([])
+
+  @@index([orderId])
+  @@map("webb_order_items")
+}
+
+model WebbPurchase {
+  id            String             @id @default(uuid())
+  orderId       String
+  order         WebbOrder          @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  studentId     String
+  student       WebbStudentProfile @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  productId     String             // e.g. tgat1, tgat
+  subjectTitle  String
+  setName       String             // e.g. A
+  offerId       String?
+  offer         WebbOffer?         @relation(fields: [offerId], references: [id], onDelete: Restrict)
+  examSetId     String?
+  examSet       WebbExamSet?       @relation(fields: [examSetId], references: [id], onDelete: Restrict)
+  examVersionId String?
+  examVersion   WebbExamVersion?   @relation(fields: [examVersionId], references: [id], onDelete: Restrict)
+  manifestHash  String?
+  versionBindingStatus WebbVersionBindingStatus @default(LEGACY_UNKNOWN)
+  examStatus    WebbExamStatus     @default(available)
+  attemptsLimit Int                @default(1)
+  attemptsUsed  Int                @default(0)
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+  attempts      WebbAttempt[]
+  results       WebbExamResult[]
+  requests      WebbStudentRequest[]
+  revocation    WebbPurchaseRevocation?
+
+  requiredPartIds String[] @default([])
+
+  @@index([studentId])
+  @@index([orderId])
+  @@index([productId, setName])
+  @@map("webb_purchases")
+}
+
+model WebbAttempt {
+  id          String             @id @default(uuid())
+  attemptRef  String             @unique // e.g. ATT-001
+  purchaseId  String
+  purchase    WebbPurchase       @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  examVersionId String?
+  examVersion   WebbExamVersion?  @relation(fields: [examVersionId], references: [id], onDelete: Restrict)
+  manifestHash  String?
+  answerKeyRevisionId String?
+  answerKeyRevision WebbAnswerKeyRevision? @relation(fields: [examVersionId, answerKeyRevisionId], references: [examVersionId, id], onDelete: Restrict)
+  scoringRevisionId String?
+  scoringRevision WebbScoringRevision? @relation(fields: [examVersionId, scoringRevisionId], references: [examVersionId, id], onDelete: Restrict)
+  versionBindingStatus WebbVersionBindingStatus @default(LEGACY_UNKNOWN)
+  scoringSnapshot Json?
+  startedAt   DateTime           @default(now())
+  durationSeconds Int?
+  deadlineAt DateTime?
+  expiredAt DateTime?
+  submittedAt DateTime?
+  lastSeenAt DateTime?
+  completionReason String? // SUBMIT, TIMEOUT, EXIT, DISCONNECT; null for historical attempts
+  status      String             @default("in_progress") // in_progress, submitted, interrupted, cancelled
+  answersJson Json?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+  result      WebbExamResult?
+  requests    WebbStudentRequest[]
+
+  @@index([purchaseId])
+  @@index([status])
+  @@index([status, lastSeenAt])
+  @@map("webb_attempts")
+}
+
+model WebbPreviewRound {
+  id            String          @id @default(uuid())
+  adminId       String
+  admin         User            @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  examSetId     String
+  kind          String
+  examVersionId String
+  examVersion   WebbExamVersion @relation(fields: [examVersionId], references: [id], onDelete: Cascade)
+  manifestHash  String
+  startedAt     DateTime
+  deadlineAt    DateTime
+  finishedAt    DateTime?
+  durationSeconds Int
+  warningMinutes Int
+  status        String
+  revision      Int             @default(0)
+  answers       Json
+  sections      Json
+  entryId       String?
+  isCurrent     Boolean?        @default(true)
+
+  @@unique([adminId, examSetId, kind, isCurrent], map: "webb_preview_rounds_current_key")
+  @@unique([adminId, examSetId, kind, entryId], map: "webb_preview_rounds_entry_key")
+  @@index([examVersionId])
+  @@map("webb_preview_rounds")
+}
+
+model WebbTrialAttempt {
+  id                  String                    @id @default(uuid())
+  attemptRef          String                    @unique
+  activeKey           String?                   @unique
+  entryKey            String?                   @unique
+  studentId           String?
+  student             WebbStudentProfile?       @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  guestSessionHash    String?
+  productCode         String
+  productTitle        String
+  setName             String
+  examVersionId       String
+  examVersion         WebbExamVersion           @relation(fields: [examVersionId], references: [id], onDelete: Restrict)
+  manifestHash        String
+  answerKeyRevisionId String?
+  answerKeyRevision   WebbAnswerKeyRevision?    @relation(fields: [examVersionId, answerKeyRevisionId], references: [examVersionId, id], onDelete: Restrict)
+  scoringRevisionId   String?
+  scoringRevision     WebbScoringRevision?      @relation(fields: [examVersionId, scoringRevisionId], references: [examVersionId, id], onDelete: Restrict)
+  versionBindingStatus WebbVersionBindingStatus @default(KNOWN)
+  answerKeySnapshot   Json
+  scoringSnapshot     Json
+  startedAt           DateTime                  @default(now())
+  durationSeconds     Int
+  deadlineAt          DateTime
+  expiredAt           DateTime?
+  submittedAt         DateTime?
+  status              String                    @default("in_progress")
+  answersJson         Json?
+  contentSnapshot     Json?
+  createdAt           DateTime                  @default(now())
+  updatedAt           DateTime                  @updatedAt
+  result              WebbTrialResult?
+
+  @@index([studentId, status, createdAt])
+  @@index([guestSessionHash, status, createdAt])
+  @@index([examVersionId, status])
+  @@map("webb_trial_attempts")
+}
+
+model WebbTrialResult {
+  id            String             @id @default(uuid())
+  attemptId     String             @unique
+  attempt       WebbTrialAttempt   @relation(fields: [attemptId], references: [id], onDelete: Restrict)
+  examVersionId String
+  examVersion   WebbExamVersion    @relation(fields: [examVersionId], references: [id], onDelete: Restrict)
+  manifestHash  String
+  totalScore    Float
+  maxScore      Float
+  partsJson     Json
+  createdAt     DateTime           @default(now())
+
+  @@index([examVersionId, createdAt])
+  @@map("webb_trial_results")
+}
+
+model WebbExamResult {
+  id              String       @id @default(uuid())
+  purchaseId      String
+  purchase        WebbPurchase @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  attemptId       String       @unique
+  attempt         WebbAttempt  @relation(fields: [attemptId], references: [id], onDelete: Restrict)
+  examVersionId   String?
+  examVersion     WebbExamVersion? @relation(fields: [examVersionId], references: [id], onDelete: Restrict)
+  manifestHash    String?
+  answerKeyRevisionId String?
+  answerKeyRevision WebbAnswerKeyRevision? @relation(fields: [examVersionId, answerKeyRevisionId], references: [examVersionId, id], onDelete: Restrict)
+  scoringRevisionId String?
+  scoringRevision WebbScoringRevision? @relation(fields: [examVersionId, scoringRevisionId], references: [examVersionId, id], onDelete: Restrict)
+  versionBindingStatus WebbVersionBindingStatus @default(LEGACY_UNKNOWN)
+  answerKeySnapshot Json?
+  scoringSnapshot Json?
+  totalScore      Float
+  maxScore        Float        @default(100)
+  partsJson       Json         // [{ partId, title, score, maxScore }]
+  rankPosition    Int?
+  rankTotal       Int?
+  isPublished     Boolean      @default(true)
+  scoreRevisions  WebbResultScoreRevision[]
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+
+  @@index([purchaseId])
+  @@map("webb_exam_results")
+}
+
+model WebbResultRegrade {
+  id            String                    @id
+  examVersionId String
+  examVersion   WebbExamVersion           @relation(fields: [examVersionId], references: [id], onDelete: Restrict)
+  actorId       String
+  reason        String
+  previewHash   String
+  categoryWeights Json?
+  undoesId      String?                   @unique
+  undoes        WebbResultRegrade?         @relation("WebbResultRegradeUndo", fields: [undoesId], references: [id], onDelete: Restrict)
+  undoneBy      WebbResultRegrade?         @relation("WebbResultRegradeUndo")
+  revisions     WebbResultScoreRevision[]
+  createdAt     DateTime                   @default(now())
+
+  @@index([examVersionId, createdAt])
+  @@map("webb_result_regrades")
+}
+
+model WebbResultScoreRevision {
+  regradeId String
+  regrade   WebbResultRegrade @relation(fields: [regradeId], references: [id], onDelete: Restrict)
+  resultId  String
+  result    WebbExamResult    @relation(fields: [resultId], references: [id], onDelete: Restrict)
+  before    Json
+  after     Json
+
+  @@id([regradeId, resultId])
+  @@index([resultId])
+  @@map("webb_result_score_revisions")
+}
+
+model WebbTicket {
+  id          String   @id @default(uuid())
+  ticketRef   String   @unique // e.g. TKT-2570-0001
+  studentId   String
+  studentName String
+  product     String
+  attemptRef  String?
+  reason      String
+  status      String   @default("รอพิจารณา") // รอพิจารณา, อนุมัติแล้ว, ปฏิเสธ
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([status])
+  @@map("webb_tickets")
+}
+
+model WebbStudentRequest {
+  id             String                    @id @default(uuid())
+  requestRef     String                    @unique
+  studentId      String
+  student        WebbStudentProfile        @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  purchaseId     String?
+  purchase       WebbPurchase?             @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  attemptId      String?
+  attempt        WebbAttempt?              @relation(fields: [attemptId], references: [id], onDelete: Restrict)
+  type           WebbStudentRequestType
+  status         WebbStudentRequestStatus  @default(PENDING)
+  requestKey     String
+  payloadHash    String
+  reason         String
+  decisionNote   String?
+  decidedById    String?
+  decidedAt      DateTime?
+  createdAt      DateTime                  @default(now())
+  updatedAt      DateTime                  @updatedAt
+  events         WebbStudentRequestEvent[]
+  refundDecision WebbRefundDecision?
+
+  @@unique([studentId, requestKey])
+  @@index([type, status, createdAt])
+  @@index([studentId, createdAt])
+  @@index([purchaseId, attemptId])
+  @@map("webb_student_requests")
+}
+
+model WebbStudentRequestEvent {
+  id         String             @id @default(uuid())
+  requestId  String
+  request    WebbStudentRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  actorId    String
+  action     String
+  fromStatus WebbStudentRequestStatus?
+  toStatus   WebbStudentRequestStatus
+  note       String?
+  createdAt  DateTime           @default(now())
+
+  @@index([requestId, createdAt])
+  @@map("webb_student_request_events")
+}
+
+model WebbRefundDecision {
+  id            String             @id @default(uuid())
+  requestId     String             @unique
+  request       WebbStudentRequest @relation(fields: [requestId], references: [id], onDelete: Restrict)
+  orderId       String             @unique
+  order         WebbOrder          @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  amount        Decimal            @db.Decimal(10, 2)
+  currencyCode  String             @db.VarChar(3)
+  status        String             @default("AUTHORIZED_PENDING_SETTLEMENT")
+  authorizedById String
+  authorizedAt  DateTime           @default(now())
+  decisionNote  String
+
+  @@index([status, authorizedAt])
+  @@map("webb_refund_decisions")
+}
+
+model WebbPurchaseRevocation {
+  id         String      @id @default(uuid())
+  purchaseId String      @unique
+  purchase   WebbPurchase @relation(fields: [purchaseId], references: [id], onDelete: Restrict)
+  revokedById String
+  reason     String
+  revokedAt  DateTime    @default(now())
+
+  @@index([revokedAt])
+  @@map("webb_purchase_revocations")
+}
+
+model WebbAdminSessionRevocation {
+  id                      String   @id @default(uuid())
+  userId                  String   @unique
+  user                    User     @relation("WebbAdminSessionRevoker", fields: [userId], references: [id], onDelete: Restrict)
+  revokedBeforeEpochSeconds Int
+  revokedById             String
+  reason                  String
+  updatedAt               DateTime @updatedAt
+
+  @@index([revokedBeforeEpochSeconds])
+  @@map("webb_admin_session_revocations")
+}
+
+model WebbAuditLog {
+  id        String   @id @default(uuid())
+  time      String
+  actor     String
+  action    String
+  target    String
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+  @@map("webb_audit_logs")
+}
+
+model WebbSystemSetting {
+  id          String   @id @default(uuid())
+  settingKey  String   @unique
+  value       Json
+  updatedById String
+  updatedAt   DateTime @updatedAt
+  updater     User     @relation("WebbSettingUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+
+  @@index([updatedById])
+  @@map("webb_system_settings")
 }

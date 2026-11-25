@@ -1,201 +1,219 @@
 "use client";
 
+import { withMockBusinessLock } from "./mock-business-lock";
+import { mockExamCommands } from "./student/mock-exam-commands";
+import { clearExamState, migrateLegacyExamState, saveExamAttempt } from "./student/mock-exam-state";
+
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { ExamStateScreen, type ExamType } from "./ExamFlowStateScreen";
 import { useRouter } from "next/navigation";
-import { LuCheck, LuRotateCcw, LuX } from "react-icons/lu";
+import { LuCheck, LuX } from "react-icons/lu";
 import WebBMyPurchases from "./WebBMyPurchases";
 import { getProduct } from "./data";
 import { getExamPlan } from "./exam-documents";
-import { currentPurchaseForExam, currentPurchaseForRef, examAnswersStorageKey, examResultStorageKey, isDemoContentPublished, setPurchaseExamStatus, updateAdminAttempt } from "./demo-store";
+import { currentPurchaseForExam, currentPurchaseForRef, examAnswersStorageKey, examResultStorageKey, isDemoContentPublished, readSavedExamAttempt, setPurchaseExamStatusUnlocked } from "./demo-store";
+import { fetchWebbTrialCatalogApi, isLiveWebbApi, sortWebbTrialOfferings, type WebbTrialOffering } from "./webb-client-api";
+import { toast } from "react-toastify";
+import { liveExamApi } from "./student/live-exam-api";
+import { parseLiveExamRuntime } from "./student/live-exam-runtime-contract";
+import { trialOfferingHasPdf, trialPdfRoomOfferings } from "./student/trial-catalog-plan";
+import { getTrialDisplayTitle } from "./trial-display-title";
+import { formatExamTypeLabel } from "./exam-type-label";
 type FlowMode = "status" | "rules" | "success" | "error";
-type ExamType = "purchased" | "trial";
 
-function ExamStateScreen({
-  success,
-  productId,
-  examSet = "A",
-  purchaseRef,
-  examType = "purchased",
-  interrupted = false,
-}: {
-  success: boolean;
-  productId: string;
-  examSet?: string;
-  purchaseRef?: string;
-  examType?: ExamType;
-  interrupted?: boolean;
-}) {
-  const solutionHref = `/webb/solutions?product=${productId}&set=${encodeURIComponent(examSet)}&ref=${encodeURIComponent(purchaseRef || "")}`;
-  useEffect(() => {
-    if (examType !== "trial") return;
-    try {
-      localStorage.removeItem(examResultStorageKey(productId, "trial", undefined, examSet));
-      localStorage.removeItem(examAnswersStorageKey(productId, "trial", undefined, examSet));
-      localStorage.removeItem(`webb-demo-started:${productId}:trial:${examSet}`);
-    } catch {
-      /* Trial completion never depends on saved score data. */
-    }
-    window.location.replace("/webb/student?view=exam");
-  }, [examType, productId, examSet]);
-
-  if (examType === "trial") {
-    return <main className="wb-exam-state-page" aria-busy="true"><p className="wb-answer-checking">กำลังกลับไปที่แท็บห้องสอบ…</p></main>;
-  }
-
-  return (
-    <main
-      className={`wb-exam-state-page${success ? " is-success" : " is-error"}`}
-    >
-      <section className="wb-exam-state-content">
-        <div className="wb-exam-state-art" aria-hidden="true">
-          <i />
-          <span>{success ? "🎉" : "⏰"}</span>
-        </div>
-        <h1>
-          {success ? "ส่งคำตอบสำเร็จ" : interrupted ? "การเชื่อมต่อขัดข้อง" : "หมดเวลาทำข้อสอบ"}
-          <span aria-hidden="true">{success ? "✧" : "〃"}</span>
-        </h1>
-        <p>
-          {success
-            ? "ระบบได้บันทึกคำตอบของคุณเรียบร้อยแล้ว สามารถดูผลสอบและเฉลยได้ในห้องสอบ"
-            : interrupted
-              ? "ระบบล้างคำตอบของรอบที่หลุดแล้ว เพื่อให้เริ่มรอบใหม่ได้อย่างถูกต้อง กรุณาติดต่อผู้ดูแลเพื่อขออนุมัติสิทธิ์สอบใหม่"
-              : "การสอบเสร็จสิ้น ระบบได้บันทึกคำตอบของคุณเรียบร้อยแล้ว สามารถดูผลสอบและเฉลยได้ในห้องสอบ"}
-        </p>
-        <dl className="wb-exam-state-summary">
-          <div>
-            <dt>คุณใช้เวลาในการสอบทั้งหมด</dt>
-            <dd>01:00:06</dd>
-          </div>
-          <div>
-            <dt>เริ่มสอบ</dt>
-            <dd>10:20 - 10:51 น.</dd>
-          </div>
-          <div>
-            <dt>วันที่สอบ</dt>
-            <dd>14 ก.ค. 2569</dd>
-          </div>
-        </dl>
-        <div className="wb-exam-state-actions">
-          <Link
-            href={interrupted ? "/webb/status" : "/webb/student?view=profile"}
-            className="wb-exam-state-back"
-          >
-            {interrupted ? "กลับรายการที่ซื้อแล้ว" : "กลับหน้าโปรไฟล์"}
-          </Link>
-          <Link
-            href={interrupted ? "/webb" : `/webb/results?product=${productId}`}
-            className="wb-exam-state-results"
-          >
-            {interrupted ? "ติดต่อทีมช่วยเหลือ" : "ดูผลสอบ"}
-          </Link>
-        </div>
-        {/* {success && examType === "purchased" && <p className="wb-exam-state-solution-link"><Link href={solutionHref}>ดูเฉลย PDF →</Link></p>} */}
-        <div style={{ marginTop: 18, textAlign: "center" }}>
-          <Link
-            href={`/webb/rules?product=${productId}&type=trial&back=exam`}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 6,
-              fontSize: 13,
-              fontWeight: 600,
-              color: "#2563eb",
-              textDecoration: "underline",
-            }}
-          >
-            🔄 กลับไปหน้ากติกาเพื่อเริ่มสอบใหม่อีกครั้ง
-          </Link>
-        </div>
-      </section>
-    </main>
-  );
+function isAttemptVersionReplacedError(error: unknown) {
+  return typeof error === "object" && error !== null && "code" in error && error.code === "ATTEMPT_VERSION_REPLACED";
 }
 
 function RulesScreen({
   productId,
+  rawProductId,
+  productTitle,
+  trialProductCode,
   examSet,
   purchaseRef,
+  purchaseId,
   examType,
   returnTo,
 }: {
   productId: string;
+  rawProductId?: string;
+  productTitle?: string;
+  trialProductCode?: string;
   examSet: string;
   purchaseRef?: string;
+  purchaseId?: string;
   examType: ExamType;
   returnTo: "home" | "overview" | "exam";
 }) {
-  const product = getProduct(productId);
+  const product = getProduct(productId, productTitle);
   const examPlan = getExamPlan(product.id, examSet);
-  const canUseExam = examType === "trial" || (examPlan.hasSuppliedExam && isDemoContentPublished(product.id));
-  const questionCount = examType === "trial" ? 60 : examPlan.questionCount;
-  const durationMinutes = examPlan.durationMinutes;
-  const examTitle = product.id === "tgat-full"
-    ? "TGAT ความถนัดทั่วไป"
-    : `${product.name} ${product.parts}`;
+  const [trialOffering, setTrialOffering] = useState<WebbTrialOffering | null>(null);
+  const [trialOfferings, setTrialOfferings] = useState<WebbTrialOffering[]>([]);
+  const [trialCatalogLoading, setTrialCatalogLoading] = useState(examType === "trial");
+  const [trialCatalogError, setTrialCatalogError] = useState("");
+  const [purchasedPlan, setPurchasedPlan] = useState<{
+    title?: string;
+    setName?: string;
+    questionCount: number;
+    durationMinutes: number | null;
+    choiceCount?: number | null;
+    scoreMaximum?: number | null;
+    examPdfUrl?: string;
+    examStatus?: string;
+    attemptId?: string | null;
+    parts?: Array<{
+      id: string;
+      title: string;
+      questionCount: number;
+      durationMinutes: number | null;
+      choiceCount: number | null;
+      scoreMaximum: number | null;
+      responseMode: string | null;
+      examPdfUrl: string;
+    }>;
+  } | null>(null);
+  const [purchasedPlanLoading, setPurchasedPlanLoading] = useState(
+    examType === "purchased" && Boolean(isLiveWebbApi()),
+  );
+
+  const [purchasedPlanError, setPurchasedPlanError] = useState("");
+
+  useEffect(() => {
+    if (examType !== "trial") return;
+    let active = true;
+    void fetchWebbTrialCatalogApi().then((items) => {
+      if (!active) return;
+      const offerings = sortWebbTrialOfferings(items);
+      const byProduct = offerings.filter((item) => item.productId === (trialProductCode || productId));
+      const activeList = byProduct.length ? byProduct : offerings;
+      const selected = activeList.find((item) => item.set === examSet) ?? activeList[0] ?? null;
+      setTrialOfferings(activeList);
+      setTrialOffering(selected);
+      setTrialCatalogLoading(false);
+      if (!selected) setTrialCatalogError("ไม่พบชุดทดลองสอบที่เปิดใช้งานและมี Part พร้อมทดลองจากระบบ");
+    }).catch((error) => {
+      if (!active) return;
+      setTrialCatalogLoading(false);
+      setTrialCatalogError(error instanceof Error ? error.message : "โหลดชุดทดลองสอบไม่สำเร็จ");
+    });
+    return () => { active = false; };
+  }, [examType, trialProductCode, productId, examSet]);
+
+  useEffect(() => {
+    if (examType !== "purchased" || !isLiveWebbApi()) {
+      setPurchasedPlanLoading(false);
+      return;
+    }
+    if (!purchaseId) {
+      setPurchasedPlanLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setPurchasedPlanLoading(true);
+    setPurchasedPlan(null);
+    setPurchasedPlanError("");
+    const planUrl = `/api/webb/exam/plan?purchaseId=${encodeURIComponent(purchaseId)}`;
+    fetch(planUrl, { credentials: "same-origin", cache: "no-store", signal: controller.signal })
+      .then(async (res) => {
+        const payload = await res.json();
+        if (!res.ok || !payload?.ok || !payload.data) throw new Error(payload?.error || "โหลดข้อมูลข้อสอบไม่สำเร็จ");
+        if (controller.signal.aborted) return;
+        setPurchasedPlan(payload.data);
+        setAttemptState(payload.data.examStatus);
+        setPurchasedPlanLoading(false);
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        setPurchasedPlanError(error instanceof Error ? error.message : "โหลดข้อมูลข้อสอบไม่สำเร็จ");
+        setPurchasedPlanLoading(false);
+      });
+    return () => controller.abort();
+  }, [examType, purchaseId]);
+
+  const live = isLiveWebbApi();
+  const trialHasPdf = Boolean(trialOffering && trialOfferingHasPdf(trialOffering));
+  const trialRoomOfferings = trialOffering && (trialHasPdf
+    ? trialPdfRoomOfferings(
+        trialOfferings.filter((offering) => offering.productId === trialOffering.productId),
+        trialOffering.set,
+      )
+    : [trialOffering]);
+  const canUseExam = examType === "trial"
+    ? Boolean(trialOffering)
+    : live
+      ? Boolean(purchasedPlan)
+      : (examPlan.hasSuppliedExam && isDemoContentPublished(product.id));
+  const questionCount = examType === "trial"
+    ? trialRoomOfferings?.reduce((total, offering) => total + offering.questionCount, 0)
+    : live ? purchasedPlan?.questionCount : examPlan.questionCount;
+  const durationMinutes = examType === "trial" ? trialOffering?.durationMinutes : live ? purchasedPlan?.durationMinutes : examPlan.durationMinutes;
+  const purchasedSetName = live ? purchasedPlan?.setName : examSet;
+  const examTitle = examType === "trial"
+    ? trialOffering?.title || (trialCatalogLoading ? "กำลังโหลดชุดทดลองสอบ…" : "ทดลองสอบ")
+    : live ? purchasedPlan?.title || "ข้อสอบที่ซื้อ" : productTitle || product.name;
+  const displayExamTitle = examType === "trial"
+    ? trialOffering?.displayTitle || getTrialDisplayTitle(examTitle, trialOffering?.set)
+    : examTitle;
+  const configuredParts = examType === "trial" ? trialOffering?.parts : purchasedPlan?.parts;
+  const partMaximums = [...new Set(configuredParts?.flatMap((part) =>
+    typeof part.scoreMaximum === "number" && part.scoreMaximum > 0 && (part.questionCount ?? 0) > 0 ? [part.scoreMaximum] : [],
+  ) ?? [])];
+  const scoreValue = partMaximums.length ? partMaximums.join(" / ") : null;
+  const trialExamTypeParts = trialHasPdf
+    ? trialRoomOfferings?.flatMap((offering) => offering.parts.filter((part) => (part.questionCount ?? 0) > 0))
+    : trialOffering?.parts;
+  const parts = examType === "trial" ? trialExamTypeParts : live ? purchasedPlan?.parts : examPlan.sections;
+  const examTypeLabel = formatExamTypeLabel(parts);
+
   const router = useRouter();
   const [warningOpen, setWarningOpen] = useState(false);
   const [mobileWarningOpen, setMobileWarningOpen] = useState(false);
   const [hasEntitlement, setHasEntitlement] = useState(examType === "trial");
   const [attemptState, setAttemptState] = useState("");
-  const [resetNotice, setResetNotice] = useState<string | null>(null);
-  const examHref = `/webb/exam?product=${product.id}&set=${encodeURIComponent(examSet)}&ref=${encodeURIComponent(purchaseRef || "")}&type=${examType}`;
+  const runtimeProductId = examType === "trial"
+    ? trialOffering?.productId || trialProductCode || productId
+    : (rawProductId || productId || product.id);
+  const runtimeExamSet = examType === "trial" ? trialOffering?.set || examSet : (purchasedPlan?.setName || examSet);
+  const examHref = `/webb/exam?product=${encodeURIComponent(runtimeProductId)}&title=${encodeURIComponent(examType === "trial" ? examTitle : productTitle || examTitle)}&set=${encodeURIComponent(runtimeExamSet)}&ref=${encodeURIComponent(purchaseRef || "")}&purchaseId=${encodeURIComponent(purchaseId || "")}${purchasedPlan?.attemptId ? `&attempt=${encodeURIComponent(purchasedPlan.attemptId)}` : ""}&type=${examType}${returnTo === "home" ? "&back=home" : ""}`;
   const backHref =
     returnTo === "home" ? "/webb" : `/webb/student?view=${returnTo}`;
-  const resultKey = examResultStorageKey(product.id, examType, undefined, examSet);
-  const answerKey = examAnswersStorageKey(product.id, examType, undefined, examSet);
-  const selectedPurchase = currentPurchaseForRef(purchaseRef) || currentPurchaseForExam(product.id, examSet);
+  const selectedPurchase = (purchaseRef ? currentPurchaseForRef(purchaseRef) : currentPurchaseForExam(product.id, examSet));
+  const resultKey = examResultStorageKey(product.id, examType, undefined, examSet, selectedPurchase?.id || purchaseId);
+  const answerKey = examAnswersStorageKey(product.id, examType, undefined, examSet, selectedPurchase?.id || purchaseId);
+  const hasPurchasedEntitlement = live ? Boolean(purchaseId) : hasEntitlement;
+  const canResumePurchasedExam = live && Boolean(purchasedPlan?.attemptId) && attemptState === "in-progress";
+  const purchasedAttemptUsed = examType === "purchased" && !canResumePurchasedExam &&
+    ["started", "in-progress", "submitted", "timeout", "interrupted"].includes(attemptState);
 
   useEffect(() => {
+    if (examType === "trial") {
+      setHasEntitlement(true);
+      setAttemptState("");
+      return;
+    }
+    if (isLiveWebbApi()) return;
     const readAttemptStatus = () => {
-      let saved = localStorage.getItem(resultKey);
-      if (!saved) {
+      let savedAttempt = readSavedExamAttempt(resultKey);
+      if (!savedAttempt && !selectedPurchase?.id) {
         const legacyKey = examResultStorageKey(product.id, examType);
-        saved = localStorage.getItem(legacyKey);
-        if (saved) localStorage.setItem(resultKey, saved);
+        const legacyAttempt = readSavedExamAttempt(legacyKey);
+        if (legacyAttempt) {
+          savedAttempt = legacyAttempt;
+          migrateLegacyExamState(legacyKey, resultKey);
+        }
       }
-      return saved
-        ? (JSON.parse(saved) as { status?: string }).status || ""
+      return savedAttempt?.status
+        ? savedAttempt.status
         : examType === "purchased" ? selectedPurchase?.examStatus || "" : "";
     };
 
-    if (examType === "trial") {
-      setHasEntitlement(true);
-      try {
-        setAttemptState(readAttemptStatus());
-      } catch { setAttemptState(""); }
-      return;
-    }
-    setHasEntitlement(!!(currentPurchaseForRef(purchaseRef) || currentPurchaseForExam(product.id, examSet)));
+    setHasEntitlement(Boolean(purchaseId || (purchaseRef ? currentPurchaseForRef(purchaseRef) : currentPurchaseForExam(product.id, examSet))));
     try {
       setAttemptState(readAttemptStatus());
     } catch { setAttemptState(""); }
-  }, [examType, product.id, examSet, purchaseRef, resultKey, selectedPurchase?.examStatus]);
-
-  function handleResetSample() {
-    try {
-      localStorage.removeItem(resultKey);
-      localStorage.removeItem(answerKey);
-      localStorage.removeItem(`webb-demo-started:${product.id}:${examType}:${examSet}`);
-      localStorage.removeItem(examResultStorageKey(product.id, examType));
-      localStorage.removeItem(examAnswersStorageKey(product.id, examType));
-
-      if (examType === "purchased") {
-        try {
-          setPurchaseExamStatus(product.id, "available", false, selectedPurchase?.ref);
-        } catch {
-          /* ignore */
-        }
-      }
-
-      setAttemptState("");
-      setResetNotice("ล้างประวัติการสอบของวิชานี้เรียบร้อยแล้ว สามารถกด 'เริ่มทำข้อสอบ' ใหม่ได้ทันที");
-      setTimeout(() => setResetNotice(null), 4000);
-    } catch (err) {
-      console.error("Failed to reset sample exam data:", err);
-    }
-  }
+  }, [examType, product.id, examSet, purchaseRef, purchaseId, resultKey, selectedPurchase?.examStatus]);
 
   useEffect(() => {
     if (!warningOpen && !mobileWarningOpen) return;
@@ -243,28 +261,33 @@ function RulesScreen({
           </div>
         </header>
 
-        <h1 className="wb-rules-title">{examTitle}</h1>
+        <h1 className="wb-rules-title">{displayExamTitle}</h1>
 
-        <section className="wb-rules-facts" aria-label="ข้อมูลชุดข้อสอบ">
-          <article>
-            <span>ชุดข้อสอบ</span>
-            <b>{examSet}</b>
-          </article>
+        <section
+          className={examType === "trial" ? "wb-rules-facts wb-rules-facts--trial" : "wb-rules-facts"}
+          aria-label={examType === "trial" ? "ข้อมูลทดลองสอบ" : "ข้อมูลชุดข้อสอบ"}
+        >
+          {examType === "purchased" && (
+            <article>
+              <span>ชุดข้อสอบ</span>
+              <b>{purchasedSetName ?? "—"}</b>
+            </article>
+          )}
           <article>
             <span>จำนวนข้อสอบ</span>
-            <b>{questionCount} ข้อ</b>
+            <b>{questionCount == null ? "—" : `${questionCount} ข้อ`}</b>
           </article>
           <article>
             <span>ระยะเวลาสอบ</span>
-            <b>{durationMinutes} นาที</b>
+            <b>{durationMinutes == null ? "—" : `${durationMinutes} นาที`}</b>
           </article>
           <article>
             <span>ประเภทข้อสอบ</span>
-            <b>{examPlan.sections.some((section) => section.choiceCount === 5) ? "ปรนัย 4-5 ตัวเลือก" : "ปรนัย 4 ตัวเลือก"}</b>
+            <b>{examTypeLabel}</b>
           </article>
           <article>
-            <span>คะแนน</span>
-            <b>100 คะแนน</b>
+            <span>คะแนนเต็มตามการตั้งค่ารายพาร์ท</span>
+            <b>{scoreValue == null ? "—" : `${scoreValue} คะแนน`}</b>
           </article>
         </section>
 
@@ -274,10 +297,14 @@ function RulesScreen({
             <li>
               <span>1</span>
               <p>
-                {attemptState === "in-progress" ? (
-                  <>การสอบชุดนี้เริ่มแล้ว เมื่อกดทำต่อจะกลับไปยังข้อสอบเดิม และเวลายังคงนับต่อเนื่อง</>
+                {examType === "trial" ? (
+                  <>เริ่มทดลองสอบได้ฟรี ทุกครั้งที่เปิดห้องใหม่ ระบบจะเริ่มรอบใหม่ด้วยเวลาเต็มและกระดาษคำตอบว่าง</>
+                ) : attemptState === "in-progress" ? (
+                  <>การสอบชุดนี้เริ่มแล้ว สามารถทำรอบเดิมต่อได้ก่อนหมดเวลา เวลายังคงนับต่อเนื่อง</>
                 ) : (
-                  <>เมื่อกดปุ่ม <em>เริ่มสอบ</em> จากหน้านี้ไป ระบบจะเริ่มจับเวลา ไม่สามารถยกเลิกหรือเริ่มจับเวลาใหม่ได้ และจะเปลี่ยนไปสอบวิชาอื่นไม่ได้จนกว่าจะหมดเวลาหรือกดส่งคำตอบแล้ว</>
+                  isLiveWebbApi()
+                    ? <>เมื่อกดปุ่ม <em>เริ่มสอบ</em> ระบบจะเริ่มจับเวลาทันที สอบได้หนึ่งครั้ง หากออกจากหน้าสอบ สามารถกลับมาทำรอบเดิมต่อได้ก่อนหมดเวลา</>
+                    : <>เมื่อกดปุ่ม <em>เริ่มสอบ</em> จากหน้านี้ไป ระบบจะเริ่มจับเวลา ไม่สามารถยกเลิกหรือเริ่มจับเวลาใหม่ได้ และจะเปลี่ยนไปสอบวิชาอื่นไม่ได้จนกว่าจะหมดเวลาหรือกดส่งคำตอบแล้ว</>
                 )}
               </p>
             </li>
@@ -298,8 +325,9 @@ function RulesScreen({
             <li>
               <span>4</span>
               <p>
-                หากเกิดข้อผิดพลาดหรือหลุดจากห้องสอบ ระบบจะล้างคำตอบของรอบนั้น
-                และต้องให้ผู้ดูแลอนุมัติเปิดรอบใหม่ก่อนจึงจะเริ่มสอบได้
+                {examType === "trial"
+                  ? "หากการเชื่อมต่อขัดข้อง ให้เปิดหน้าทดลองสอบชุดเดิมจากเบราว์เซอร์เดิม"
+                  : "หากการเชื่อมต่อขัดข้อง ให้กลับเข้ารอบเดิมก่อนหมดเวลา ระบบจะโหลดคำตอบที่บันทึกล่าสุด"}
               </p>
             </li>
             <li>
@@ -319,14 +347,16 @@ function RulesScreen({
           <button
             className="wb-rules-start"
             type="button"
-            disabled={!hasEntitlement || !canUseExam}
+            disabled={(examType === "purchased" && !hasPurchasedEntitlement) || !canUseExam || (live && purchasedAttemptUsed)}
             onClick={startExamFromRules}
           >
-            {!hasEntitlement
+            {!hasPurchasedEntitlement && examType === "purchased"
               ? "ไม่มีสิทธิ์สอบชุดนี้"
-            : !canUseExam
-              ? "ไฟล์ข้อสอบยังไม่พร้อม"
-            : attemptState === "in-progress"
+              : !canUseExam
+              ? trialCatalogLoading || purchasedPlanLoading ? "กำลังโหลดข้อสอบ…" : "ข้อสอบยังไม่พร้อม"
+            : isLiveWebbApi() && purchasedAttemptUsed
+              ? "ใช้สิทธิ์สอบแล้ว"
+              : attemptState === "in-progress"
               ? "ทำข้อสอบต่อ"
               : attemptState === "submitted" || attemptState === "timeout"
                 ? "เริ่มทำข้อสอบ (สอบใหม่)"
@@ -334,28 +364,15 @@ function RulesScreen({
           </button>
         </div>
 
-        <div className="wb-rules-sample-bar">
-          <button
-            type="button"
-            className="wb-rules-sample-btn"
-            onClick={handleResetSample}
-            title="ล้างข้อมูลการสอบทั้งหมดของวิชานี้ เพื่อให้สามารถเริ่มสอบใหม่ได้อีกครั้ง"
-          >
-            <LuRotateCcw className="wb-sample-icon" aria-hidden="true" />
-            <span>เคลียร์ค่าที่เคยสอบ เพื่อเริ่มสอบใหม่</span>
-          </button>
-          {resetNotice && (
-            <p className="wb-rules-sample-notice" role="status">
-              <LuCheck className="wb-sample-notice-icon" aria-hidden="true" />
-              <span>{resetNotice}</span>
-            </p>
-          )}
-        </div>
-
-        {!hasEntitlement && examType === "purchased" && <p className="wb-exam-access-note">ยังไม่มีสิทธิ์ในชุดนี้ <Link href="/webb/products">เลือกซื้อข้อสอบ</Link></p>}
-        {hasEntitlement && examType === "purchased" && !canUseExam && <p className="wb-exam-access-note">ข้อสอบยังไม่เผยแพร่หรือยังไม่มีไฟล์พร้อมสอบ · กรุณาติดต่อผู้ดูแลระบบ</p>}
-        {attemptState === "interrupted" && <p className="wb-exam-access-note">ระบบรีเซ็ตรอบสอบที่หลุดแล้ว กรุณาติดต่อผู้ดูแลเพื่อขอเปิดสิทธิ์สอบใหม่</p>}
-        {["submitted", "timeout"].includes(attemptState) && <p className="wb-exam-access-note">ส่งข้อสอบแล้ว · กลับมาสอบซ้ำไม่ได้ แต่ดูวิดีโอเฉลยได้ตลอด</p>}
+        {!hasPurchasedEntitlement && examType === "purchased" && <p className="wb-exam-access-note">ยังไม่มีสิทธิ์ในชุดนี้ <Link href="/webb/products">เลือกซื้อข้อสอบ</Link></p>}
+        {hasPurchasedEntitlement && examType === "purchased" && purchasedPlanError && <p className="wb-exam-access-note" role="alert">{purchasedPlanError}</p>}
+        {examType === "trial" && trialCatalogError && <p className="wb-exam-access-note" role="alert">{trialCatalogError}</p>}
+        {examType === "trial" && !trialCatalogError && trialOffering && !trialHasPdf && trialOffering.questionCount === 0 && (
+          <p className="wb-exam-access-note" role="status">ชุดทดลองนี้ยังไม่มีไฟล์ข้อสอบ PDF หรือคำถามที่บันทึกไว้ หน้าสอบจะแสดงสถานะส่วนที่ยังไม่มี</p>
+        )}
+        {isLiveWebbApi() && purchasedAttemptUsed && <p className="wb-exam-access-note">สิทธิ์สอบนี้ถูกใช้แล้ว สอบได้ครั้งเดียวและไม่สามารถกลับมาทำต่อได้</p>}
+        {!isLiveWebbApi() && attemptState === "interrupted" && <p className="wb-exam-access-note">ระบบรีเซ็ตรอบสอบที่หลุดแล้ว กรุณาติดต่อผู้ดูแลเพื่อขอเปิดสิทธิ์สอบใหม่</p>}
+        {!isLiveWebbApi() && ["submitted", "timeout"].includes(attemptState) && <p className="wb-exam-access-note">ส่งข้อสอบแล้ว · กลับมาสอบซ้ำไม่ได้ แต่ดูวิดีโอเฉลยได้ตลอด</p>}
         <footer className="wb-rules-copyright">
           © 2569 บริษัท เรียนต่อมหาลัย จำกัด
         </footer>
@@ -392,9 +409,7 @@ function RulesScreen({
                 <span>1</span>
                 <p>
                   <em>ห้ามเปิดหน้าต่าง หรือ แท็บ วิชามากกว่า 1 หน้าต่าง</em>{" "}
-                  เพราะระบบมีการบันทึกคำตอบให้ทุก 15 นาที
-                  อาจทำให้เกิดการบันทึกคำตอบระหว่างหน้าต่างซ้อนกัน
-                  ทำให้คำตอบหายหรือผิดพลาดได้
+                  เพื่อป้องกันการบันทึกคำตอบทับกัน
                 </p>
               </li>
               <li>
@@ -425,27 +440,50 @@ function RulesScreen({
               <button
                 className="wb-rules-start"
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   setWarningOpen(false);
+                  if (examType === "trial") {
+                    router.push(examHref);
+                    return;
+                  }
+                  if (canResumePurchasedExam) {
+                    router.push(examHref);
+                    return;
+                  }
+                  if (examType === "purchased" && isLiveWebbApi() && !purchaseId) {
+                    window.alert("ไม่พบสิทธิ์สอบที่ต้องการเริ่ม กรุณากลับไปโหลดรายการสอบอีกครั้ง");
+                    return;
+                  }
+                  if (examType === "purchased" && purchaseId && isLiveWebbApi()) {
+                    try {
+                      const payload = await liveExamApi.start(purchaseId) as Record<string, unknown>;
+                      const runtime = parseLiveExamRuntime(payload);
+                      router.push(
+                        `/webb/exam?product=${encodeURIComponent(runtimeProductId)}&title=${encodeURIComponent(productTitle || examTitle)}&set=${encodeURIComponent(runtimeExamSet)}&ref=${encodeURIComponent(purchaseRef || "")}&purchaseId=${encodeURIComponent(purchaseId)}&attempt=${encodeURIComponent(runtime.attempt.id)}&type=purchased`,
+                      );
+                      return;
+                    } catch (error) {
+                      if (isAttemptVersionReplacedError(error)) {
+                        window.location.assign(`/webb/error?product=${encodeURIComponent(runtimeProductId)}&set=${encodeURIComponent(runtimeExamSet)}&ref=${encodeURIComponent(purchaseRef || "")}&reason=version-updated`);
+                        return;
+                      }
+                      window.alert(error instanceof Error ? error.message : "ไม่สามารถเริ่มสอบจากระบบได้ กรุณาลองอีกครั้ง");
+                      return;
+                    }
+                  }
                   if (attemptState !== "in-progress") {
                     try {
-                      localStorage.removeItem(answerKey);
-                      localStorage.removeItem(resultKey);
-                      localStorage.setItem(
-                        resultKey,
-                        JSON.stringify({ status: "in-progress", startedAt: Date.now() }),
-                      );
+                      const retryRequestId = readSavedExamAttempt(resultKey)?.retryRequestId;
                       if (examType === "purchased") {
-                        setPurchaseExamStatus(
-                          product.id,
-                          "in-progress",
-                          true,
-                          selectedPurchase?.ref,
-                        );
-                        updateAdminAttempt(product.id, "กำลังสอบ", "—", examSet);
+                        await mockExamCommands.startAuthorized({ resultKey, answerKey, startedKey: "", productId: product.id, productName: product.name, examSet, purchaseRef: selectedPurchase?.ref, purchaseId: selectedPurchase?.id, retryRequestId, answers: {}, answeredCount: 0 }, Date.now());
+                      } else {
+                        clearExamState(answerKey);
+                        clearExamState(resultKey);
+                        saveExamAttempt(resultKey, { status: "in-progress", startedAt: Date.now() });
                       }
                     } catch {
-                      /* Continue to the exam if browser storage is unavailable. */
+                      toast.error("ไม่สามารถบันทึกสิทธิ์สอบได้ กรุณาลองอีกครั้ง");
+                      return;
                     }
                   }
                   router.push(examHref);
@@ -489,35 +527,48 @@ function RulesScreen({
 export default function WebBFlow({
   mode,
   productId = "tgat-full",
+  productTitle,
+  trialProductId,
   examSet = "A",
   purchaseRef,
+  purchaseId,
   examType = "purchased",
   returnTo = "overview",
   interrupted = false,
+  versionUpdated = false,
 }: {
   mode: FlowMode;
   productId?: string;
+  productTitle?: string;
+  trialProductId?: string;
   examSet?: string;
   purchaseRef?: string;
+  purchaseId?: string;
   examType?: ExamType;
   returnTo?: "home" | "overview" | "exam";
   interrupted?: boolean;
+  versionUpdated?: boolean;
 }) {
-  const product = getProduct(productId);
   if (mode === "status") return <WebBMyPurchases />;
+
+  const product = getProduct(productId);
 
   if (mode === "rules")
     return (
       <RulesScreen
-        productId={product.id}
+        productId={examType === "trial" ? (trialProductId || productId) : product.id}
+        rawProductId={productId}
+        productTitle={productTitle}
+        trialProductCode={trialProductId || productId}
         examSet={examSet}
         purchaseRef={purchaseRef}
+        purchaseId={purchaseId}
         examType={examType}
         returnTo={returnTo}
       />
     );
 
   return (
-    <ExamStateScreen success={mode === "success"} productId={product.id} examSet={examSet} purchaseRef={purchaseRef} examType={examType} interrupted={interrupted} />
+    <ExamStateScreen success={mode === "success"} productId={product.id} purchaseId={purchaseId} examType={examType} interrupted={interrupted} versionUpdated={versionUpdated} />
   );
 }

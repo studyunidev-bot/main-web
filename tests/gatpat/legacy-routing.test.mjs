@@ -4,15 +4,14 @@ import test from "node:test";
 import nextConfig from "../../next.config.mjs";
 
 globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
-const { unstable_getResponseFromNextConfig, getRedirectUrl } = await import("next/experimental/testing/server.js");
+const { unstable_getResponseFromNextConfig, getRedirectUrl, getRewrittenUrl } = await import("next/experimental/testing/server.js");
 
 function request(host, path) {
   return unstable_getResponseFromNextConfig({ url: `https://${host}${path}`, headers: { host }, nextConfig });
 }
 
-test("WebA legacy hosts retain their landing and admin bookmarks", async () => {
+test("WebA legacy hosts retain their admin and application detail bookmarks", async () => {
   const scenarios = [
-    ["/", "/student/search"],
     ["/admin", "/gatpat/admin/dashboard"],
     ["/admin/checkin?station=2", "/gatpat/admin/checkin?station=2"],
     ["/admin/students", "/gatpat/admin/students"],
@@ -29,6 +28,17 @@ test("WebA legacy hosts retain their landing and admin bookmarks", async () => {
       assert.equal(response.status, 307, path);
       assert.equal(getRedirectUrl(response), `https://${host}${expected}`);
     }
+  }
+});
+
+test("the combined homepage is available on both public hosts", async () => {
+  for (const host of ["studyunith.com", "www.studyunith.com"]) {
+    const response = await request(host, "/");
+    assert.equal(response.status, 200);
+    assert.equal(getRedirectUrl(response), null);
+    assert.equal(getRewrittenUrl(await request(host, "/student/search")), null);
+    const detail = await request(host, "/student/search/existing-identifier");
+    assert.equal(getRewrittenUrl(detail), `https://${host}/gatpat/student/search/existing-identifier`);
   }
 });
 

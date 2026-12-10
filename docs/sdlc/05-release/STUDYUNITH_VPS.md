@@ -1,40 +1,114 @@
 # เตรียมสลับระบบ StudyUnith บน VPS
 
-ใช้กับการย้าย WebA เดิมบน `studyunith.com` ไปยัง Next.js ที่ให้บริการ WebA และ WebB ร่วมกัน โดยใช้ PostgreSQL และเริ่มข้อมูลธุรกิจ WebB จากฐานเปล่า
+ย้าย `studyunith.com` และ `www.studyunith.com` ไปยังแอปรวม WebA + WebB โดยเก็บฐาน `gatpat_prod` และโปรเซสเดิมสำหรับสลับกลับ สร้างฐานรวมใหม่จากสำเนา WebA ล่าสุด และให้ WebB เริ่มจากข้อมูลธุรกิจว่าง เจ้าของระบบเป็นผู้รันคำสั่งบน VPS และแก้ DNS ส่วนวันสำรองข้อมูลล่าสุดและช่วงหยุดรับงานเขียนยังรอการยืนยัน
 
-## ตรวจโค้ดบน GitHub ก่อนเตรียม release
+ซ้อมติดตั้ง ย้ายฐาน และทดสอบ HTTPS ตามข้อ 1–4 ขณะ WebA เดิมยังเปิดอยู่ เมื่อถึงช่วงที่อนุมัติ ให้ทำข้อ 3 ซ้ำจาก dump ล่าสุดโดยใช้ชื่อฐานรวมจริงที่ยังไม่มี เปลี่ยน `DATABASE_URL` ใน `app.env` ให้ชี้ฐานนั้น แล้วใช้ `pm2 restart studyunith-main` เพื่อโหลดค่าจากไฟล์และทดสอบผ่าน listener ชั่วคราวก่อนทำข้อ 5
 
-- `StudyUnith CI` รันเมื่อเปิด Pull Request เข้า `main` หรือ push เข้า `main` และ `release/**` ให้กำหนดผล `Verify WebA and WebB` เป็น status check ของ `main` หลัง workflow รันครั้งแรก
-- CI ใช้ PostgreSQL 16 ชั่วคราวบน GitHub runner เพื่อติดตั้ง migrations จากฐานว่าง ตรวจ TypeScript และชุดทดสอบที่ใช้ข้อมูลสังเคราะห์ แล้วเปิด production build เพื่อตรวจหน้าสาธารณะและการกันผู้ใช้ที่ยังไม่เข้าสู่ระบบของทั้งสองเว็บ
-- ผล CI เป็นเงื่อนไขก่อนปล่อย release ให้ทดสอบข้อมูลเดิม ไฟล์ PDF และเส้นทางที่ต้องใช้บัญชีจริงบนฐานทดสอบแยกตามขั้นตอนด้านล่าง
+## 1. ตรวจสภาพเดิมก่อนเตรียม release
 
-## เตรียม release และที่เก็บไฟล์
+- VPS ใช้ Ubuntu x86_64 และ Node.js `22.14.0` โดย CI ใช้เวอร์ชันเดียวกันเพื่อให้ artifact ตรงกับ runtime ตรวจด้วย `uname -m` และ `node --version` แยกทดสอบการอัปเกรด security patch รุ่นที่ยังรองรับในสาย Node.js 22 บน staging ก่อนเปลี่ยน runtime จริง ตรวจพอร์ตด้วย `sudo ss -ltnp` และโปรเซสด้วย `pm2 list` ให้ `demo-app-register-gat-pat-api` ใช้พอร์ต `3000` ต่อไป แอปใหม่ใช้ `127.0.0.1:3100` หลังยืนยันว่าพอร์ตว่าง
+- บันทึกปลายทาง WebA หน้าเว็บเดิมและค่าที่ต้องใช้เพื่อย้อนกลับแยกจากโปรเซส API ตรวจ `sudo nginx -t` และ `sudo nginx -T` ใน VPS เพื่อเก็บค่าปัจจุบันไว้ในที่ปลอดภัย `api.studyunith.com` มีประกาศซ้ำอยู่เดิม ให้คงการตั้งค่า API ทั้งหมดไว้ และคง vhost, TLS และการควบคุมสิทธิ์ของ `video.studyunith.com` ที่ใช้ `/var/www/videos`
+- บันทึกค่า DNS เดิมและ TTL ของ `@` กับ `www` จาก Hostinger ตรวจว่าค่าปลายทางของ `api` และ `video` เป็นอิสระจาก `@`/`www` ถ้าอ้างปลายทางเหล่านี้ผ่าน CNAME ให้หยุดก่อนสลับและตรวจผลกระทบกับเจ้าของระบบ
+- เตรียม `/var/www/studyunith/incoming`, `/var/www/studyunith/releases` และ `/var/www/studyunith/shared` ด้วยสิทธิ์ของผู้ดูแล release ให้โปรเซสแอปอ่านไฟล์ตั้งค่าและเขียนได้เฉพาะที่เก็บข้อมูลที่ต้องใช้
 
-1. ระบุ Git commit ของ release ที่ทดสอบแล้ว และเก็บ commit, โฟลเดอร์แอป, การตั้งค่า reverse proxy และวิธีเริ่มโปรเซสของระบบเดิมไว้สำหรับสลับกลับ
-2. ใช้ Node.js 22.13 ขึ้นไปในสาย 22 โดย Local ทดสอบกับ 22.14.0 รัน `npm ci --include=dev` และ `npm run build` ในโฟลเดอร์ release ใหม่ Prisma CLI ที่ใช้สร้าง Client และ deploy migrations อยู่ใน devDependencies
-3. ให้ service โหลด environment ของ VPS จากไฟล์ตั้งค่าส่วนตัว ระบุ `DATABASE_URL` ของฐานรวม, `NEXTAUTH_URL` และ `NEXT_PUBLIC_SITE_URL` เป็น HTTPS ของโดเมนจริง กำหนด `GATPATA_LEGACY_HOSTS` ให้ครอบคลุม `studyunith.com` และ `www.studyunith.com` ตาม host ที่ reverse proxy รับ ตั้ง `NEXTAUTH_SECRET`, `PORTAL_SESSION_SECRET` และ `WEBB_STUDENT_SESSION_SECRET` จากแหล่งจัดเก็บ secrets ของ VPS
-4. ให้ `GATPATA_UPLOAD_DIR` และ `GATPATA_IMPORT_DIR` ชี้ไปยังที่เก็บถาวรนอกโฟลเดอร์ release คัดลอกแบนเนอร์เดิมด้วย `GATPATA_LEGACY_BANNERS_DIR` และ `npm run migrate:gatpat-banners` ซึ่งตรวจความตรงกันเมื่อไฟล์มีอยู่แล้ว สำรองคลังไฟล์นำเข้าควบคู่กับ dump ของ PostgreSQL
-5. ตั้ง `WEBB_GLOBAL_SALES_OPEN=false`, `WEBB_PAYMENT_SIMULATOR_ENABLED=false`, `WEBB_UAT_MODE=false` และ `NEXT_PUBLIC_WEBB_UAT_MODE=false` สำหรับ production ไฟล์ PDF และวิดีโอที่จะเพิ่มใน WebB ใช้ที่เก็บถาวรตาม `WEBB_UAT_ARTIFACTS_DIR`, `WEBB_UAT_SOLUTION_ARTIFACTS_DIR` และ `WEBB_SOLUTION_VIDEO_DIR` ชื่อสองตัวแรกเป็นชื่อที่ runtime ใช้อ่านที่เก็บ PDF แม้ปิด UAT
+## 2. ตรวจ CI และติดตั้ง artifact
 
-## ย้ายข้อมูล WebA ครั้งแรก
+`StudyUnith CI` รัน TypeScript, ชุดทดสอบ WebA/WebB, migration บน PostgreSQL 16 ชั่วคราว และ smoke test ของ production build ใช้ `Verify WebA and WebB` เป็น status check ของ `main` หลัง workflow รันครั้งแรก เมื่อ push เข้า `main` หรือ `release/**` สำเร็จ ให้ดาวน์โหลด artifact `studyunith-vps-<SHA>` จาก workflow run ของ commit ที่อนุมัติ GitHub รับผิดชอบ build, test และเก็บ artifact ส่วนการส่งและติดตั้งไฟล์บน VPS เป็นขั้นตอนของเจ้าของระบบ
 
-1. เตรียมหน้าต่างหยุดรับการแก้ข้อมูลจาก WebA เดิมช่วงสลับระบบ เก็บ PostgreSQL dump ล่าสุดและไฟล์แนบ แล้วทดสอบกู้ลงฐานแยกก่อนใช้ snapshot นั้น
-2. ตั้ง `GATPATA_LEGACY_DATABASE_URL` ให้ชี้ฐานที่กู้จาก dump และ `GATPATA_TARGET_DATABASE_URL` ให้ชี้ชื่อฐานรวมใหม่ที่ยังไม่มีบน PostgreSQL โดยบัญชีสำหรับขั้นเตรียมต้องสร้างฐานได้
-3. รัน `npm run migrate:gatpat-snapshot` ใน release ใหม่ สคริปต์อ่านจาก transaction แบบ read-only สร้างฐานใหม่ ย้ายข้อมูล WebA และรัน Prisma migrations ที่เหลือ โหมดกำหนด target ชัดเจนจะใช้ environment ของผู้ปฏิบัติงานสำหรับตั้งค่าการเชื่อมต่อเพื่อสลับแอปภายหลัง
-4. ตรวจ `prisma migrate status` และจำนวนต่อ table เทียบ snapshot ตรวจเว็บจากพอร์ตทดสอบด้วย WebA Admin เดิม ยืนยันการค้นหา ใบสมัคร แบนเนอร์ ประวัตินำเข้า และเช็กอิน ตรวจว่าฐานธุรกิจ WebB เริ่มว่าง
-5. เริ่ม Next.js ด้วยพอร์ต loopback ที่ระบุชัด เช่น `npm start -- --hostname 127.0.0.1 --port 3100` หลัง build ผ่าน ใช้พอร์ตที่ว่างและให้ reverse proxy ส่ง `Host` และ `X-Forwarded-Proto` ของคำขอจริง ทดสอบ URL เดิม เช่น `/admin/manage-students?q=…`, `/login?from=/admin/upload-students` และ `/student/exam/:id` ก่อนสลับ traffic
+วางไฟล์ `studyunith-vps-<SHA>.tar.gz` และ `studyunith-vps-<SHA>.tar.gz.sha256` ไว้ใน `/var/www/studyunith/incoming/<SHA>` แล้วตรวจ checksum จากโฟลเดอร์นั้น ในตัวอย่างให้แทน `<SHA>` ด้วย SHA เต็มจาก workflow
 
-ฐาน WebA เดิมใช้ migration history คนละชุดกับ repo การย้ายครั้งแรกจึงใช้คำสั่ง snapshot ด้านบนกับฐานใหม่ ส่วน `npm run db:migrate` เป็นคำสั่งสำหรับอัปเกรด release ถัดไปเมื่อฐานรวมผ่านการตั้งต้นแล้ว
+```bash
+set -euo pipefail
+release_sha='<SHA>'
+archive="studyunith-vps-$release_sha.tar.gz"
+release_dir="/var/www/studyunith/releases/$release_sha"
+cd "/var/www/studyunith/incoming/$release_sha"
+sha256sum -c "$archive.sha256"
+mkdir -m 0750 "$release_dir"
+tar -xzf "$archive" -C "$release_dir" --no-same-owner
+test "$(cat "$release_dir/REVISION")" = "$release_sha"
+test -f "$release_dir/server.js"
+test -d "$release_dir/.next/static"
+test -d "$release_dir/public"
+test -f "$release_dir/scripts/webb-exam-sweep-worker.mjs"
+```
 
-## สลับ traffic และตรวจรับ
+ถ้า checksum, `REVISION` หรือโครงสร้างไฟล์ผิด ให้หยุดและดาวน์โหลด artifact ใหม่จาก run ที่ตรวจแล้ว Runtime ใช้ไฟล์จาก artifact ส่วนการย้ายฐานใช้ source checkout ที่ SHA เดียวกันตามขั้นถัดไป
 
-- ให้ WebA เดิมหยุดรับการแก้ข้อมูลระหว่าง dump ครั้งสุดท้ายกับการสลับ traffic เปิดรับการแก้ข้อมูลบนระบบรวมหลังยืนยันผลตรวจรับ เพื่อลดความเสี่ยงข้อมูลใหม่อยู่คนละฐาน
-- WebA ตรวจทั้งโดเมนเดิมและ URL ใหม่ ยืนยันเข้าสู่ระบบด้วยบัญชีเดิม อ่านข้อมูลจริง แบนเนอร์ และรายการย้อนหลัง ก่อนเปิดงานเขียน
-- WebB ใช้ WebA Super Admin ที่ได้รับมอบหมายกด **เริ่มต้น WebB Admin** เพียงครั้งเดียวจากหน้า `/webb/admin/dashboard` แล้วสร้างบัญชีเจ้าหน้าที่ WebB แยกตามบทบาทในหน้าจัดการสิทธิ์ ตรวจสอบการเข้าใช้ข้ามเว็บตามสิทธิ์ที่มอบหมาย
-- ก่อนเปิดสอบจริง ตั้ง exam sweep worker ให้ supervisor เริ่มอัตโนมัติ โดยแอปและ worker ใช้ `WEBB_EXAM_SWEEP_TOKEN` เดียวกัน และ `WEBB_APP_URL` ของ worker ชี้พอร์ต loopback ที่ระบุไว้ ทดสอบ Feedback และลืมรหัสผ่านกับผู้ส่ง Resend และอีเมลฝ่ายสนับสนุนที่เจ้าของอนุมัติ
-- เปิดขาย WebB หลังติดตั้งและตรวจช่องทางชำระเงินจริง เส้นทางชำระเงินปัจจุบันใช้ตัวจำลองในสภาพแวดล้อมทดสอบ
+## 3. ย้ายข้อมูลไปฐาน PostgreSQL ใหม่
 
-## สลับกลับและ release ถัดไป
+1. ซ้อมจาก dump ที่กู้ลงฐานแยกก่อน ระหว่าง cutover จริงให้หยุดงานเขียน WebA เดิมตามเวลาที่อนุมัติ ตรวจทั้งหน้าเว็บเดิม การเรียก `api.studyunith.com` โดยตรง และงานเบื้องหลังที่ใช้ฐานเดิม รอรายการที่กำลังทำอยู่เสร็จและตรวจว่าไม่มีตัวเขียนค้างก่อนทำ PostgreSQL custom dump ล่าสุดของ `gatpat_prod` และสำรองไฟล์แนบ เก็บทั้งสองชุดในที่เก็บที่จำกัดสิทธิ์ ตรวจ `pg_restore --list` และกู้ dump ลงฐาน staging ชื่อแยกก่อนนำมาใช้ ระหว่าง DNS ยังทยอยเปลี่ยน ให้จุดรับงานเขียนเดิมอยู่ในโหมดหยุดเขียนต่อ เพื่อให้ข้อมูลใหม่เข้าฐานรวมทางเดียว
+2. ใน source checkout ของ SHA เดียวกับ artifact รัน `npm ci --include=dev` เตรียม `/var/www/studyunith/shared/migrate.env` สิทธิ์ `0600` โดยตั้ง `GATPATA_LEGACY_DATABASE_URL` เป็นฐาน staging ที่กู้จาก dump, `GATPATA_TARGET_DATABASE_URL` เป็นชื่อฐานรวมใหม่ที่ยังไม่มี และ `DATABASE_URL` สำหรับ CLI เป็นฐานรวมเดียวกัน บัญชีขั้นนี้ต้องสร้างฐานได้และเชื่อมต่อฐาน `postgres` ได้ ใช้ process environment ที่ชี้เฉพาะฐานที่ตรวจแล้ว
+3. รันคำสั่งจาก source checkout สคริปต์อ่าน staging แบบ read-only สร้างฐานเป้าหมายใหม่ ย้าย WebA และรัน migrations ที่เหลือ ฐาน `gatpat_prod` ใช้ migration history เดิมและเก็บไว้เป็นต้นทางสำรอง
 
-- ถ้าพบปัญหาก่อนเปิดรับการแก้ข้อมูล ให้สลับ reverse proxy กลับไปยังโปรเซส WebA เดิมและการเชื่อมต่อฐานเดิมที่เก็บไว้ หากระบบรวมรับข้อมูลใหม่แล้ว ให้เก็บ snapshot ของทั้งสองฐานและกระทบยอดก่อนเลือกวิธีกู้ข้อมูล
-- สำหรับ auto-deploy หลังสลับครั้งแรก ให้ pipeline ใช้ commit ที่ระบุได้ สร้าง release ใหม่จาก lockfile สำรองฐานรวม และให้ job เดียวรัน `npm run db:migrate` ตรวจผ่านก่อนสลับโปรเซสและทำ smoke test การติดตั้ง pipeline ต้องใช้ข้อมูล runner, supervisor และสิทธิ์เข้าถึง VPS ของเจ้าของระบบ
+   ```bash
+   node --env-file=/var/www/studyunith/shared/migrate.env scripts/migrate-gatpat-snapshot.mjs
+   node --env-file=/var/www/studyunith/shared/migrate.env node_modules/prisma/build/index.js migrate status
+   ```
+
+4. เทียบจำนวนและ ID ของ WebA กับ snapshot ที่กู้ ตรวจปี พ.ศ. และบันทึกจำนวนเช็กอินซ้ำที่ถูกเปลี่ยนสถานะตาม migration ยืนยัน WebB ยังไม่มีข้อมูลธุรกิจจาก UAT จากนั้นจัดสิทธิ์ runtime ให้เข้าถึงฐานรวมตามที่ต้องใช้
+5. คงแบนเนอร์และคลังไฟล์นำเข้าไว้นอก release ใน `migrate.env` ตั้ง `GATPATA_LEGACY_BANNERS_DIR` เป็นโฟลเดอร์จาก backup และ `GATPATA_UPLOAD_DIR` เป็นที่เก็บถาวร แล้วรัน `node --env-file=/var/www/studyunith/shared/migrate.env scripts/migrate-gatpat-banners.mjs` จาก checkout เดิม สคริปต์จะเก็บไฟล์แบนเนอร์เดิมใต้ `legacy/` และตรวจ checksum เมื่อพบไฟล์ชื่อเดิม คัดลอกคลังนำเข้าไปยัง `GATPATA_IMPORT_DIR` และทดสอบว่าแอปอ่านไฟล์เดิมได้
+
+## 4. เริ่มแอปใหม่และทดสอบ HTTPS ก่อนเปลี่ยน DNS
+
+เตรียม `/var/www/studyunith/shared/app.env` สิทธิ์ `0600` สำหรับ service account กำหนด `DATABASE_URL` ของฐานรวม, `NEXTAUTH_URL=https://www.studyunith.com`, `NEXT_PUBLIC_SITE_URL=https://www.studyunith.com`, `GATPATA_LEGACY_HOSTS=studyunith.com,www.studyunith.com` และ secret ของ `NEXTAUTH_SECRET`, `PORTAL_SESSION_SECRET`, `WEBB_STUDENT_SESSION_SECRET` ชี้ `GATPATA_UPLOAD_DIR`, `GATPATA_IMPORT_DIR`, `WEBB_UAT_ARTIFACTS_DIR`, `WEBB_UAT_SOLUTION_ARTIFACTS_DIR` และ `WEBB_SOLUTION_VIDEO_DIR` ไปยังที่เก็บถาวร PDF ใช้ตัวแปร `WEBB_UAT_*_DIR` ตามชื่อที่ runtime รองรับ ตั้ง `WEBB_GLOBAL_SALES_OPEN=false`, `WEBB_PAYMENT_SIMULATOR_ENABLED=false` และ `WEBB_UAT_MODE=false`
+
+ค่า `GATPATA_LEGACY_HOSTS` ใน artifact นี้ใช้ค่าเริ่มต้นสองโดเมนข้างต้น หากเปลี่ยนรายชื่อโดเมน ให้สร้าง artifact ใหม่ด้วยค่าที่ต้องการและทดสอบ redirect อีกครั้ง
+
+คำสั่ง runtime คือ `node --env-file=/var/www/studyunith/shared/app.env server.js` จาก release ที่ผ่าน checksum เริ่ม `studyunith-main` ด้วย PM2 ของ service account เดิม ระบุ loopback และพอร์ตใหม่สำหรับแอปรวมและคงโปรเซส API พอร์ต 3000 ไว้
+
+```bash
+cd "$release_dir"
+NODE_ENV=production HOSTNAME=127.0.0.1 PORT=3100 \
+  pm2 start ./server.js --name studyunith-main --cwd "$PWD" \
+  --interpreter "$(command -v node)" \
+  --node-args="--env-file=/var/www/studyunith/shared/app.env"
+curl --fail --silent --show-error http://127.0.0.1:3100/api/auth/csrf >/dev/null
+```
+
+ออกหรือยืนยันใบรับรอง HTTPS ที่ครอบคลุม `studyunith.com` และ `www.studyunith.com` ก่อนเปลี่ยน `A`/`CNAME` ใช้ DNS-01 ที่ Hostinger หากยังชี้เว็บเดิม โดยเพิ่ม TXT ที่ `_acme-challenge` และ `_acme-challenge.www` ตามค่าที่ผู้ให้ใบรับรองแจ้ง และตรวจการต่ออายุ วาง vhost สำหรับสองชื่อนี้แยกจาก API และ video สำหรับช่วงทดสอบใช้ listener `127.0.0.1:8443` เพื่อคง public routing เดิมไว้
+
+```nginx
+server {
+    listen 127.0.0.1:8443 ssl;
+    server_name studyunith.com www.studyunith.com;
+    ssl_certificate /etc/letsencrypt/live/<certificate-name>/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/<certificate-name>/privkey.pem;
+
+    location / {
+        proxy_pass http://127.0.0.1:3100;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Host $host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $remote_addr;
+    }
+}
+```
+
+แทน `<certificate-name>` ด้วยชื่อใบรับรองจริง ตั้ง `client_max_body_size` เฉพาะ route อัปโหลดใน vhost ใหม่ให้เผื่อ multipart ตามขีดจำกัดของแอป หากใช้ค่าเริ่มต้นให้ใช้ `6m` สำหรับแบนเนอร์ WebA, `65m` สำหรับ Excel ขนาด 64 MiB, `52m` สำหรับ PDF ขนาด 50 MiB และ `101m` สำหรับ WebB video upload ซึ่งรับทีละชิ้น 95 MiB และรองรับ multipart เดิมขนาดไฟล์ 100 MiB เผื่อ `proxy_read_timeout 300s` เฉพาะ preview/apply ของ Excel และตรวจไฟล์ตัวอย่างผ่าน Nginx ก่อนเปิดใช้จริง ใช้ `sudo nginx -t && sudo systemctl reload nginx` หลังตรวจการตั้งค่าแล้ว ทดสอบ SNI, Host และใบรับรองทั้งสองชื่อจาก VPS โดยคงการตรวจ TLS ของ `curl`
+
+```bash
+(
+  set -e
+  for hostname in studyunith.com www.studyunith.com; do
+    curl --fail --silent --show-error \
+      --connect-to "$hostname:443:127.0.0.1:8443" \
+      "https://$hostname/api/auth/csrf" >/dev/null
+  done
+)
+```
+
+ตรวจ WebA ด้วยบัญชีเดิม ค้นหา ใบสมัคร แบนเนอร์ ประวัตินำเข้า และเช็กอินด้วยข้อมูลทดสอบใน staging ตรวจ `/admin/manage-students?q=…`, `/login?from=/admin/upload-students` และ `/student/exam/:id` ผ่าน host เดิม ตรวจ `/webb` และ `/webb/products` ว่าเปิดได้กับฐานเริ่มต้น โดยใช้งานทดสอบที่มีการเขียนบนฐานซ้อมแยก ตรวจ API พอร์ต 3000 และการควบคุมสิทธิ์ video เทียบผลก่อนเริ่มงาน
+
+## 5. เปิดรับ traffic แล้วตรวจรับ
+
+1. หลังอนุมัติช่วงหยุดงานเขียนและตรวจข้อมูลปลายทาง ให้นำ vhost ของ `studyunith.com` กับ `www.studyunith.com` ไปผูกกับ public HTTPS ตาม listener ของ VPS ให้ `www` proxy ไปยัง `127.0.0.1:3100` ตามชื่อหลักที่ใช้อยู่ ให้ apex เปลี่ยนเส้นทางด้วย `return 308 https://www.studyunith.com$request_uri;` และให้ HTTP ของสองชื่อนี้ไป HTTPS ตรวจ `nginx -t` แล้ว reload หาก DNS ยังชี้ที่อื่น ให้ตรวจ TLS จากภายนอกด้วย `curl --resolve` ชี้ทั้งสองชื่อไป IP จริงของ VPS ก่อนเปลี่ยน DNS ตรวจเส้นทาง `api.studyunith.com` และ `video.studyunith.com` เทียบกับผลก่อนเริ่มงาน
+2. ใน Hostinger zone `studyunith.com` เปลี่ยนเฉพาะ `@` ให้ `A` ชี้ IPv4 จริงของ VPS และ `www` ให้ `CNAME` ชี้ `studyunith.com` หรือคง `A` ที่ชี้ VPS เดียวกัน ใช้ `AAAA` เฉพาะที่ VPS รับ IPv6 และตรวจ HTTPS แล้ว หาก DNS ทั้งสองชื่อชี้ VPS ถูกต้องอยู่แล้ว ให้ใช้การสลับ Nginx เป็นจุด cutover ตรวจผลจากภายนอกก่อนเปิดรับงานเขียน
+3. WebB ใช้ WebA Super Admin ที่ได้รับมอบหมายกด **เริ่มต้น WebB Admin** ครั้งเดียวจาก `/webb/admin/dashboard` แล้วสร้างบัญชีจริงแยกตามบทบาท เปิด exam sweep worker ภายใต้ PM2 ก่อนเปิดสอบจริง โดยใช้ `WEBB_APP_URL=http://127.0.0.1:3100` และ `WEBB_EXAM_SWEEP_TOKEN` เดียวกับแอป หลังตรวจรับแล้วใช้ `pm2 save` กับ service account เดิม และตรวจการเริ่มอัตโนมัติของ PM2 ทดสอบ Feedback และลืมรหัสผ่านกับบัญชีผู้ส่ง Resend และอีเมลฝ่ายสนับสนุนที่อนุมัติ การเปิดขาย WebB รอช่องทางชำระเงินจริงที่ผ่านการทดสอบ
+
+## 6. สลับกลับและอัปเดตครั้งถัดไป
+
+- ก่อนเปิดรับงานเขียน หากตรวจรับไม่ผ่าน ให้คืน vhost และปลายทางเว็บเดิม รวมถึง `@`/`www` ตามข้อมูลก่อนเปลี่ยน ถ้ามีการแก้ DNS ให้เผื่อเวลา cache ตาม TTL เว็บเดิมใช้ฐาน `gatpat_prod` และโปรเซสเดิมที่เก็บไว้ หากฐานใหม่รับงานเขียนแล้ว ให้หยุดงานเขียน สำรองทั้งสองฐาน และกระทบยอดข้อมูลก่อนย้อนกลับ
+- เมื่อฐานรวมตั้งต้นเสร็จแล้ว ใช้ `npm run db:migrate` สำหรับ release ถัดไปจาก source checkout ของ SHA เดียวกับ artifact พร้อม Prisma CLI และ environment สำหรับฐานรวม ตรวจว่า migration ทำงานร่วมกับ release เดิมระหว่างสลับได้ หากต้องหยุดงานเขียนให้กำหนดช่วงไว้ก่อน สำรองและทดสอบกู้ฐานรวมก่อนให้ job เดียวรัน migration จากนั้นเริ่ม candidate ตรวจ smoke test และสลับ Nginx ไปยัง release ที่ผ่านการตรวจ ระบบ GitHub ในรอบนี้สร้าง artifact ส่วนการรัน migration และสลับ traffic อยู่กับเจ้าของระบบ

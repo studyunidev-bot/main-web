@@ -24,8 +24,8 @@ const nextConfig = {
     },
   } : {}),
   compress: true,
-  // The server PDF parser loads its worker relative to the installed PDF.js module.
-  serverExternalPackages: ["pdfjs-dist"],
+  // PDF.js loads its worker relative to the module and ExcelJS loads optional server integrations.
+  serverExternalPackages: ["pdfjs-dist", "exceljs"],
   allowedDevOrigins: [
     "127.0.0.1",
     "localhost",

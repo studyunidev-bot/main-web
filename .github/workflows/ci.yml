@@ -102,12 +102,15 @@ jobs:
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
           import { readFile } from 'node:fs/promises';
+          import { Readable } from 'node:stream';
           import { createCanvas } from '@napi-rs/canvas';
+          import ExcelJS from 'exceljs';
           import { getDocument, VerbosityLevel } from 'pdfjs-dist/legacy/build/pdf.mjs';
           import sharp from 'sharp';
 
-          async function expectResponse(path, status) {
+          async function expectResponse(path, status, headers) {
             const response = await fetch(new URL(path, process.env.NEXTAUTH_URL), {
+              headers,
               redirect: 'manual',
               signal: AbortSignal.timeout(10000),
             });
@@ -116,6 +119,9 @@ jobs:
             return response;
           }
 
+          const legacy = await expectResponse('/admin/manage-students?q=check', 307, { host: 'www.studyunith.com' });
+          assert.equal(legacy.headers.get('location'), '/gatpat/admin/students?q=check');
+          await expectResponse('/student/search', 200, { host: 'www.studyunith.com' });
           await expectResponse('/gatpat/student/search', 200);
           await expectResponse('/api/gatpat/admin/students', 401);
           await expectResponse('/webb', 200);
@@ -129,6 +135,15 @@ jobs:
           const logo = await expectResponse('/images/logo/logo.png', 200);
           assert.equal((await sharp(Buffer.from(await logo.arrayBuffer())).metadata()).format, 'png');
           assert.ok(createCanvas(1, 1).getContext('2d'), 'Native PDF canvas');
+
+          const workbook = new ExcelJS.Workbook();
+          workbook.addWorksheet('CI').addRow(['ทดสอบนำเข้า']);
+          const xlsx = Readable.from([await workbook.xlsx.writeBuffer()]);
+          const rows = [];
+          for await (const worksheet of new ExcelJS.stream.xlsx.WorkbookReader(xlsx)) {
+            for await (const row of worksheet) rows.push(row.getCell(1).value);
+          }
+          assert.deepEqual(rows, ['ทดสอบนำเข้า']);
 
           const pdf = getDocument({
             data: Uint8Array.from(await readFile('public/exams/tgat/tgat1-set-04.pdf')),

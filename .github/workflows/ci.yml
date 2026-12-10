@@ -186,6 +186,7 @@ jobs:
       actions: read
       contents: read
     uses: ./.github/workflows/vps-transfer.yml
+    secrets: inherit
     with:
       target: staging
       revision: ${{ github.sha }}

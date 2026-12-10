@@ -49,7 +49,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: '22'
+          node-version: '22.14.0'
           cache: npm
       - name: Install dependencies
         run: npm ci --include=dev
@@ -64,10 +64,24 @@ jobs:
           npm run db:migrate
           npx --no-install prisma migrate status
       - name: Build production app
+        env:
+          STUDYUNITH_BUILD_STANDALONE: '1'
         run: npm run build
-      - name: Smoke test both apps
+      - name: Package and extract VPS release
         run: |
-          node scripts/start-next.mjs --hostname 127.0.0.1 --port 3100 > "$RUNNER_TEMP/studyunith.log" 2>&1 &
+          bash scripts/package-studyunith-vps.sh "$GITHUB_SHA" "$RUNNER_TEMP/studyunith-vps"
+          cd "$RUNNER_TEMP/studyunith-vps"
+          archive="studyunith-vps-$GITHUB_SHA.tar.gz"
+          sha256sum --check "$archive.sha256"
+          mkdir "$RUNNER_TEMP/studyunith-runtime"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/studyunith-runtime"
+          test "$(cat "$RUNNER_TEMP/studyunith-runtime/REVISION")" = "$GITHUB_SHA"
+          du -h "$archive"
+          du -sh "$RUNNER_TEMP/studyunith-runtime"
+      - name: Smoke test both apps from the VPS release
+        run: |
+          cd "$RUNNER_TEMP/studyunith-runtime"
+          HOSTNAME=127.0.0.1 PORT=3100 node server.js > "$RUNNER_TEMP/studyunith.log" 2>&1 &
           app_pid=$!
           trap 'kill "$app_pid" 2>/dev/null || true' EXIT
 
@@ -87,6 +101,10 @@ jobs:
 
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
+          import { readFile } from 'node:fs/promises';
+          import { createCanvas } from '@napi-rs/canvas';
+          import { getDocument, VerbosityLevel } from 'pdfjs-dist/legacy/build/pdf.mjs';
+          import sharp from 'sharp';
 
           async function expectResponse(path, status) {
             const response = await fetch(new URL(path, process.env.NEXTAUTH_URL), {
@@ -105,4 +123,34 @@ jobs:
           const catalog = await expectResponse('/api/webb/home-catalog?includeTutors=names', 200);
           assert.ok(Array.isArray((await catalog.json()).data), 'WebB catalog response');
           await expectResponse('/api/webb/admin/session', 401);
+          const worker = await expectResponse('/api/webb/pdf-worker', 200);
+          assert.match(worker.headers.get('content-type') ?? '', /javascript/);
+          assert.ok((await worker.text()).length > 10000, 'PDF worker body');
+          const logo = await expectResponse('/images/logo/logo.png', 200);
+          assert.equal((await sharp(Buffer.from(await logo.arrayBuffer())).metadata()).format, 'png');
+          assert.ok(createCanvas(1, 1).getContext('2d'), 'Native PDF canvas');
+
+          const pdf = getDocument({
+            data: Uint8Array.from(await readFile('public/exams/tgat/tgat1-set-04.pdf')),
+            verbosity: VerbosityLevel.ERRORS,
+            stopAtErrors: true,
+            disableFontFace: true,
+            useSystemFonts: false,
+          });
+          try {
+            const document = await pdf.promise;
+            const page = await document.getPage(1);
+            assert.ok((await page.getOperatorList()).fnArray.length > 0, 'First page of sample PDF');
+          } finally {
+            await pdf.destroy();
+          }
           NODE
+      - name: Upload tested VPS release
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: studyunith-vps-${{ github.sha }}
+          path: ${{ runner.temp }}/studyunith-vps/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

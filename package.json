@@ -66,5 +66,10 @@
     "prisma": "^7.10.0",
     "@playwright/test": "1.64.1",
     "tsx": "^4.23.0"
+  },
+  "overrides": {
+    "exceljs": {
+      "unzipper": "0.12.5"
+    }
   }
 }

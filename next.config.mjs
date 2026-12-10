@@ -5,12 +5,24 @@ const gatpatLegacyAdminAliases = {
   "rights-management": "forfeit-requests",
   "schedule-settings": "settings",
 };
+const buildVpsStandalone = process.env.STUDYUNITH_BUILD_STANDALONE === "1";
 
 /** @type {import("next").NextConfig} */
 const nextConfig = {
   ...(process.env.NODE_ENV === "development" && process.env.WEBB_DEV_DIST_DIR
     ? { distDir: process.env.WEBB_DEV_DIST_DIR }
     : {}),
+  ...(buildVpsStandalone ? {
+    output: "standalone",
+    outputFileTracingIncludes: {
+      "/*": [
+        "./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs",
+        "./node_modules/pdfjs-dist/build/pdf.worker.min.mjs",
+        "./node_modules/@napi-rs/canvas/**/*",
+        "./node_modules/@napi-rs/canvas-linux-x64-gnu/**/*",
+      ],
+    },
+  } : {}),
   compress: true,
   // The server PDF parser loads its worker relative to the installed PDF.js module.
   serverExternalPackages: ["pdfjs-dist"],

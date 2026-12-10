@@ -1,0 +1,75 @@
+name: Transfer tested VPS release
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        required: true
+      revision:
+        type: string
+        required: true
+      run_id:
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  activate:
+    name: Activate VPS release
+    if: github.ref == 'refs/heads/main' && (inputs.target == 'staging' || inputs.target == 'production')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    environment: vps-${{ inputs.target }}
+    concurrency:
+      group: studyunith-vps-${{ inputs.target }}
+      cancel-in-progress: false
+    steps:
+      - name: Check revision for staging
+        if: inputs.target == 'staging'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ inputs.revision }}
+        run: |
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          test "$latest" = "$REVISION" || {
+            echo 'A newer commit is on main. Use its staging run.' >&2
+            exit 1
+          }
+      - name: Download verified archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: studyunith-vps-${{ inputs.revision }}
+          path: ${{ runner.temp }}/studyunith-artifact
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Send archive to the restricted VPS account
+        env:
+          REVISION: ${{ inputs.revision }}
+          VPS_HOST: ${{ vars.VPS_HOST }}
+          VPS_USER: ${{ vars.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [[ $REVISION =~ ^[0-9a-f]{40}$ ]]
+          [[ $VPS_HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && $VPS_USER =~ ^[a-z_][a-z0-9_-]*$ ]]
+          test "$VPS_USER" != root
+          test -n "$VPS_SSH_KEY" && test -n "$VPS_KNOWN_HOSTS"
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          printf '%s\n' "$VPS_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          cd "$RUNNER_TEMP/studyunith-artifact"
+          archive="studyunith-vps-$REVISION.tar.gz"
+          checksum_line=$(sha256sum "$archive")
+          test "$checksum_line" = "$(cat "$archive.sha256")"
+          checksum=${checksum_line%% *}
+          ssh -T -i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+            -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+            "$VPS_USER@$VPS_HOST" "deploy $REVISION $checksum" < "$archive"

@@ -46,7 +46,6 @@ const nextConfig = {
     const host = { type: "host", value: `(?:${legacyHosts.join("|")})` };
     const aliases = Object.entries(gatpatLegacyAdminAliases);
     return [
-      { source: "/", destination: "/student/search", has: [host], permanent: false },
       { source: "/admin", destination: "/gatpat/admin/dashboard", has: [host], permanent: false },
       { source: `/admin/:section(${gatpatAdminSections.join("|")})`, destination: "/gatpat/admin/:section", has: [host], permanent: false },
       ...aliases.map(([legacy, section]) => ({
@@ -67,7 +66,6 @@ const nextConfig = {
   },
   async rewrites() {
     return [
-      { source: "/student/search", destination: "/gatpat/student/search" },
       { source: "/student/search/:identifier", destination: "/gatpat/student/search/:identifier" },
       { source: "/student/applications", destination: "/gatpat/student/applications" },
     ];

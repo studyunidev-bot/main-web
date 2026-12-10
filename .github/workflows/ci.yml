@@ -10,13 +10,12 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: studyunith-ci-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   verify:
     name: Verify WebA and WebB
+    concurrency:
+      group: studyunith-ci-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -78,6 +77,8 @@ jobs:
           test "$(cat "$RUNNER_TEMP/studyunith-runtime/REVISION")" = "$GITHUB_SHA"
           test ! -e "$RUNNER_TEMP/studyunith-runtime/.local"
           test ! -e "$RUNNER_TEMP/studyunith-runtime/.data"
+          test ! -e "$RUNNER_TEMP/studyunith-runtime/node_modules/@img/sharp-libvips-linuxmusl-x64"
+          grep -Eq '^[0-9a-f]{64}$' "$RUNNER_TEMP/studyunith-runtime/MIGRATIONS_SHA256"
           du -h "$archive"
           du -sh "$RUNNER_TEMP/studyunith-runtime"
       - name: Smoke test both apps from the VPS release
@@ -88,7 +89,7 @@ jobs:
           trap 'kill "$app_pid" 2>/dev/null || true' EXIT
 
           ready=0
-          for attempt in {1..30}; do
+          for ((attempt = 0; attempt < 30; attempt++)); do
             if curl --silent --fail --max-time 2 "$NEXTAUTH_URL/api/auth/csrf" > /dev/null; then
               ready=1
               break
@@ -105,8 +106,6 @@ jobs:
             --output /dev/null --write-out '%{http_code} %header{location}' \
             "$NEXTAUTH_URL/admin/manage-students?q=check")
           test "$legacy" = '307 /gatpat/admin/students?q=check'
-          curl --fail --silent --show-error --max-time 10 --header 'Host: www.studyunith.com' \
-            "$NEXTAUTH_URL/student/search" > /dev/null
 
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
@@ -116,9 +115,10 @@ jobs:
           import { getDocument, VerbosityLevel } from 'pdfjs-dist/legacy/build/pdf.mjs';
           import sharp from 'sharp';
 
-          async function expectResponse(path, status) {
+          async function expectResponse(path, status, headers) {
             const response = await fetch(new URL(path, process.env.NEXTAUTH_URL), {
               redirect: 'manual',
+              headers,
               signal: AbortSignal.timeout(10000),
             });
             assert.equal(response.status, status, path);
@@ -126,9 +126,16 @@ jobs:
             return response;
           }
 
-          await expectResponse('/gatpat/student/search', 200);
+          for (const host of ['studyunith.com', 'www.studyunith.com']) {
+            const headers = { host };
+            const home = await (await expectResponse('/', 200, headers)).text();
+            assert.match(home, /href="\/gatpat\/student\/search"/);
+            assert.match(home, /href="\/webb"/);
+            await expectResponse('/student/search', 404, headers);
+            await expectResponse('/gatpat/student/search', 200, headers);
+            await expectResponse('/webb', 200, headers);
+          }
           await expectResponse('/api/gatpat/admin/students', 401);
-          await expectResponse('/webb', 200);
           await expectResponse('/webb/products', 200);
           const catalog = await expectResponse('/api/webb/home-catalog?includeTutors=names', 200);
           assert.ok(Array.isArray((await catalog.json()).data), 'WebB catalog response');
@@ -170,3 +177,16 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+
+  staging:
+    name: Staging
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.STUDYUNITH_STAGE_AUTO_DEPLOY == 'true'
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/vps-transfer.yml
+    with:
+      target: staging
+      revision: ${{ github.sha }}
+      run_id: ${{ github.run_id }}

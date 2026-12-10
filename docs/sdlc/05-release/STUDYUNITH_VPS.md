@@ -102,7 +102,7 @@ server {
 )
 ```
 
-ตรวจ WebA ด้วยบัญชีเดิม ค้นหา ใบสมัคร แบนเนอร์ ประวัตินำเข้า และเช็กอินด้วยข้อมูลทดสอบใน staging ตรวจ `/admin/manage-students?q=…`, `/login?from=/admin/upload-students` และ `/student/exam/:id` ผ่าน host เดิม ตรวจ `/webb` และ `/webb/products` ว่าเปิดได้กับฐานเริ่มต้น โดยใช้งานทดสอบที่มีการเขียนบนฐานซ้อมแยก ตรวจ API พอร์ต 3000 และการควบคุมสิทธิ์ video เทียบผลก่อนเริ่มงาน
+ตรวจ WebA ด้วยบัญชีเดิม ค้นหา ใบสมัคร แบนเนอร์ ประวัตินำเข้า และเช็กอินด้วยข้อมูลทดสอบใน staging ตรวจ `/` ว่าแสดงตัวเลือก WebA และ WebB ทั้งสองชื่อโดเมน ตรวจ `/gatpat/student/search`, `/admin/manage-students?q=…`, `/login?from=/admin/upload-students` และ `/student/exam/:id` ผ่าน host เดิม ตรวจ `/webb` และ `/webb/products` ว่าเปิดได้กับฐานเริ่มต้น โดยใช้งานทดสอบที่มีการเขียนบนฐานซ้อมแยก ตรวจ API พอร์ต 3000 และการควบคุมสิทธิ์ video เทียบผลก่อนเริ่มงาน
 
 ## 5. เปิดรับ traffic แล้วตรวจรับ
 
@@ -113,4 +113,42 @@ server {
 ## 6. สลับกลับและอัปเดตครั้งถัดไป
 
 - ก่อนเปิดรับงานเขียน หากตรวจรับไม่ผ่าน ให้คืน vhost และปลายทางเว็บเดิม รวมถึง `@`/`www` ตามข้อมูลก่อนเปลี่ยน ถ้ามีการแก้ DNS ให้เผื่อเวลา cache ตาม TTL เว็บเดิมใช้ฐาน `gatpat_prod` และโปรเซสเดิมที่เก็บไว้ หากฐานใหม่รับงานเขียนแล้ว ให้หยุดงานเขียน สำรองทั้งสองฐาน และกระทบยอดข้อมูลก่อนย้อนกลับ
-- เมื่อฐานรวมตั้งต้นเสร็จแล้ว ใช้ `npm run db:migrate` สำหรับ release ถัดไปจาก source checkout ของ SHA เดียวกับ artifact พร้อม Prisma CLI และ environment สำหรับฐานรวม ตรวจว่า migration ทำงานร่วมกับ release เดิมระหว่างสลับได้ หากต้องหยุดงานเขียนให้กำหนดช่วงไว้ก่อน สำรองและทดสอบกู้ฐานรวมก่อนให้ job เดียวรัน migration จากนั้นเริ่ม candidate ตรวจ smoke test และสลับ Nginx ไปยัง release ที่ผ่านการตรวจ ระบบ GitHub ในรอบนี้สร้าง artifact ส่วนการรัน migration และสลับ traffic อยู่กับเจ้าของระบบ
+- เมื่อฐานรวมตั้งต้นเสร็จแล้ว ใช้ `npm run db:migrate` สำหรับ release ถัดไปจาก source checkout ของ SHA เดียวกับ artifact พร้อม Prisma CLI และ environment สำหรับฐานรวม ตรวจว่า migration ทำงานร่วมกับ release เดิมระหว่างสลับได้ หากต้องหยุดงานเขียนให้กำหนดช่วงไว้ก่อน สำรองและทดสอบกู้ฐานรวมก่อนให้ job เดียวรัน migration จากนั้นเริ่ม candidate ตรวจ smoke test และสลับ Nginx ไปยัง release ที่ผ่านการตรวจ การรัน migration และสลับ traffic ครั้งแรกอยู่กับเจ้าของระบบ
+
+## 7. เปิด GitHub Actions สำหรับ VPS
+
+งาน Verify ใน GitHub สร้างและทดสอบ Linux x64 standalone ด้วย PostgreSQL ชั่วคราว แล้วเก็บ archive และ SHA-256 ของ commit เดียวกัน การส่งรุ่นใช้แค่ SSH และ unpack บน VPS ไม่มี runner, Git checkout, npm install, Next.js build หรือ Prisma CLI ประจำเครื่อง กระบวนการ deploy เก็บรุ่นปัจจุบันกับรุ่นก่อนหน้า ชะลอการสลับจนตรวจ archive สำเร็จ และคืนรุ่นก่อนเมื่อเริ่มแอปหรือตรวจ HTTP ไม่ผ่าน การสลับใช้ Node process เดียวต่อสภาพแวดล้อม จึงมีช่วง restart สั้น ๆ
+
+เตรียม `staging` ก่อนโดยใช้พอร์ต `3101` ข้าง staging แบบเดิมที่ `3100` ใช้ `production` กับพอร์ต `3102` หลังตรวจรับฐานรวมที่จะใช้จริง ทั้งสองพอร์ตต้อง bind เฉพาะ loopback ส่วน API เดิมอยู่ `3000` ให้ใช้บัญชีและ SSH key แยกกันในแต่ละสภาพแวดล้อม แล้วทำตามขั้นตอนต่อไปนี้ในฐานะเจ้าของ VPS
+
+1. สร้าง system user `studyunith-staging` โดยให้ `/var/lib/studyunith-staging` เป็น home ที่ `root` เป็นเจ้าของ และมี `/bin/bash` เป็น login shell สำหรับ forced command สร้าง `/var/www/studyunith/managed/staging/releases` และโฟลเดอร์เก็บไฟล์ staging ที่บัญชีนี้เขียนได้ ติดตั้ง `scripts/receive-studyunith-vps-release.sh` ที่ `/usr/local/libexec/studyunith/receive-release` เป็นไฟล์ `root:root` โหมด `0755` และให้โฟลเดอร์ parent เป็นของ `root`
+2. ติดตั้ง public key ใน `/var/lib/studyunith-staging/.ssh/authorized_keys` โดยให้ทั้ง `.ssh` และไฟล์เป็นของ `root` และผู้ใช้ deploy เขียนไม่ได้ ใช้บรรทัด `restrict,command="/usr/local/libexec/studyunith/receive-release staging" ssh-ed25519 <public-key>` และตรวจ SSH host key บน VPS เพื่อนำบรรทัด `known_hosts` ที่ตรงกับชื่อหรือ IP ที่ GitHub จะใช้ไปตั้งใน GitHub Secrets
+3. เตรียม `/etc/studyunith/staging/app.env` เป็นไฟล์ของ `root` โหมด `0600` ชี้ `DATABASE_URL` ไปฐาน staging เท่านั้น เก็บ secret ของ staging ไว้ใน VPS และชี้โฟลเดอร์แบนเนอร์ คลังนำเข้า PDF และวิดีโอไปตำแหน่งถาวรของ staging ที่บัญชีนี้อ่านเขียนได้ หากย้ายจาก staging แบบเดิมให้คัดลอกไฟล์ในโฟลเดอร์ staging ไปตำแหน่งใหม่ เก็บข้อมูล production และไฟล์วิดีโอเดิมไว้ต่างหาก
+4. ตรวจ `prisma migrate status` กับฐานเป้าหมายจาก checkout ที่ตรงกับ artifact แล้วคัดลอก `MIGRATIONS_SHA256` จาก archive ที่ผ่าน CI ไปเป็น `/etc/studyunith/staging/migrations.sha256` ให้ `root` เป็นเจ้าของและบัญชี deploy อ่านได้ Receiver จะปฏิเสธรุ่นที่มีชุด migration ต่างจากที่อนุมัติ และจะปฏิเสธการสลับถ้ารุ่นปัจจุบันใช้ชุด migration คนละชุด งานเปลี่ยน schema ใช้ขั้นตอนสำรองและ migration ในข้อ 6 โดยเจ้าของระบบต้องตรวจความเข้ากันได้ก่อนอัปเดตรุ่นและตัวตรวจชุด migration
+5. สร้าง systemd unit ด้านล่างและตรวจด้วย `systemd-analyze verify` จากนั้น `systemctl daemon-reload` และ `systemctl enable studyunith-staging.service` ให้ receiver เป็นผู้เริ่ม service เมื่อมี `current` รุ่นแรก เพิ่มกฎผ่าน `visudo` เฉพาะ `studyunith-staging ALL=(root) NOPASSWD: /usr/bin/systemctl restart studyunith-staging.service, /usr/bin/systemctl stop studyunith-staging.service`
+
+```ini
+[Unit]
+Description=Study Unith staging
+After=network.target postgresql.service
+
+[Service]
+User=studyunith-staging
+WorkingDirectory=/var/www/studyunith/managed/staging/current
+EnvironmentFile=/etc/studyunith/staging/app.env
+ExecStart=/usr/bin/env NODE_ENV=production HOSTNAME=127.0.0.1 PORT=3101 /opt/studyunith/node-v22.24.0-linux-x64/bin/node server.js
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=20s
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
+```
+
+สำหรับ production ใช้โครงสร้างเดียวกันโดยแทน `staging` ด้วย `production` และเปลี่ยนพอร์ตเป็น `3102` ผูก `DATABASE_URL` กับฐานรวมใหม่ที่รับการตรวจแล้ว และใช้ key คนละชุด กำหนด `WEBB_APP_URL` ให้ worker ใช้พอร์ตของ environment ที่ถูกต้องและให้ worker ชี้ผ่าน `current` หากเปิดใช้ใน production ให้รีสตาร์ต worker ภายใต้การควบคุมของเจ้าของระบบเมื่อปล่อยรุ่นที่แก้ worker
+
+ใน GitHub ให้สร้าง Environments `vps-staging` และ `vps-production` จำกัด deploy branch เป็น `main` ตั้ง variables `VPS_HOST`, `VPS_USER` และ secrets `VPS_SSH_KEY`, `VPS_KNOWN_HOSTS` ตาม environment เปิด `Required reviewers` ที่ `vps-production` ก่อนใส่ production key เมื่อเตรียม staging เสร็จแล้วให้ตั้ง repository variable `STUDYUNITH_STAGE_AUTO_DEPLOY=true` และนำ PR เข้า `main` เพื่อเริ่ม deploy ครั้งแรก หลังแอปใหม่ตอบจาก `3101` แล้วจึงเปลี่ยน `proxy_pass` เฉพาะ vhost staging ให้ใช้พอร์ตใหม่ ตรวจ HTTPS ผ่าน `8443` และหยุดโปรเซส staging แบบเดิมเมื่อใช้งาน `3101` ได้แล้ว เพื่อลดหน่วยความจำ หากต้องการหยุด deploy อัตโนมัติให้ตั้งตัวแปรกลับเป็น `false`
+
+เมื่อทดสอบ staging ผ่าน ให้ใช้ **Promote tested release to production** ที่ Actions และใส่ Run ID ของ StudyUnith CI บน `main` ที่ deploy staging สำเร็จ Workflow จะดาวน์โหลด artifact เดิมและรอการอนุมัติ production การเปิด public traffic ครั้งแรกใช้ข้อ 5 โดยชี้ vhost ของเว็บรวมไป `3102` หลังตรวจรับ ชื่อโดเมน `api` และ `video` ใช้ vhost เดิม

@@ -19,7 +19,7 @@ export default function ApplicationsListClient() {
     fetch("/api/gatpat/portal/search", { cache: "no-store" })
       .then(async (response) => {
         if (response.status === 401) {
-          if (active) router.replace("/student/search");
+          if (active) router.replace("/gatpat/student/search");
           return;
         }
         const body = await response.json();

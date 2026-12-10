@@ -12,7 +12,7 @@ export const testerSections: readonly TesterSection[] = [
         id: "SYS-01",
         title: "หน้าเลือกบริการ เส้นทางเดิม และลิงก์ที่หาไม่พบ",
         role: "ผู้เยี่ยมชม / Student ที่เข้าสู่ระบบ",
-        pages: ["/", "/[lang]", "/th", "/en", "/ja", "/zh", "/student/search", "/student/search/[identifier]", "/student/applications"],
+        pages: ["/", "/[lang]", "/th", "/en", "/ja", "/zh", "/gatpat/student/search", "/gatpat/student/search/[identifier]", "/gatpat/student/applications"],
         steps: [
           "เข้าหน้าหลักจากเบราว์เซอร์สะอาด เปิดทั้งสองบริการและย้อนกลับ ลองเส้นทางภาษา ลิงก์เดิมของ Web A และ path ย่อยที่ไม่มีจริงภายใต้ /webb",
           "เปิดหน้าแรกจาก context ที่มี Student session และตรวจปลายทางตาม session guard จากนั้นตรวจเมนู ลิงก์ตรง และ focus ด้วยคีย์บอร์ดที่จอ 402px และ 1440px",

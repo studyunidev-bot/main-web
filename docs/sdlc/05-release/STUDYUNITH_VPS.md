@@ -2,6 +2,12 @@
 
 ใช้กับการย้าย WebA เดิมบน `studyunith.com` ไปยัง Next.js ที่ให้บริการ WebA และ WebB ร่วมกัน โดยใช้ PostgreSQL และเริ่มข้อมูลธุรกิจ WebB จากฐานเปล่า
 
+## ตรวจโค้ดบน GitHub ก่อนเตรียม release
+
+- `StudyUnith CI` รันเมื่อเปิด Pull Request เข้า `main` หรือ push เข้า `main` และ `release/**` ให้กำหนดผล `Verify WebA and WebB` เป็น status check ของ `main` หลัง workflow รันครั้งแรก
+- CI ใช้ PostgreSQL 16 ชั่วคราวบน GitHub runner เพื่อติดตั้ง migrations จากฐานว่าง ตรวจ TypeScript และชุดทดสอบที่ใช้ข้อมูลสังเคราะห์ แล้วเปิด production build เพื่อตรวจหน้าสาธารณะและการกันผู้ใช้ที่ยังไม่เข้าสู่ระบบของทั้งสองเว็บ
+- ผล CI เป็นเงื่อนไขก่อนปล่อย release ให้ทดสอบข้อมูลเดิม ไฟล์ PDF และเส้นทางที่ต้องใช้บัญชีจริงบนฐานทดสอบแยกตามขั้นตอนด้านล่าง
+
 ## เตรียม release และที่เก็บไฟล์
 
 1. ระบุ Git commit ของ release ที่ทดสอบแล้ว และเก็บ commit, โฟลเดอร์แอป, การตั้งค่า reverse proxy และวิธีเริ่มโปรเซสของระบบเดิมไว้สำหรับสลับกลับ

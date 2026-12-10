@@ -1,0 +1,108 @@
+name: StudyUnith CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, 'release/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studyunith-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify WebA and WebB
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: webb_regression_ci
+          POSTGRES_USER: studyunith_ci
+          POSTGRES_PASSWORD: ephemeral_ci_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U studyunith_ci -d webb_regression_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://studyunith_ci:ephemeral_ci_only@127.0.0.1:5432/webb_regression_ci
+      NEXTAUTH_URL: http://127.0.0.1:3100
+      NEXTAUTH_SECRET: github-actions-ci-only-not-for-production
+      WEBB_STUDENT_SESSION_SECRET: github-actions-student-ci-only
+      NEXT_TELEMETRY_DISABLED: 1
+      TZ: UTC
+      WEBB_RUN_LOCAL_DB_TESTS: 0
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install dependencies
+        run: npm ci --include=dev
+      - name: Check TypeScript
+        run: npx --no-install tsc --noEmit --incremental false
+      - name: Test WebA
+        run: node --import tsx --conditions=react-server --test tests/gatpat/*.test.mjs
+      - name: Test WebB
+        run: bash scripts/test-webb.sh
+      - name: Apply PostgreSQL migrations
+        run: |
+          npm run db:migrate
+          npx --no-install prisma migrate status
+      - name: Build production app
+        run: npm run build
+      - name: Smoke test both apps
+        run: |
+          node scripts/start-next.mjs --hostname 127.0.0.1 --port 3100 > "$RUNNER_TEMP/studyunith.log" 2>&1 &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+
+          ready=0
+          for attempt in {1..30}; do
+            if curl --silent --fail --max-time 2 "$NEXTAUTH_URL/api/auth/csrf" > /dev/null; then
+              ready=1
+              break
+            fi
+            if ! kill -0 "$app_pid" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          if [[ "$ready" != 1 ]]; then
+            cat "$RUNNER_TEMP/studyunith.log"
+            exit 1
+          fi
+
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+
+          async function expectResponse(path, status) {
+            const response = await fetch(new URL(path, process.env.NEXTAUTH_URL), {
+              redirect: 'manual',
+              signal: AbortSignal.timeout(10000),
+            });
+            assert.equal(response.status, status, path);
+            console.log(`${path} → ${status}`);
+            return response;
+          }
+
+          await expectResponse('/gatpat/student/search', 200);
+          await expectResponse('/api/gatpat/admin/students', 401);
+          await expectResponse('/webb', 200);
+          await expectResponse('/webb/products', 200);
+          const catalog = await expectResponse('/api/webb/home-catalog?includeTutors=names', 200);
+          assert.ok(Array.isArray((await catalog.json()).data), 'WebB catalog response');
+          await expectResponse('/api/webb/admin/session', 401);
+          NODE

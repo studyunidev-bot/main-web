@@ -111,7 +111,6 @@ jobs:
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
           import { readFile } from 'node:fs/promises';
-          import { Readable } from 'node:stream';
           import { createCanvas } from '@napi-rs/canvas';
           import ExcelJS from 'exceljs';
           import { getDocument, VerbosityLevel } from 'pdfjs-dist/legacy/build/pdf.mjs';
@@ -143,12 +142,9 @@ jobs:
 
           const workbook = new ExcelJS.Workbook();
           workbook.addWorksheet('CI').addRow(['ทดสอบนำเข้า']);
-          const xlsx = Readable.from([await workbook.xlsx.writeBuffer({ useSharedStrings: false })]);
-          const rows = [];
-          for await (const worksheet of new ExcelJS.stream.xlsx.WorkbookReader(xlsx)) {
-            for await (const row of worksheet) rows.push(row.getCell(1).value);
-          }
-          assert.deepEqual(rows, ['ทดสอบนำเข้า']);
+          const importedWorkbook = new ExcelJS.Workbook();
+          await importedWorkbook.xlsx.load(await workbook.xlsx.writeBuffer());
+          assert.equal(importedWorkbook.getWorksheet('CI').getCell('A1').value, 'ทดสอบนำเข้า');
 
           const pdf = getDocument({
             data: Uint8Array.from(await readFile('public/exams/tgat/tgat1-set-04.pdf')),

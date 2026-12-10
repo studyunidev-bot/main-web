@@ -138,7 +138,7 @@ jobs:
 
           const workbook = new ExcelJS.Workbook();
           workbook.addWorksheet('CI').addRow(['ทดสอบนำเข้า']);
-          const xlsx = Readable.from([await workbook.xlsx.writeBuffer()]);
+          const xlsx = Readable.from([await workbook.xlsx.writeBuffer({ useSharedStrings: false })]);
           const rows = [];
           for await (const worksheet of new ExcelJS.stream.xlsx.WorkbookReader(xlsx)) {
             for await (const row of worksheet) rows.push(row.getCell(1).value);

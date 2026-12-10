@@ -6,7 +6,7 @@
 
 ## 1. ตรวจสภาพเดิมก่อนเตรียม release
 
-- VPS ใช้ Ubuntu x86_64 และ Node.js `22.14.0` โดย CI ใช้เวอร์ชันเดียวกันเพื่อให้ artifact ตรงกับ runtime ตรวจด้วย `uname -m` และ `node --version` แยกทดสอบการอัปเกรด security patch รุ่นที่ยังรองรับในสาย Node.js 22 บน staging ก่อนเปลี่ยน runtime จริง ตรวจพอร์ตด้วย `sudo ss -ltnp` และโปรเซสด้วย `pm2 list` ให้ `demo-app-register-gat-pat-api` ใช้พอร์ต `3000` ต่อไป แอปใหม่ใช้ `127.0.0.1:3100` หลังยืนยันว่าพอร์ตว่าง
+- VPS ใช้ Ubuntu x86_64 และ API เดิมใช้ Node.js `22.14.0` เตรียม Node.js `22.24.0` สำหรับแอปรวมใน path แยก เช่น `/opt/studyunith/node-v22.24.0-linux-x64/` CI ใช้รุ่นนี้สำหรับ build และ smoke test เพราะเป็น security release ในสาย Node.js 22 ตรวจ checksum ของ Linux x64 distribution ก่อนติดตั้ง แล้วตรวจ `uname -m` และเวอร์ชันจาก executable ที่แอปใหม่จะใช้ คง interpreter ของโปรเซส API เดิมไว้ ตรวจพอร์ตด้วย `sudo ss -ltnp` และโปรเซสด้วย `pm2 list` ให้ `demo-app-register-gat-pat-api` ใช้พอร์ต `3000` ต่อไป แอปใหม่ใช้ `127.0.0.1:3100` หลังยืนยันว่าพอร์ตว่าง [Node.js 22.24.0 LTS](https://nodejs.org/en/blog/release/v22.24.0)
 - บันทึกปลายทาง WebA หน้าเว็บเดิมและค่าที่ต้องใช้เพื่อย้อนกลับแยกจากโปรเซส API ตรวจ `sudo nginx -t` และ `sudo nginx -T` ใน VPS เพื่อเก็บค่าปัจจุบันไว้ในที่ปลอดภัย `api.studyunith.com` มีประกาศซ้ำอยู่เดิม ให้คงการตั้งค่า API ทั้งหมดไว้ และคง vhost, TLS และการควบคุมสิทธิ์ของ `video.studyunith.com` ที่ใช้ `/var/www/videos`
 - บันทึกค่า DNS เดิมและ TTL ของ `@` กับ `www` จาก Hostinger ตรวจว่าค่าปลายทางของ `api` และ `video` เป็นอิสระจาก `@`/`www` ถ้าอ้างปลายทางเหล่านี้ผ่าน CNAME ให้หยุดก่อนสลับและตรวจผลกระทบกับเจ้าของระบบ
 - เตรียม `/var/www/studyunith/incoming`, `/var/www/studyunith/releases` และ `/var/www/studyunith/shared` ด้วยสิทธิ์ของผู้ดูแล release ให้โปรเซสแอปอ่านไฟล์ตั้งค่าและเขียนได้เฉพาะที่เก็บข้อมูลที่ต้องใช้
@@ -38,7 +38,7 @@ test -f "$release_dir/scripts/webb-exam-sweep-worker.mjs"
 ## 3. ย้ายข้อมูลไปฐาน PostgreSQL ใหม่
 
 1. ซ้อมจาก dump ที่กู้ลงฐานแยกก่อน ระหว่าง cutover จริงให้หยุดงานเขียน WebA เดิมตามเวลาที่อนุมัติ ตรวจทั้งหน้าเว็บเดิม การเรียก `api.studyunith.com` โดยตรง และงานเบื้องหลังที่ใช้ฐานเดิม รอรายการที่กำลังทำอยู่เสร็จและตรวจว่าไม่มีตัวเขียนค้างก่อนทำ PostgreSQL custom dump ล่าสุดของ `gatpat_prod` และสำรองไฟล์แนบ เก็บทั้งสองชุดในที่เก็บที่จำกัดสิทธิ์ ตรวจ `pg_restore --list` และกู้ dump ลงฐาน staging ชื่อแยกก่อนนำมาใช้ ระหว่าง DNS ยังทยอยเปลี่ยน ให้จุดรับงานเขียนเดิมอยู่ในโหมดหยุดเขียนต่อ เพื่อให้ข้อมูลใหม่เข้าฐานรวมทางเดียว
-2. ใน source checkout ของ SHA เดียวกับ artifact รัน `npm ci --include=dev` เตรียม `/var/www/studyunith/shared/migrate.env` สิทธิ์ `0600` โดยตั้ง `GATPATA_LEGACY_DATABASE_URL` เป็นฐาน staging ที่กู้จาก dump, `GATPATA_TARGET_DATABASE_URL` เป็นชื่อฐานรวมใหม่ที่ยังไม่มี และ `DATABASE_URL` สำหรับ CLI เป็นฐานรวมเดียวกัน บัญชีขั้นนี้ต้องสร้างฐานได้และเชื่อมต่อฐาน `postgres` ได้ ใช้ process environment ที่ชี้เฉพาะฐานที่ตรวจแล้ว
+2. ใน source checkout ของ SHA เดียวกับ artifact ให้ session สำหรับย้ายฐานใช้ `PATH` ที่ขึ้นต้นด้วยโฟลเดอร์ `bin` ของ Node.js `22.24.0` ตรวจ `node --version` แล้วรัน `npm ci --include=dev` เตรียม `/var/www/studyunith/shared/migrate.env` สิทธิ์ `0600` โดยตั้ง `GATPATA_LEGACY_DATABASE_URL` เป็นฐาน staging ที่กู้จาก dump, `GATPATA_TARGET_DATABASE_URL` เป็นชื่อฐานรวมใหม่ที่ยังไม่มี และ `DATABASE_URL` สำหรับ CLI เป็นฐานรวมเดียวกัน บัญชีขั้นนี้ต้องสร้างฐานได้และเชื่อมต่อฐาน `postgres` ได้ ใช้ process environment ที่ชี้เฉพาะฐานที่ตรวจแล้ว
 3. รันคำสั่งจาก source checkout สคริปต์อ่าน staging แบบ read-only สร้างฐานเป้าหมายใหม่ ย้าย WebA และรัน migrations ที่เหลือ ฐาน `gatpat_prod` ใช้ migration history เดิมและเก็บไว้เป็นต้นทางสำรอง
 
    ```bash
@@ -59,9 +59,11 @@ test -f "$release_dir/scripts/webb-exam-sweep-worker.mjs"
 
 ```bash
 cd "$release_dir"
-NODE_ENV=production HOSTNAME=127.0.0.1 PORT=3100 \
+release_node=/opt/studyunith/node-v22.24.0-linux-x64/bin/node
+test "$("$release_node" --version)" = v22.24.0 && \
+  NODE_ENV=production HOSTNAME=127.0.0.1 PORT=3100 \
   pm2 start ./server.js --name studyunith-main --cwd "$PWD" \
-  --interpreter "$(command -v node)" \
+  --interpreter "$release_node" \
   --node-args="--env-file=/var/www/studyunith/shared/app.env"
 curl --fail --silent --show-error http://127.0.0.1:3100/api/auth/csrf >/dev/null
 ```

@@ -37,6 +37,9 @@ jobs:
           staged=$(gh api "$run_path/jobs" --paginate --jq '
             .jobs[] | select(.name == "Staging / Activate VPS release" and .conclusion == "success") | .id')
           test -n "$staged" || { echo 'This run did not activate staging.' >&2; exit 1; }
+          reviewers=$(gh api "repos/$GITHUB_REPOSITORY/environments/vps-production" --jq '
+            .protection_rules[] | select(.type == "required_reviewers") | .reviewers[] | .id')
+          test -n "$reviewers" || { echo 'Configure required production reviewers first.' >&2; exit 1; }
           printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
   production:
     name: Production

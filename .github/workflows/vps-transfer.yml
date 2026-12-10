@@ -50,14 +50,15 @@ jobs:
         env:
           REVISION: ${{ inputs.revision }}
           VPS_HOST: ${{ vars.VPS_HOST }}
-          VPS_USER: ${{ vars.VPS_USER }}
+          TARGET: ${{ inputs.target }}
           VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
           VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
           [[ $REVISION =~ ^[0-9a-f]{40}$ ]]
-          [[ $VPS_HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ && $VPS_USER =~ ^[a-z_][a-z0-9_-]*$ ]]
-          test "$VPS_USER" != root
+          [[ $VPS_HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          [[ $TARGET == staging || $TARGET == production ]]
+          vps_user="studyunith-$TARGET"
           test -n "$VPS_SSH_KEY" && test -n "$VPS_KNOWN_HOSTS"
           umask 077
           ssh_dir=$(mktemp -d)
@@ -72,4 +73,4 @@ jobs:
           ssh -T -i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes \
             -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \
             -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
-            "$VPS_USER@$VPS_HOST" "deploy $REVISION $checksum" < "$archive"
+            "$vps_user@$VPS_HOST" "deploy $REVISION $checksum" < "$archive"

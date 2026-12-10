@@ -499,6 +499,16 @@ test('publishing a new trial Version preserves an active round and applies to th
     expect(guestAStart.exam.versionId).toBe(v3Id);
     expect(guestAStart.exam.questions).toHaveLength(1);
     expect(guestAStart.exam.questions[0].content.prompt).toBe('คำถาม Structured ทดสอบ');
+    const structuredBrowser = await browser.newContext({ baseURL });
+    try {
+      const page = await structuredBrowser.newPage();
+      const query = new URLSearchParams({ product: 'tgat1', set: uniqueName, type: 'trial' });
+      await page.goto(`/webb/exam?${query}`, { waitUntil: 'domcontentloaded' });
+      const question = page.locator('.wb-pdf-question');
+      await expect(question).toHaveCount(1);
+      await expect(question).toContainText(guestAStart.exam.questions[0].content.prompt);
+      await expect(page.locator('.wb-pdf-viewer canvas')).toHaveCount(0);
+    } finally { await structuredBrowser.close(); }
 
     const guestAPatchRes = await guestACtx.patch(`${baseURL}/api/webb/exam/trial/attempts/${guestAStart.attempt.id}`, {
       headers: { origin },

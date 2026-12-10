@@ -55,7 +55,9 @@ test("paid timing and subject question counts persist and show in the public cat
       await page.getByRole("img", { name: `รูปปก ${name}`, exact: true }).click();
       const dialog = page.getByRole("dialog", { name: /^คลังข้อสอบ/ });
       await expect(dialog.getByRole("button", { name: "ตั้งค่าเวลาสอบ", exact: true })).toHaveCount(0);
+      const settings = page.waitForResponse((response) => new URL(response.url()).pathname.startsWith("/api/webb/catalog/family-display/"));
       await dialog.getByRole("button", { name: `แก้ไขหน้าบ้าน ${name}`, exact: true }).click();
+      expect((await settings).status()).toBe(200);
       return page.getByRole("dialog", { name: /^แก้ไขข้อมูลหน้าบ้าน/ });
     };
     const openSubjectManagement = async (name: string, search: string) => {

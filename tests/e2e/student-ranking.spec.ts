@@ -3,22 +3,18 @@ import * as dotenv from "dotenv";
 import * as path from "path";
 import { randomUUID } from "node:crypto";
 import { registerFreshStudent } from "./support/register-fresh-student";
+import { submitPaidExam } from "./support/submit-paid-exam";
 
 dotenv.config({ path: path.resolve(process.cwd(), ".env.e2e.local") });
 dotenv.config({ path: path.resolve(process.cwd(), ".env.local") });
 
 test.describe("Task 9: Student Ranking, Solutions, Requests E2E", () => {
   const baseURL = process.env.WEBB_E2E_BASE_URL || "http://localhost:3003";
-  const studentUsername = process.env.WEBB_E2E_STUDENT_USERNAME || "";
-  const studentPassword = process.env.WEBB_E2E_STUDENT_PASSWORD || "";
   const adminEmail = process.env.WEBB_E2E_ADMIN_USERNAME || process.env.WEBB_E2E_ADMIN_EMAIL || "webb-closeout-owner@example.invalid";
   const adminPassword = process.env.WEBB_E2E_ADMIN_PASSWORD || "WebbCloseout2026!";
 
   test("Ranking checks the selected result and agrees with the student report and Admin", async ({ page, playwright, browser }) => {
-    const login = await page.request.post("/api/webb/auth/student/login", {
-      headers: { origin: baseURL }, data: { identifier: studentUsername, password: studentPassword },
-    });
-    expect(login.status()).toBe(200);
+    await submitPaidExam(page.request, baseURL);
     const resultResponse = await page.request.get("/api/webb/student/results");
     expect(resultResponse.ok()).toBe(true);
     const { data } = await resultResponse.json();
@@ -78,7 +74,8 @@ test.describe("Task 9: Student Ranking, Solutions, Requests E2E", () => {
     }
   });
 
-  test("Ranking suppression, Student/Admin parity, Solutions entitlement, and Requests API verification", async ({ request, page, playwright }) => {
+  test("Ranking suppression, Student/Admin parity, Solutions entitlement, and Requests API verification", async ({ page, playwright }) => {
+    const request = page.request;
     await registerFreshStudent(request, baseURL);
     const session = await request.get(`${baseURL}/api/webb/auth/student/session`);
     expect(session.status()).toBe(200);

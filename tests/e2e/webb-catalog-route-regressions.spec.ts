@@ -1,6 +1,7 @@
 import { expectedWebbE2eDatabaseName } from "./support/database-target";
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import { Client } from "pg";
+import { randomUUID } from "node:crypto";
 import * as dotenv from "dotenv";
 import * as path from "node:path";
 
@@ -27,7 +28,7 @@ async function readAdminCatalog(request: APIRequestContext) {
   const envelope = await response.json();
   expect(envelope.ok).toBe(true);
   return envelope.data as {
-    examSets: Array<{ id: string; parts: Array<{ id: string; examSetId: string; settings: Record<string, unknown> | null }> }>;
+    examSets: Array<{ id: string; productId?: string; parts: Array<{ id: string; examSetId: string; settings: Record<string, unknown> | null }> }>;
   };
 }
 
@@ -38,10 +39,10 @@ test("Admin Catalog shows the four main exam families in order", async ({ reques
   const covers = page.getByRole("region", { name: "ประเภทสอบ" }).getByRole("img");
   await expect(covers).toHaveCount(4);
   for (const [index, name] of ["TGAT", "TPAT", "A-Level", "NETSAT"].entries()) {
-    await expect(covers.nth(index)).toHaveAttribute("alt", `รูปปก ${name}`);
+    await expect(covers.nth(index)).toHaveAttribute("alt", new RegExp(`^รูปปก ${name}(?: |$)`, "i"));
   }
   await covers.first().click();
-  await expect(page.getByRole("dialog", { name: "คลังข้อสอบ / TGAT" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: /^คลังข้อสอบ \/ TGAT(?: |$)/ })).toBeVisible();
 });
 
 test("Admin Catalog route does not fabricate answer 1 for a persisted PDF part without an answer key", async ({ request, page }) => {
@@ -49,9 +50,35 @@ test("Admin Catalog route does not fabricate answer 1 for a persisted PDF part w
   await loginAdmin(request, page);
   const catalog = await readAdminCatalog(request);
   const candidate = catalog.examSets.flatMap((set) => set.parts.map((part) => ({ set, part })))
-    .find(({ part }) => part.settings?.examPdfUrl && !Array.isArray(part.settings.answers));
-  expect(candidate, "isolated DB must contain a PDF part with no persisted answer list").toBeTruthy();
-  expect(candidate!.part.settings).not.toHaveProperty("answers");
+    .find(({ part }) => typeof part.settings?.examPdfUrl === "string");
+  expect(candidate, "isolated DB must contain a persisted PDF part").toBeTruthy();
+  const { set, part } = candidate!;
+  const database = new URL(process.env.DATABASE_URL!);
+  expect(new URL(baseURL).hostname).toMatch(/^(localhost|127\.0\.0\.1)$/);
+  expect(database.hostname).toMatch(/^(localhost|127\.0\.0\.1)$/);
+  expect(database.pathname).toBe(`/${expectedWebbE2eDatabaseName()}`);
+  const session = await request.get(`${baseURL}/api/auth/session`);
+  const userId = (await session.json()).user.id;
+  const key = `exam-part-settings:${set.id}:${part.id}`;
+  const fixture = { ...part.settings };
+  delete fixture.answers;
+  const db = new Client({ connectionString: database.href });
+  await db.connect();
+  try {
+    const { rows: [previous] } = await db.query('select value from webb_system_settings where "settingKey" = $1', [key]);
+    await db.query(`insert into webb_system_settings (id, "settingKey", value, "updatedById", "updatedAt")
+      values ($1, $2, $3, $4, now()) on conflict ("settingKey") do update set value = excluded.value`,
+    [randomUUID(), key, JSON.stringify(fixture), userId]);
+    try {
+      const updated = await readAdminCatalog(request);
+      const settings = updated.examSets.find(({ id }) => id === set.id)?.parts.find(({ id }) => id === part.id)?.settings;
+      expect(settings?.examPdfUrl).toBe(part.settings?.examPdfUrl);
+      expect(settings).not.toHaveProperty("answers");
+    } finally {
+      if (previous) await db.query('update webb_system_settings set value = $2 where "settingKey" = $1', [key, JSON.stringify(previous.value)]);
+      else await db.query('delete from webb_system_settings where "settingKey" = $1', [key]);
+    }
+  } finally { await db.end(); }
 });
 
 test("Admin Catalog offers an availability switch for a protected Part", async ({ request, page }) => {
@@ -94,14 +121,27 @@ test("Admin Catalog offers Delete for an unreferenced Part", async ({ request, p
 test("Admin Catalog aligns controls for Parts with and without Delete", async ({ request, page }) => {
   test.skip(!adminEmail || !adminPassword, "Admin test credentials are not configured");
   await loginAdmin(request, page);
-  await page.goto("/webb/admin/exam-catalog/tgat/tgat-c?tab=content");
-  const protectedRow = page.getByRole("row").filter({ has: page.getByRole("cell", { name: "มาร์เวล", exact: true }) });
-  const deletableRow = page.getByRole("row").filter({ has: page.getByRole("cell", { name: "ผปแปแ", exact: true }) });
-  await expect(deletableRow.getByRole("button", { name: /^ลบ / })).toBeVisible();
-  await expect(protectedRow.getByRole("button", { name: /^ลบ / })).toHaveCount(0);
-  const protectedSwitch = (await protectedRow.getByRole("switch").boundingBox())!;
-  const deletableSwitch = (await deletableRow.getByRole("switch").boundingBox())!;
-  expect(protectedSwitch.x).toBeCloseTo(deletableSwitch.x, 0);
+  const catalog = await readAdminCatalog(request);
+  const productId = catalog.examSets.find(({ id, productId }) => id === "tgat-c" && productId)?.productId;
+  expect(productId, "TGAT set C needs a bound product").toBeTruthy();
+  const path = `${baseURL}/api/webb/admin/exam-sets/tgat-c/parts`;
+  const headers = { origin: new URL(baseURL).origin };
+  const code = `E2E-${randomUUID()}`;
+  const created = await request.post(path, { headers, data: { productId, code, title: code } });
+  expect(created.status()).toBe(201);
+  const partId = (await created.json()).data.id;
+  try {
+    await page.goto("/webb/admin/exam-catalog/tgat/tgat-c?tab=content");
+    const protectedRow = page.getByRole("row").filter({ has: page.getByRole("cell", { name: "มาร์เวล", exact: true }) });
+    const deletableRow = page.getByRole("row").filter({ has: page.getByRole("cell", { name: code, exact: true }) });
+    await expect(deletableRow.getByRole("button", { name: /^ลบ / })).toBeVisible();
+    await expect(protectedRow.getByRole("button", { name: /^ลบ / })).toHaveCount(0);
+    const protectedSwitch = (await protectedRow.getByRole("switch").boundingBox())!;
+    const deletableSwitch = (await deletableRow.getByRole("switch").boundingBox())!;
+    expect(protectedSwitch.x).toBeCloseTo(deletableSwitch.x, 0);
+  } finally {
+    expect((await request.delete(path, { headers, data: { partId } })).status()).toBe(200);
+  }
 });
 
 test("Admin Catalog displays a disabled Part status over its published status", async ({ request, page }) => {

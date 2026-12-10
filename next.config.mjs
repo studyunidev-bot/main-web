@@ -1,3 +1,11 @@
+const gatpatAdminSections = ["dashboard", "checkin", "students", "enrollments", "imports", "forfeit-requests", "settings", "users", "manual"];
+const gatpatLegacyAdminAliases = {
+  "manage-students": "students",
+  "upload-students": "imports",
+  "rights-management": "forfeit-requests",
+  "schedule-settings": "settings",
+};
+
 /** @type {import("next").NextConfig} */
 const nextConfig = {
   ...(process.env.NODE_ENV === "development" && process.env.WEBB_DEV_DIST_DIR
@@ -15,6 +23,36 @@ const nextConfig = {
     "*.thaibusinessmate.com",
     "*.trycloudflare.com",
   ],
+  async redirects() {
+    const legacyHosts = (process.env.GATPATA_LEGACY_HOSTS ?? "studyunith.com,www.studyunith.com")
+      .split(",")
+      .map((host) => host.trim().toLowerCase())
+      .filter(Boolean)
+      .map((host) => host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    if (!legacyHosts.length) return [];
+
+    const host = { type: "host", value: `(?:${legacyHosts.join("|")})` };
+    const aliases = Object.entries(gatpatLegacyAdminAliases);
+    return [
+      { source: "/", destination: "/student/search", has: [host], permanent: false },
+      { source: "/admin", destination: "/gatpat/admin/dashboard", has: [host], permanent: false },
+      { source: `/admin/:section(${gatpatAdminSections.join("|")})`, destination: "/gatpat/admin/:section", has: [host], permanent: false },
+      ...aliases.map(([legacy, section]) => ({
+        source: `/admin/${legacy}`,
+        destination: `/gatpat/admin/${section}`,
+        has: [host],
+        permanent: false,
+      })),
+      { source: "/student/exam/:id", destination: "/gatpat/student/applications/:id", has: [host], permanent: false },
+      ...[...gatpatAdminSections.map((section) => [section, section]), ...aliases].map(([legacy, section]) => ({
+        source: "/login",
+        destination: `/auth/sign-in?callbackUrl=/gatpat/admin/${section}`,
+        has: [host, { type: "query", key: "from", value: `/admin/${legacy}` }],
+        permanent: false,
+      })),
+      { source: "/login", destination: "/auth/sign-in?callbackUrl=/gatpat/admin/dashboard", has: [host], permanent: false },
+    ];
+  },
   async rewrites() {
     return [
       { source: "/student/search", destination: "/gatpat/student/search" },

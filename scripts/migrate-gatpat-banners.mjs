@@ -6,7 +6,7 @@ import { config } from "dotenv";
 
 config({ path: resolve(process.cwd(), ".env.local"), quiet: true });
 
-const source = resolve(process.cwd(), "../demo-app-register-gat-pat-api/.tmp/public/settings-banners");
+const source = resolve(process.cwd(), process.env.GATPATA_LEGACY_BANNERS_DIR || "../demo-app-register-gat-pat-api/.tmp/public/settings-banners");
 const targetRoot = process.env.GATPATA_UPLOAD_DIR || join(process.cwd(), ".data", "uploads", "gatpat", "banners");
 const target = join(targetRoot, "legacy");
 const names = (await readdir(source)).filter((name) => /^banner-\d+-\d+\.(jpe?g|png|webp)$/.test(name));

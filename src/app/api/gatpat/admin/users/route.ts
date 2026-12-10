@@ -1,10 +1,11 @@
 import { randomBytes, scrypt as scryptCallback } from "node:crypto";
 import { promisify } from "node:util";
 import { NextResponse } from "next/server";
-import { Role } from "@prisma/client";
+import { Prisma, Role } from "@prisma/client";
 import { z } from "zod";
 import { gatpatPrisma } from "@/server/gatpat/prisma";
 import { gatpatApiError, requireGatpatPrincipal } from "@/server/gatpat/access";
+import { readWebAPagination, webAPageMeta } from "@/server/gatpat/admin-pagination";
 
 const scrypt = promisify(scryptCallback);
 const createSchema = z.object({
@@ -20,15 +21,22 @@ async function hashPassword(password: string) {
   return `${salt}:${hash.toString("hex")}`;
 }
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const principal = await requireGatpatPrincipal(["ADMIN", "SUPERADMIN"]);
-    const rows = await gatpatPrisma.siteMembership.findMany({
+    const params = new URL(request.url).searchParams;
+    const pagination = params.has("page") || params.has("pageSize") ? readWebAPagination(params) : null;
+    const query = {
       where: { siteId: principal.siteId, user: { deletedAt: null } },
-      include: { user: { select: { id: true, email: true, fullName: true, isActive: true, createdAt: true, updatedAt: true } } },
-      orderBy: [{ role: "asc" }, { createdAt: "asc" }],
-    });
-    return NextResponse.json(rows.map((row) => ({ ...row.user, role: row.role, isActive: row.isActive && row.user.isActive, membershipId: row.id })));
+      select: { id: true, role: true, isActive: true, user: { select: { id: true, email: true, fullName: true, isActive: true, createdAt: true, updatedAt: true } } },
+      orderBy: [{ role: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+    } satisfies Prisma.SiteMembershipFindManyArgs;
+    const [rows, total] = await Promise.all([
+      gatpatPrisma.siteMembership.findMany({ ...query, ...(pagination && { skip: pagination.skip, take: pagination.take }) }),
+      pagination ? gatpatPrisma.siteMembership.count({ where: query.where }) : Promise.resolve(0),
+    ]);
+    const items = rows.map((row) => ({ ...row.user, role: row.role, isActive: row.isActive && row.user.isActive, membershipId: row.id }));
+    return NextResponse.json(pagination ? { items, meta: webAPageMeta(pagination.page, pagination.pageSize, total) } : items);
   } catch (error) {
     return gatpatApiError(error);
   }

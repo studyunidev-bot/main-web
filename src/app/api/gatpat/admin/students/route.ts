@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { Prisma } from "@prisma/client";
 import { gatpatPrisma } from "@/server/gatpat/prisma";
-import { GATPATA_SITE_ID, gatpatApiError, requireGatpatPrincipal } from "@/server/gatpat/access";
+import { gatpatApiError, requireGatpatPrincipal } from "@/server/gatpat/access";
+import { readWebAPagination, webAPageMeta } from "@/server/gatpat/admin-pagination";
 
 export const dynamic = "force-dynamic";
 
@@ -9,8 +10,7 @@ export async function GET(request: Request) {
   try {
     const principal = await requireGatpatPrincipal(["STAFF", "ADMIN", "SUPERADMIN"]);
     const params = new URL(request.url).searchParams;
-    const page = Math.max(1, Number(params.get("page") || 1) || 1);
-    const pageSize = Math.min(50, Math.max(1, Number(params.get("pageSize") || 20) || 20));
+    const { page, pageSize, skip, take } = readWebAPagination(params);
     const yearText = params.get("academicYear");
     const academicYear = yearText && /^\d{4}$/.test(yearText) ? Number(yearText) : undefined;
     const q = params.get("q")?.trim();
@@ -55,16 +55,19 @@ export async function GET(request: Request) {
     const [items, total, totalStudents, onsiteCount, simulatedCount, bothCount, pendingLocationCount] = await Promise.all([
       gatpatPrisma.student.findMany({
         where,
-        include: {
+        select: {
+          id: true, nationalId: true, prefix: true, firstNameTh: true, lastNameTh: true,
+          firstNameEn: true, lastNameEn: true, email: true, phone: true, schoolName: true,
+          province: true, createdAt: true, updatedAt: true,
           enrollments: {
             where: enrollmentWhere,
-            include: { examLocation: true },
+            select: { id: true, academicYear: true, examRound: true, status: true, sourceType: true, barcode: true, examLocation: { select: { name: true } } },
             orderBy: [{ academicYear: "desc" }, { updatedAt: "desc" }],
           },
         },
-        orderBy: [{ updatedAt: "desc" }, { lastNameTh: "asc" }, { firstNameTh: "asc" }],
-        skip: (page - 1) * pageSize,
-        take: pageSize,
+        orderBy: [{ updatedAt: "desc" }, { lastNameTh: "asc" }, { firstNameTh: "asc" }, { id: "asc" }],
+        skip,
+        take,
       }),
       gatpatPrisma.student.count({ where }),
       gatpatPrisma.student.count({ where: { siteId: principal.siteId, deletedAt: null, enrollments: { some: { siteId: principal.siteId, deletedAt: null, ...(academicYear ? { academicYear } : {}) } } } }),
@@ -103,7 +106,7 @@ export async function GET(request: Request) {
           location: item.examLocation?.name ?? "",
         })),
       })),
-      meta: { page, pageSize, total, totalPages: Math.max(1, Math.ceil(total / pageSize)) },
+      meta: webAPageMeta(page, pageSize, total),
       summary: { totalStudents, onsiteCount, simulatedCount, bothCount, pendingLocationCount },
     });
   } catch (error) {

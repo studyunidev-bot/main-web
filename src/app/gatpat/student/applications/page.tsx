@@ -3,8 +3,8 @@ import ApplicationsListClient from "./ApplicationsListClient";
 
 export const dynamic = "force-dynamic";
 
-export default async function StudentApplicationsPage({ searchParams }: { searchParams: Promise<{ id?: string }> }) {
-  const { id = "" } = await searchParams;
-  if (!id.trim()) redirect("/gatpat/student/search");
-  return <ApplicationsListClient identifier={id.trim()} />;
+export default async function StudentApplicationsPage({ searchParams }: { searchParams: Promise<{ id?: string | string[] }> }) {
+  const { id } = await searchParams;
+  if (id !== undefined) redirect("/gatpat/student/applications");
+  return <ApplicationsListClient />;
 }

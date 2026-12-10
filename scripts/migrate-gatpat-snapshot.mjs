@@ -1,23 +1,33 @@
 import { execFileSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import pg from "pg";
 
-const { Pool } = pg;
+const { Client } = pg;
 const projectDir = path.dirname(fileURLToPath(import.meta.url)).replace(/\/scripts$/, "");
 const sourceEnvFile = path.resolve(projectDir, "../demo-app-register-gat-pat-api/.env");
-const sourceEnv = dotenv.parse(readFileSync(sourceEnvFile));
-const sourceUrlText = sourceEnv.DATABASE_URL;
+const sourceUrlText = process.env.GATPATA_LEGACY_DATABASE_URL
+  || (existsSync(sourceEnvFile) ? dotenv.parse(readFileSync(sourceEnvFile)).DATABASE_URL : "");
+const explicitTarget = process.env.GATPATA_TARGET_DATABASE_URL;
+const envLocal = path.join(projectDir, ".env.local");
 
-if (!sourceUrlText) throw new Error("Legacy DATABASE_URL is missing from the API .env file.");
+if (!sourceUrlText) throw new Error("GATPATA_LEGACY_DATABASE_URL is required when the legacy API .env is unavailable.");
+if (!explicitTarget && existsSync(envLocal)) {
+  throw new Error(".env.local already exists. Set GATPATA_TARGET_DATABASE_URL to create a separate target without changing local configuration.");
+}
 
 const sourceUrl = new URL(sourceUrlText);
-const targetName = "studyunith_gatpat_a_next";
-const targetUrl = new URL(sourceUrlText);
-targetUrl.pathname = `/${targetName}`;
+const targetUrl = new URL(explicitTarget || sourceUrlText);
+if (!explicitTarget) targetUrl.pathname = "/studyunith_gatpat_a_next";
+const targetName = decodeURIComponent(targetUrl.pathname.slice(1));
+if (!/^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/.test(targetName) || ["postgres", "template0", "template1"].includes(targetName.toLowerCase())) {
+  throw new Error("Choose a valid new target PostgreSQL database name.");
+}
+if (targetUrl.searchParams.get("schema") && targetUrl.searchParams.get("schema") !== "public") {
+  throw new Error("The target database must use the public schema.");
+}
 const targetId = "a0000000-0000-4000-8000-000000000001";
 const tables = [
   "User",
@@ -33,10 +43,10 @@ const tables = [
 ];
 const tenantTables = new Set(["Student", "ImportFile", "ExamLocation", "Enrollment", "SystemSetting"]);
 const quoteIdent = (value) => `"${String(value).replaceAll('"', '""')}"`;
-const adminUrl = new URL(sourceUrlText);
+const adminUrl = new URL(targetUrl);
 adminUrl.pathname = "/postgres";
-const admin = new Pool({ connectionString: adminUrl.toString(), max: 1 });
-const legacy = new Pool({ connectionString: sourceUrl.toString(), max: 4 });
+const admin = new Client({ connectionString: adminUrl.toString() });
+const legacy = new Client({ connectionString: sourceUrl.toString() });
 let targetCreated = false;
 let target;
 
@@ -63,7 +73,7 @@ async function copyTable(source, destination, table) {
   for (let offset = 0; offset < rows.length; offset += batchSize) {
     const batch = rows.slice(offset, offset + batchSize);
     const values = [];
-    const tuples = batch.map((row, rowIndex) => {
+    const tuples = batch.map((row) => {
       const tuple = columns.map((column) => {
         const value = column === "siteId" ? targetId : row[column];
         values.push(value != null && jsonColumns.has(column) ? JSON.stringify(value) : value);
@@ -80,13 +90,22 @@ async function copyTable(source, destination, table) {
 }
 
 try {
+  await legacy.connect();
+  await legacy.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+  const sourceSchema = await legacy.query(`SELECT to_regclass('public."Site"') AS site, to_regclass('public."Student"') AS student`);
+  if (sourceSchema.rows[0]?.site || !sourceSchema.rows[0]?.student) {
+    throw new Error("Expected the legacy WebA schema as the read-only source.");
+  }
+
+  await admin.connect();
   const existing = await admin.query("SELECT 1 FROM pg_database WHERE datname = $1", [targetName]);
   if (existing.rowCount) {
     throw new Error(`Target database ${targetName} already exists; refusing to overwrite it.`);
   }
   await admin.query(`CREATE DATABASE ${quoteIdent(targetName)}`);
   targetCreated = true;
-  target = new Pool({ connectionString: targetUrl.toString(), max: 4 });
+  target = new Client({ connectionString: targetUrl.toString() });
+  await target.connect();
 
   const initialMigration = readFileSync(
     path.join(projectDir, "prisma/migrations/202610050001_init/migration.sql"),
@@ -125,25 +144,24 @@ try {
     await target.query("ROLLBACK");
     throw error;
   }
+  await legacy.query("COMMIT");
 
   const cli = path.join(projectDir, "node_modules/.bin/prisma");
   const cliEnv = { ...process.env, DATABASE_URL: targetUrl.toString() };
   execFileSync(cli, ["migrate", "resolve", "--applied", "202610050001_init"], {
     cwd: projectDir,
     env: cliEnv,
-    stdio: "ignore",
   });
   execFileSync(cli, ["migrate", "deploy"], {
     cwd: projectDir,
     env: cliEnv,
-    stdio: "ignore",
   });
 
-  const envLocal = path.join(projectDir, ".env.local");
-  if (existsSync(envLocal)) {
-    throw new Error("Snapshot was migrated, but .env.local already exists; DATABASE_URL was not written.");
+  for (const table of tables) {
+    const result = await target.query(`SELECT count(*)::int AS count FROM ${quoteIdent(table)}`);
+    if (result.rows[0].count !== counts[table]) throw new Error(`Post-migration record count differs for ${table}.`);
   }
-  writeFileSync(envLocal, `DATABASE_URL=${targetUrl.toString()}\n`, { mode: 0o600, flag: "wx" });
+  if (!explicitTarget) writeFileSync(envLocal, `DATABASE_URL=${targetUrl.toString()}\n`, { mode: 0o600, flag: "wx" });
   console.log(JSON.stringify({ targetDatabase: targetName, site: "gatpat-a", copiedRecordCounts: counts }, null, 2));
 } catch (error) {
   if (target) await target.end().catch(() => {});

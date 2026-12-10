@@ -2,7 +2,7 @@ import { gatpatPrisma } from '@/server/gatpat/prisma';
 import { GATPATA_SITE_ID } from '@/server/gatpat/access';
 import { scopedPrisma, type ImportMutationCapture } from '@/server/gatpat/scoped-prisma';
 import ExcelJS from 'exceljs';
-import { unlink } from 'node:fs/promises';
+import { stat, unlink } from 'node:fs/promises';
 import { createHash, randomInt } from 'node:crypto';
 import { extname } from 'node:path';
 import {
@@ -18,6 +18,8 @@ class BadRequestException extends Error {
     this.name = "BadRequestException";
   }
 }
+
+class UnresolvedXlsxStringError extends Error {}
 
 type UploadFile = {
   path: string;
@@ -120,8 +122,12 @@ type ImportResponse = {
 };
 
 type HeaderResolverConfig = Record<string, string[]>;
+type WorksheetRowHandler = (
+  headers: string[], row: Record<string, unknown>, rowNumber: number, headerMap: Record<string, number>,
+) => void;
 
 const ENROLLMENT_HEADERS: HeaderResolverConfig = {
+  sequence: ['no', 'rownumber', 'ลำดับ', 'ลำดับที่', 'ข้อมูลผู้สมัครลำดับ', 'ข้อมูลผู้สมัครลำดับที่'],
   nationalId: ['nationalid', 'เลขบัตรประชาชน', 'เลขประจำตัวประชาชน', 'citizenid', 'เลขบัตร', 'เลขบัตรปชช', 'เลขบัตรประชาชน13หลัก'],
   prefix: ['prefix', 'คำนำหน้า'],
   firstNameTh: ['firstname', 'ชื่อ', 'ชื่อไทย', 'firstnameth', 'ชื่อจริง', 'ชื่อจริงไทย'],
@@ -164,6 +170,9 @@ const ENROLLMENT_HEADERS: HeaderResolverConfig = {
   percentile: ['percentile', 'เปอร์เซ็นไทล์', 'เปอร์เซ็นต์ไทล์'],
 };
 
+const ENROLLMENT_TEMPLATE_FIELDS = new Set(['sequence', 'locationCode', 'examRound', 'registeredAt', 'province']);
+const ENROLLMENT_IDENTITY_FIELDS = new Set(['nationalId', 'prefix', 'firstNameTh', 'lastNameTh']);
+
 type RequiredHeaderField = 'nationalId' | 'firstNameTh' | 'lastNameTh' | 'code' | 'name';
 
 const LOCATION_HEADERS: HeaderResolverConfig = {
@@ -190,7 +199,8 @@ const LOCATION_HEADERS: HeaderResolverConfig = {
   ],
   province: ['province', 'จังหวัด'],
   address: ['address', 'ที่อยู่', 'ห้องสอบ'],
-  seatCapacity: ['seatcapacity', 'capacity', 'จำนวนที่นั่ง', 'จำนวนผู้เข้าสอบ'],
+  seatCapacity: ['seatcapacity', 'capacity', 'จำนวนที่นั่ง'],
+  attendeeCount: ['จำนวนผู้เข้าสอบ'],
   eventDate: ['eventdate', 'examdate', 'date', 'วันที่สอบ', 'วันที่จัดสอบ', 'วันที่', 'วันสอบ', 'กำหนดการ'],
   timeRange: ['timerange', 'time', 'เวลาสอบ', 'เวลา', 'ช่วงเวลา', 'รอบเวลา', 'กำหนดการ'],
   startTime: ['starttime', 'เวลาเริ่ม', 'เวลาเริ่มสอบ', 'เริ่มสอบ'],
@@ -202,7 +212,13 @@ const NAME_FALLBACK_IDENTIFIER_PREFIX = '__NAME__:';
 const BARCODE_LENGTH = 8;
 const BARCODE_MAX_GENERATION_ATTEMPTS = 25;
 const EIGHT_DIGIT_BARCODE_PATTERN = /^\d{8}$/;
-const IMPORT_PARSER_VERSION = '2026-04-25-locations-schedule-text-v12';
+export const GATPATA_IMPORT_PARSER_VERSION = '2026-12-10-skip-enrollment-template-rows-v15';
+const bangkokCalendarDate = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Bangkok',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
 const THAI_NAME_PREFIXES = new Set(['นาย', 'นาง', 'นางสาว', 'เด็กชาย', 'เด็กหญิง']);
 const THAI_MONTH_ALIASES = new Map<string, number>([
   ['ม.ค.', 0],
@@ -285,7 +301,7 @@ export class ImportsService {
 
     const response: ImportResponse = {
       meta: {
-        parserVersion: IMPORT_PARSER_VERSION,
+        parserVersion: GATPATA_IMPORT_PARSER_VERSION,
         importBatchSize: this.batchSize,
         importConcurrency: this.importConcurrency,
       },
@@ -334,7 +350,7 @@ export class ImportsService {
           `(locations=${response.locations?.successCount ?? 0}/${response.locations?.rowCount ?? 0}, ` +
           `onsite=${response.onsite?.successCount ?? 0}/${response.onsite?.rowCount ?? 0}, ` +
           `simulated=${response.simulated?.successCount ?? 0}/${response.simulated?.rowCount ?? 0}, ` +
-          `batchSize=${this.batchSize}, concurrency=${this.importConcurrency}, parserVersion=${IMPORT_PARSER_VERSION})`,
+          `batchSize=${this.batchSize}, concurrency=${this.importConcurrency}, parserVersion=${GATPATA_IMPORT_PARSER_VERSION})`,
       );
 
       return response;
@@ -375,7 +391,7 @@ export class ImportsService {
       await gatpatPrisma.$transaction(async (transaction) => {
         preview = await this.importExcelFiles(request, true, transaction, capture, false);
         throw rollback;
-      }, { maxWait: 10_000, timeout: 120_000 });
+      }, { maxWait: 10_000, timeout: 120_000, isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
     } catch (error) {
       if (error !== rollback) throw error;
     } finally {
@@ -430,7 +446,7 @@ export class ImportsService {
       }
       },
       async () => {
-      const batchResult = await this.flushLocationBatch(batch, importFile.id);
+      const batchResult = await this.flushLocationBatch(batch, importFile.id, academicYear);
       successCount += batchResult.processedCount;
       reconciledCount += batchResult.reconciledCount;
       batch.length = 0;
@@ -447,7 +463,7 @@ export class ImportsService {
     }
 
     if (batch.length > 0) {
-      const batchResult = await this.flushLocationBatch(batch, importFile.id);
+      const batchResult = await this.flushLocationBatch(batch, importFile.id, academicYear);
       successCount += batchResult.processedCount;
       reconciledCount += batchResult.reconciledCount;
     }
@@ -527,6 +543,7 @@ export class ImportsService {
     const importedStudentIds = new Set<string>();
     const importedEnrollmentRoundsByStudent = new Map<string, Set<ExamRound>>();
     let rowCount = 0;
+    let skippedTemplateRows = 0;
     let successCount = 0;
     let unresolvedLocationCount = 0;
     let headers: string[] = [];
@@ -535,18 +552,21 @@ export class ImportsService {
       params.file.path,
       params.file.originalname,
       ENROLLMENT_HEADERS,
-      (resolvedHeaders, row, rowNumber) => {
+      (resolvedHeaders, row, rowNumber, headerMap) => {
         headers = resolvedHeaders;
-        rowCount += 1;
 
         try {
-          batch.push({
-            row: this.mapEnrollmentRow(row),
-            rowNumber,
-          });
+          const enrollment = this.mapEnrollmentRow(row, headerMap);
+          if (!enrollment) {
+            skippedTemplateRows += 1;
+            return;
+          }
+          batch.push({ row: enrollment, rowNumber });
         } catch (error) {
           errors.push(this.formatRowError(rowNumber, error));
         }
+
+        rowCount += 1;
       },
       async () => {
         const batchResult = await this.flushEnrollmentBatch(batch, {
@@ -603,6 +623,10 @@ export class ImportsService {
       );
     }
 
+    if (skippedTemplateRows > 0) {
+      warnings.push(`ข้าม ${skippedTemplateRows} แถวโครงตารางที่ไม่มีข้อมูลผู้สมัครหรือคะแนน`);
+    }
+
     if (unresolvedLocationCount > 0) {
       warnings.push(
         params.sourceType === EnrollmentSourceType.SIMULATED_EXCEL
@@ -648,7 +672,7 @@ export class ImportsService {
     filePath: string,
     originalName: string,
     headerConfig: HeaderResolverConfig,
-    onRow: (headers: string[], row: Record<string, unknown>, rowNumber: number) => void,
+    onRow: WorksheetRowHandler,
     onBatchBoundary: () => Promise<void>,
     onHeaderDetected?: (headers: string[], rowNumber: number) => void,
   ) {
@@ -667,27 +691,49 @@ export class ImportsService {
       throw new BadRequestException(`Unsupported file type: ${fileExtension}. Please upload .xlsx or .csv`);
     }
 
-    await this.streamXlsxWorksheet(filePath, headerConfig, onRow, onBatchBoundary, onHeaderDetected);
+    let headerDetected = false;
+    const parse = (buffered: boolean) => this.streamXlsxWorksheet(
+      this.readXlsxWorksheets(filePath, buffered),
+      headerConfig,
+      onRow,
+      onBatchBoundary,
+      (headers, rowNumber) => {
+        headerDetected = true;
+        onHeaderDetected?.(headers, rowNumber);
+      },
+    );
+    try {
+      try {
+        await parse(false);
+      } catch (error) {
+        // ExcelJS can yield unresolved shared strings or lose worksheet metadata.
+        const missingMetadata = error instanceof TypeError && error.message.includes("reading 'sheets'");
+        if (!(error instanceof UnresolvedXlsxStringError) && !missingMetadata) throw error;
+        if (headerDetected || (await stat(filePath)).size > 8 * 1024 * 1024) {
+          throw new BadRequestException('ไม่สามารถอ่านไฟล์ XLSX นี้ได้ กรุณาลองบันทึกใหม่เป็น XLSX หรือ CSV');
+        }
+        // No header or data reached the import callbacks, so it is safe to restart.
+        await parse(true);
+      }
+    } catch (error) {
+      if (error instanceof Error && /^(?:invalid signature:|FILE_ENDED|Can't find end of central directory)/i.test(error.message)) {
+        throw new BadRequestException('เปิดไฟล์ XLSX ไม่สำเร็จ กรุณาตรวจสอบไฟล์แล้วลองใหม่');
+      }
+      throw error;
+    }
   }
 
   private async streamXlsxWorksheet(
-    filePath: string,
+    worksheets: AsyncIterable<AsyncIterable<ExcelJS.Row> | Iterable<ExcelJS.Row>>,
     headerConfig: HeaderResolverConfig,
-    onRow: (headers: string[], row: Record<string, unknown>, rowNumber: number) => void,
+    onRow: WorksheetRowHandler,
     onBatchBoundary: () => Promise<void>,
     onHeaderDetected?: (headers: string[], rowNumber: number) => void,
   ) {
-    const workbookReader = new ExcelJS.stream.xlsx.WorkbookReader(filePath, {
-      entries: 'emit',
-      sharedStrings: 'cache',
-      styles: 'cache',
-      worksheets: 'emit',
-    });
-
     let buffered = 0;
     let worksheetRowNumber = 0;
 
-    for await (const worksheetReader of workbookReader) {
+    for await (const worksheetReader of worksheets) {
       let headerMap: Record<string, number> | null = null;
       let resolvedHeaders: string[] = [];
       let previousHeaderRow: string[] | null = null;
@@ -695,6 +741,9 @@ export class ImportsService {
       for await (const row of worksheetReader) {
         worksheetRowNumber += 1;
         const values = this.rowToArray(row.values);
+        if (values.some((value) => value && typeof value === 'object' && 'sharedString' in value)) {
+          throw new UnresolvedXlsxStringError();
+        }
         const candidateHeaders = values.map((value) => this.normalizeHeader(String(value ?? '')));
         const directHeaderCandidate = this.tryResolveHeaderIndexes([candidateHeaders], headerConfig);
         const resolvedHeaderCandidate = this.tryResolveHeaderIndexes(
@@ -749,7 +798,7 @@ export class ImportsService {
 
         mappedRow.__rawValues = values;
 
-        onRow(resolvedHeaders, mappedRow, worksheetRowNumber);
+        onRow(resolvedHeaders, mappedRow, worksheetRowNumber, headerMap);
         buffered += 1;
 
         if (buffered >= this.batchSize) {
@@ -760,10 +809,35 @@ export class ImportsService {
     }
   }
 
+  private async *readXlsxWorksheets(filePath: string, buffered: boolean): AsyncGenerator<AsyncIterable<ExcelJS.Row> | Iterable<ExcelJS.Row>> {
+    if (!buffered) {
+      yield* new ExcelJS.stream.xlsx.WorkbookReader(filePath, {
+        entries: 'emit',
+        sharedStrings: 'cache',
+        styles: 'cache',
+        worksheets: 'emit',
+      });
+      return;
+    }
+
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(filePath);
+    for (const worksheet of workbook.worksheets) {
+      yield {
+        *[Symbol.iterator]() {
+          for (let index = 1; index <= worksheet.rowCount; index++) {
+            const row = worksheet.findRow(index);
+            if (row) yield row;
+          }
+        },
+      };
+    }
+  }
+
   private async streamCsvWorksheet(
     filePath: string,
     headerConfig: HeaderResolverConfig,
-    onRow: (headers: string[], row: Record<string, unknown>, rowNumber: number) => void,
+    onRow: WorksheetRowHandler,
     onBatchBoundary: () => Promise<void>,
     onHeaderDetected?: (headers: string[], rowNumber: number) => void,
   ) {
@@ -831,7 +905,7 @@ export class ImportsService {
 
       mappedRow.__rawValues = values;
 
-      onRow(resolvedHeaders, mappedRow, rowNumber);
+      onRow(resolvedHeaders, mappedRow, rowNumber, headerMap);
       buffered += 1;
     });
 
@@ -840,7 +914,7 @@ export class ImportsService {
     }
   }
 
-  private async flushLocationBatch(batch: LocationImportRow[], importFileId: string) {
+  private async flushLocationBatch(batch: LocationImportRow[], importFileId: string, academicYear: number) {
     if (batch.length === 0) {
       return { processedCount: 0, reconciledCount: 0 };
     }
@@ -878,11 +952,16 @@ export class ImportsService {
         select: {
           id: true,
           code: true,
+          eventDate: true,
+          eventStartMinutes: true,
+          eventEndMinutes: true,
         },
       });
 
       locationMap.set(this.normalizeLocationCode(examLocation.code), examLocation.id);
-      await this.syncSimulatedEnrollmentSchedulesForLocation(examLocation);
+      if (row.eventDate || row.eventStartMinutes != null || row.eventEndMinutes != null) {
+        await this.syncSimulatedEnrollmentSchedulesForLocation(examLocation, academicYear);
+      }
     });
 
     const reconciledCount = await this.reconcilePendingLocations(batch, locationMap);
@@ -1056,7 +1135,6 @@ export class ImportsService {
           const notes = this.replacePendingLocationNotes(existing?.notes, pendingLocationCode);
           const enrollmentUpdateData: Prisma.EnrollmentUncheckedUpdateInput = {
             deletedAt: null,
-            status: existing?.status ?? EnrollmentStatus.REGISTERED,
             sourceType: params.sourceType,
             ...(shouldGenerateBarcode ? { barcode } : {}),
             examLocationId: examLocation?.id ?? null,
@@ -1131,15 +1209,14 @@ export class ImportsService {
           importedEnrollmentRounds.set(student.id, existingRounds);
 
           if (params.sourceType === EnrollmentSourceType.SIMULATED_EXCEL) {
-            await this.prisma.score.upsert({
-              where: { enrollmentId: enrollment.id },
-              update: this.buildScorePayload(row),
-              create: {
-                siteId: GATPATA_SITE_ID,
-                enrollmentId: enrollment.id,
-                ...this.buildScorePayload(row),
-              },
-            });
+            const scores = this.buildScorePayload(row);
+            if (Object.values(scores).some((value) => value !== undefined)) {
+              await this.prisma.score.upsert({
+                where: { enrollmentId: enrollment.id },
+                update: scores,
+                create: { siteId: GATPATA_SITE_ID, enrollmentId: enrollment.id, ...scores },
+              });
+            }
           }
 
           processedCount += 1;
@@ -1347,18 +1424,13 @@ export class ImportsService {
     return reconciledCount;
   }
 
-  private async syncSimulatedEnrollmentSchedulesForLocation(location: {
-    id: string;
-    eventDate?: Date | null;
-    eventStartMinutes?: number | null;
-    eventEndMinutes?: number | null;
-  }) {
-    if (!location.eventDate && location.eventStartMinutes == null && location.eventEndMinutes == null) {
-      return;
-    }
-
+  private async syncSimulatedEnrollmentSchedulesForLocation(
+    location: { id: string; eventDate: Date | null; eventStartMinutes: number | null; eventEndMinutes: number | null },
+    academicYear: number,
+  ) {
     const enrollments = await this.prisma.enrollment.findMany({
       where: {
+        academicYear,
         deletedAt: null,
         sourceType: EnrollmentSourceType.SIMULATED_EXCEL,
         examLocationId: location.id,
@@ -1368,13 +1440,17 @@ export class ImportsService {
         examRound: true,
         registeredAt: true,
         registrationStartAt: true,
+        registrationEndAt: true,
       },
     });
 
     for (const enrollment of enrollments) {
+      const schedule = this.buildSimulatedLocationRegistrationWindowUpdate(enrollment, location);
+      if (enrollment.registrationStartAt?.getTime() === schedule.registrationStartAt.getTime()
+        && enrollment.registrationEndAt?.getTime() === schedule.registrationEndAt.getTime()) continue;
       await this.prisma.enrollment.update({
         where: { id: enrollment.id },
-        data: this.buildSimulatedLocationRegistrationWindowUpdate(enrollment, location),
+        data: schedule,
       });
     }
   }
@@ -1437,9 +1513,19 @@ export class ImportsService {
     };
   }
 
-  private mapEnrollmentRow(row: Record<string, unknown>): EnrollmentImportRow {
-    const recoveredIdentity = this.recoverEnrollmentIdentityFromRawRow(row);
-    const recoveredName = this.recoverEnrollmentNameFromRawRow(row);
+  private mapEnrollmentRow(row: Record<string, unknown>, headerMap: Record<string, number>): EnrollmentImportRow | null {
+    const rawValues = Array.isArray(row.__rawValues) ? row.__rawValues : [];
+    const columns = Object.entries(headerMap);
+    const templateColumns = new Set(columns.filter(([field]) => ENROLLMENT_TEMPLATE_FIELDS.has(field)).map(([, index]) => index));
+    if (rawValues.every((value, index) => templateColumns.has(index) || this.asString(value) === '')) {
+      return null;
+    }
+
+    const nonIdentityColumns = new Set(columns.filter(([field]) => !ENROLLMENT_IDENTITY_FIELDS.has(field)).map(([, index]) => index));
+    // Keep unmapped cells for older layouts while excluding venue, round and other known non-identity fields.
+    const identityValues = rawValues.map((value, index) => nonIdentityColumns.has(index) ? null : value);
+    const recoveredIdentity = this.recoverEnrollmentIdentityFromRawRow(identityValues);
+    const recoveredName = this.recoverEnrollmentNameFromRawRow(identityValues);
     const normalizedThaiName = this.normalizeThaiNameParts(
       this.asString(row.firstNameTh) || recoveredIdentity?.firstNameTh || recoveredName?.firstNameTh || '',
       this.asString(row.lastNameTh) || recoveredIdentity?.lastNameTh || recoveredName?.lastNameTh || '',
@@ -1491,19 +1577,19 @@ export class ImportsService {
 
   private buildScorePayload(row: EnrollmentImportRow) {
     return {
-      tgat: row.tgat ?? null,
-      tgat1: row.tgat1 ?? null,
-      tgat2: row.tgat2 ?? null,
-      tgat3: row.tgat3 ?? null,
-      rankingOverall: row.rankingOverall ?? null,
-      rankingLocation: row.rankingLocation ?? null,
-      rankingOverallTgat1: row.rankingOverallTgat1 ?? null,
-      rankingLocationTgat1: row.rankingLocationTgat1 ?? null,
-      rankingOverallTgat2: row.rankingOverallTgat2 ?? null,
-      rankingLocationTgat2: row.rankingLocationTgat2 ?? null,
-      rankingOverallTgat3: row.rankingOverallTgat3 ?? null,
-      rankingLocationTgat3: row.rankingLocationTgat3 ?? null,
-      percentile: row.percentile ?? null,
+      tgat: row.tgat,
+      tgat1: row.tgat1,
+      tgat2: row.tgat2,
+      tgat3: row.tgat3,
+      rankingOverall: row.rankingOverall,
+      rankingLocation: row.rankingLocation,
+      rankingOverallTgat1: row.rankingOverallTgat1,
+      rankingLocationTgat1: row.rankingLocationTgat1,
+      rankingOverallTgat2: row.rankingOverallTgat2,
+      rankingLocationTgat2: row.rankingLocationTgat2,
+      rankingOverallTgat3: row.rankingOverallTgat3,
+      rankingLocationTgat3: row.rankingLocationTgat3,
+      percentile: row.percentile,
     };
   }
 
@@ -1539,7 +1625,8 @@ export class ImportsService {
       name: name || this.buildFallbackLocationName(code, province),
       province,
       address: this.asOptionalString(row.address),
-      seatCapacity: this.asOptionalNumber(row.seatCapacity) ?? this.recoverLocationSeatCapacityFromRawRow(row),
+      seatCapacity: this.asOptionalNumber(row.seatCapacity)
+        ?? ('attendeeCount' in row ? undefined : this.recoverLocationSeatCapacityFromRawRow(row)),
       eventDate: this.parseDate(row.eventDate) ?? undefined,
       ...this.parseLocationTimeMetadata(row.startTime, row.endTime, row.timeRange),
     };
@@ -1615,6 +1702,7 @@ export class ImportsService {
     const nextRow = { ...row };
 
     for (const field of ['name', 'province', 'seatCapacity', 'eventDate', 'timeRange', 'startTime', 'endTime'] as const) {
+      if (field === 'seatCapacity' && 'attendeeCount' in row && !('seatCapacity' in row)) continue;
       if (!this.asString(nextRow[field]) && previousContext[field] !== undefined) {
         nextRow[field] = previousContext[field];
       }
@@ -1808,12 +1896,10 @@ export class ImportsService {
   }
 
   private isStrictHeaderField(field: string) {
-    return ['tgat', 'tgat1', 'tgat2', 'tgat3', 'rankingOverall', 'rankingLocation', 'percentile'].includes(field);
+    return ['sequence', 'tgat', 'tgat1', 'tgat2', 'tgat3', 'rankingOverall', 'rankingLocation', 'percentile'].includes(field);
   }
 
-  private recoverEnrollmentIdentityFromRawRow(row: Record<string, unknown>) {
-    const rawValues = Array.isArray(row.__rawValues) ? row.__rawValues : [];
-
+  private recoverEnrollmentIdentityFromRawRow(rawValues: unknown[]) {
     if (rawValues.length === 0) {
       return null;
     }
@@ -1890,9 +1976,7 @@ export class ImportsService {
     };
   }
 
-  private recoverEnrollmentNameFromRawRow(row: Record<string, unknown>) {
-    const rawValues = Array.isArray(row.__rawValues) ? row.__rawValues : [];
-
+  private recoverEnrollmentNameFromRawRow(rawValues: unknown[]) {
     if (rawValues.length === 0) {
       return null;
     }
@@ -2546,13 +2630,11 @@ export class ImportsService {
   private buildRegistrationWindowFromMinutes(baseDate: Date, startMinutes?: number | null, endMinutes?: number | null) {
     const fallbackStartMinutes = startMinutes ?? 9 * 60;
     const fallbackEndMinutes = endMinutes ?? fallbackStartMinutes + 180;
-    const start = new Date(baseDate);
-    const end = new Date(baseDate);
-
-    start.setHours(Math.floor(fallbackStartMinutes / 60), fallbackStartMinutes % 60, 0, 0);
-    end.setHours(Math.floor(fallbackEndMinutes / 60), fallbackEndMinutes % 60, 0, 0);
-
-    return { start, end };
+    const midnight = Date.parse(`${bangkokCalendarDate.format(baseDate)}T00:00:00+07:00`);
+    return {
+      start: new Date(midnight + fallbackStartMinutes * 60_000),
+      end: new Date(midnight + fallbackEndMinutes * 60_000),
+    };
   }
 
   private parseLocationTimeMetadata(startTime: unknown, endTime: unknown, timeRange: unknown) {
@@ -2691,18 +2773,9 @@ export class ImportsService {
   }
 
   private getRegistrationWindow(round: ExamRound, examDate: Date) {
-    const start = new Date(examDate);
-    const end = new Date(examDate);
-
-    if (round === ExamRound.MORNING) {
-      start.setHours(8, 0, 0, 0);
-      end.setHours(9, 30, 0, 0);
-    } else {
-      start.setHours(12, 0, 0, 0);
-      end.setHours(14, 30, 0, 0);
-    }
-
-    return { start, end };
+    return round === ExamRound.MORNING
+      ? this.buildRegistrationWindowFromMinutes(examDate, 8 * 60, 9 * 60 + 30)
+      : this.buildRegistrationWindowFromMinutes(examDate, 12 * 60, 14 * 60 + 30);
   }
 
   private isEightDigitBarcode(value: string | null | undefined): value is string {
@@ -2846,11 +2919,9 @@ export class ImportsService {
   }
 
   private asOptionalNumber(value: unknown) {
-    if (value === null || value === undefined || value === '') {
-      return undefined;
-    }
-
-    const numeric = Number(String(value).replace(/,/g, '').trim());
+    const text = String(value ?? '').replace(/,/g, '').trim();
+    if (!text) return undefined;
+    const numeric = Number(text);
     return Number.isFinite(numeric) ? numeric : undefined;
   }
 
@@ -2913,7 +2984,7 @@ export class ImportsService {
     }
 
     const year = rawYear >= 2400 ? rawYear - 543 : rawYear;
-    const date = new Date(year, month, day);
+    const date = new Date(Date.UTC(year, month, day, -7));
 
     return Number.isNaN(date.getTime()) ? null : date;
   }

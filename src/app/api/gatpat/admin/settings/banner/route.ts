@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { NextResponse } from "next/server";
+import sharp from "sharp";
 import { gatpatPrisma } from "@/server/gatpat/prisma";
 import { gatpatApiError, requireGatpatPrincipal } from "@/server/gatpat/access";
 
@@ -26,6 +27,11 @@ export async function POST(request: Request) {
     const bytes = Buffer.from(await file.arrayBuffer());
     if (!format || !format.matches(bytes) || !format.allowed.includes(extname(file.name).toLowerCase())) {
       return NextResponse.json({ message: "รองรับเฉพาะไฟล์ JPEG, PNG หรือ WEBP ที่ชนิดไฟล์ตรงกับเนื้อหา" }, { status: 415 });
+    }
+    try {
+      await sharp(bytes, { failOn: "warning" }).stats();
+    } catch {
+      return NextResponse.json({ message: "เปิดไฟล์รูปภาพไม่สำเร็จ" }, { status: 415 });
     }
     const filename = `${randomUUID()}${format.ext}`;
     const root = process.env.GATPATA_UPLOAD_DIR || join(process.cwd(), ".data", "uploads", "gatpat", "banners");

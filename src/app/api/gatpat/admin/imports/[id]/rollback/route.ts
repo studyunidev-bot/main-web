@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util";
+import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { gatpatPrisma } from "@/server/gatpat/prisma";
 import { gatpatApiError, requireGatpatPrincipal } from "@/server/gatpat/access";
@@ -14,7 +16,13 @@ export async function POST(_request: Request, context: { params: Promise<{ id: s
     const rows = await gatpatPrisma.importMutation.findMany({ where: { siteId: principal.siteId, importFileId: id }, orderBy: { sequence: "desc" } });
     if (!rows.length) return NextResponse.json({ message: "ไม่มี change journal จึงย้อนกลับอย่างปลอดภัยไม่ได้" }, { status: 409 });
 
-    await gatpatPrisma.$transaction(async (tx) => {
+    const claimed = await gatpatPrisma.$transaction(async (tx) => {
+      const claim = await tx.importFile.updateMany({
+        where: { id, siteId: principal.siteId, rolledBackAt: null },
+        data: { rolledBackAt: new Date(), rolledBackById: principal.userId },
+      });
+      if (!claim.count) return false;
+
       const latest = new Map<string, any>();
       for (const row of [...rows].reverse()) {
         const model = delegates[row.modelName];
@@ -23,9 +31,10 @@ export async function POST(_request: Request, context: { params: Promise<{ id: s
         for (const snapshot of snapshots) latest.set(`${model}:${snapshot.id}`, { model, snapshot });
       }
       for (const [key, value] of latest) {
-        const current = await (tx as any)[value.model].findFirst({ where: { id: value.snapshot.id, siteId: principal.siteId }, select: { id: true, updatedAt: true } });
-        const expected = value.snapshot.updatedAt ? new Date(value.snapshot.updatedAt).getTime() : null;
-        if (!current || expected === null || current.updatedAt.getTime() !== expected) throw new Error(`IMPORT_ROLLBACK_CONFLICT:${key}`);
+        const current = await (tx as any)[value.model].findFirst({ where: { id: value.snapshot.id, siteId: principal.siteId } });
+        if (!current || !isDeepStrictEqual(JSON.parse(JSON.stringify(current)), value.snapshot)) {
+          throw new Error(`IMPORT_ROLLBACK_CONFLICT:${key}`);
+        }
       }
       for (const row of rows) {
         const model = delegates[row.modelName];
@@ -42,11 +51,15 @@ export async function POST(_request: Request, context: { params: Promise<{ id: s
           }
         }
       }
-      await tx.importFile.updateMany({ where: { id, siteId: principal.siteId }, data: { rolledBackAt: new Date(), rolledBackById: principal.userId } });
-    }, { maxWait: 10_000, timeout: 120_000 });
+      return true;
+    }, { maxWait: 10_000, timeout: 120_000, isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    if (!claimed) return NextResponse.json({ message: "รายการนี้ย้อนกลับแล้ว" }, { status: 409 });
     return NextResponse.json({ success: true });
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith("IMPORT_ROLLBACK_CONFLICT:")) return NextResponse.json({ message: "ข้อมูลบางรายการถูกแก้ไขหลัง import จึงยกเลิกการย้อนกลับเพื่อป้องกันการทับข้อมูลปัจจุบัน" }, { status: 409 });
+    if ((error instanceof Error && error.message.startsWith("IMPORT_ROLLBACK_CONFLICT:"))
+      || (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2034")) {
+      return NextResponse.json({ message: "ข้อมูลบางรายการถูกแก้ไขหลัง import จึงยกเลิกการย้อนกลับเพื่อป้องกันการทับข้อมูลปัจจุบัน" }, { status: 409 });
+    }
     return gatpatApiError(error);
   }
 }

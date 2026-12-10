@@ -23,12 +23,14 @@ export default function ThaiDatePicker({
   onChange,
   min,
   max,
+  disabled = false,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   min?: string;
   max?: string;
+  disabled?: boolean;
 }) {
   const selectedDate = parseDate(value);
   const [open, setOpen] = useState(false);
@@ -86,16 +88,20 @@ export default function ThaiDatePicker({
       <button
         type="button"
         aria-label={`${label}: ${displayDate}`}
-        aria-expanded={open}
-        onClick={() => setOpen((current) => !current)}
-        className={`${inputClass} flex min-h-[42px] w-full items-center justify-between gap-3 text-left`}
+        aria-expanded={open && !disabled}
+        disabled={disabled}
+        onClick={() => {
+          if (!open && selectedDate) setMonth(selectedDate);
+          setOpen(!open);
+        }}
+        className={`${inputClass} flex min-h-[42px] w-full items-center justify-between gap-3 text-left disabled:cursor-not-allowed disabled:opacity-50`}
       >
         <span>{displayDate}</span>
         <span aria-hidden="true" className="text-primary">
           ▦
         </span>
       </button>
-      {open && (
+      {open && !disabled && (
         <div className="absolute left-0 top-full z-40 mt-2 w-[min(19rem,calc(100vw-2rem))] rounded-xl border border-stroke bg-white p-3 shadow-2 dark:border-stroke-dark dark:bg-gray-dark">
           <div className="mb-3 flex items-center justify-between gap-2">
             <button

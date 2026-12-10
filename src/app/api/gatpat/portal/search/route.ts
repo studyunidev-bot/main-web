@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { gatpatPrisma } from "@/server/gatpat/prisma";
 import { GATPATA_SITE_ID } from "@/server/gatpat/access";
 import {
   consumePortalRateLimit,
+  getPortalStudentId,
   normalizeStudentIdentifier,
   portalIsOpen,
   setPortalSessionCookie,
@@ -13,29 +15,11 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const schema = z.object({ identifier: z.string().trim().min(4).max(32) });
+const privateHeaders = { "Cache-Control": "private, no-store" };
 
-export async function POST(request: Request) {
-  if (!(await portalIsOpen())) {
-    return NextResponse.json({ message: "ขณะนี้ระบบค้นหาปิดให้บริการ" }, { status: 403 });
-  }
-
-  let parsed: z.infer<typeof schema>;
-  try {
-    parsed = schema.parse(await request.json());
-  } catch {
-    return NextResponse.json({ message: "กรุณากรอกรหัสผู้สมัครหรือเลขประจำตัวให้ถูกต้อง" }, { status: 400 });
-  }
-
-  const identifier = normalizeStudentIdentifier(parsed.identifier);
-  if (!/^[\p{L}\p{N}-]+$/u.test(identifier)) {
-    return NextResponse.json({ message: "รูปแบบรหัสไม่ถูกต้อง" }, { status: 400 });
-  }
-  if (!(await consumePortalRateLimit(request, identifier))) {
-    return NextResponse.json({ message: "ค้นหาถี่เกินไป กรุณารอสักครู่แล้วลองใหม่" }, { status: 429 });
-  }
-
-  const student = await gatpatPrisma.student.findFirst({
-    where: { siteId: GATPATA_SITE_ID, nationalId: { equals: identifier, mode: "insensitive" }, deletedAt: null },
+function findPortalStudent(where: Pick<Prisma.StudentWhereInput, "id" | "nationalId">) {
+  return gatpatPrisma.student.findFirst({
+    where: { ...where, siteId: GATPATA_SITE_ID, deletedAt: null },
     select: {
       id: true,
       nationalId: true,
@@ -64,10 +48,11 @@ export async function POST(request: Request) {
       },
     },
   });
+}
 
-  if (!student) return NextResponse.json({ message: "ไม่พบข้อมูล" }, { status: 404 });
-
-  const result = NextResponse.json({
+function respond(student: Awaited<ReturnType<typeof findPortalStudent>>) {
+  if (!student) return NextResponse.json({ message: "ไม่พบข้อมูล" }, { status: 404, headers: privateHeaders });
+  return NextResponse.json({
     student: {
       id: student.id,
       name: `${student.prefix ?? ""}${student.firstNameTh} ${student.lastNameTh}`.trim(),
@@ -93,6 +78,41 @@ export async function POST(request: Request) {
         ? { status: enrollment.forfeitRequest.status, submittedAt: enrollment.forfeitRequest.submittedAt }
         : null,
     })),
-  });
-  return setPortalSessionCookie(result, student.id);
+  }, { headers: privateHeaders });
+}
+
+export async function GET() {
+  if (!(await portalIsOpen())) {
+    return NextResponse.json({ message: "ขณะนี้ระบบค้นหาปิดให้บริการ" }, { status: 403, headers: privateHeaders });
+  }
+  const id = await getPortalStudentId();
+  if (!id) {
+    return NextResponse.json({ message: "กรุณาค้นหาข้อมูลก่อนเปิดรายการสมัคร" }, { status: 401, headers: privateHeaders });
+  }
+  return respond(await findPortalStudent({ id }));
+}
+
+export async function POST(request: Request) {
+  if (!(await portalIsOpen())) {
+    return NextResponse.json({ message: "ขณะนี้ระบบค้นหาปิดให้บริการ" }, { status: 403 });
+  }
+
+  let parsed: z.infer<typeof schema>;
+  try {
+    parsed = schema.parse(await request.json());
+  } catch {
+    return NextResponse.json({ message: "กรุณากรอกรหัสผู้สมัครหรือเลขประจำตัวให้ถูกต้อง" }, { status: 400 });
+  }
+
+  const identifier = normalizeStudentIdentifier(parsed.identifier);
+  if (!/^[\p{L}\p{N}-]+$/u.test(identifier)) {
+    return NextResponse.json({ message: "รูปแบบรหัสไม่ถูกต้อง" }, { status: 400 });
+  }
+  if (!(await consumePortalRateLimit(request, identifier))) {
+    return NextResponse.json({ message: "ค้นหาถี่เกินไป กรุณารอสักครู่แล้วลองใหม่" }, { status: 429 });
+  }
+
+  const student = await findPortalStudent({ nationalId: { equals: identifier, mode: "insensitive" } });
+  const result = respond(student);
+  return student ? setPortalSessionCookie(result, student.id) : result;
 }

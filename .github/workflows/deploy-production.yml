@@ -38,7 +38,7 @@ jobs:
             .jobs[] | select(.name == "Staging / Activate VPS release" and .conclusion == "success") | .id')
           test -n "$staged" || { echo 'This run did not activate staging.' >&2; exit 1; }
           reviewers=$(gh api "repos/$GITHUB_REPOSITORY/environments/vps-production" --jq '
-            .protection_rules[] | select(.type == "required_reviewers") | .reviewers[] | .id')
+            .protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]? | .reviewer.id // empty')
           test -n "$reviewers" || { echo 'Configure required production reviewers first.' >&2; exit 1; }
           printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
   production:

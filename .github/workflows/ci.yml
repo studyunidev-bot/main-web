@@ -76,6 +76,8 @@ jobs:
           mkdir "$RUNNER_TEMP/studyunith-runtime"
           tar -xzf "$archive" -C "$RUNNER_TEMP/studyunith-runtime"
           test "$(cat "$RUNNER_TEMP/studyunith-runtime/REVISION")" = "$GITHUB_SHA"
+          test ! -e "$RUNNER_TEMP/studyunith-runtime/.local"
+          test ! -e "$RUNNER_TEMP/studyunith-runtime/.data"
           du -h "$archive"
           du -sh "$RUNNER_TEMP/studyunith-runtime"
       - name: Smoke test both apps from the VPS release

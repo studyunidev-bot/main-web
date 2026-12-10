@@ -32,7 +32,7 @@ cp -a .next/static "$stage_dir/.next/"
 install -D -m 0644 scripts/webb-exam-sweep-worker.mjs "$stage_dir/scripts/webb-exam-sweep-worker.mjs"
 printf '%s\n' "$revision" > "$stage_dir/REVISION"
 
-tar -C "$stage_dir" -czf "$output_dir/$archive" .
+tar -C "$stage_dir" --exclude='./.local' --exclude='./.data' -czf "$output_dir/$archive" .
 (
   cd "$output_dir"
   sha256sum "$archive" > "$archive.sha256"

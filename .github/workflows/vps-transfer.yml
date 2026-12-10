@@ -59,7 +59,10 @@ jobs:
           [[ $VPS_HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
           [[ $TARGET == staging || $TARGET == production ]]
           vps_user="studyunith-$TARGET"
-          test -n "$VPS_SSH_KEY" && test -n "$VPS_KNOWN_HOSTS"
+          if [[ -z $VPS_SSH_KEY || -z $VPS_KNOWN_HOSTS ]]; then
+            echo 'VPS_SSH_KEY and VPS_KNOWN_HOSTS must be available from the deployment environment.' >&2
+            exit 1
+          fi
           umask 077
           ssh_dir=$(mktemp -d)
           trap 'rm -rf -- "$ssh_dir"' EXIT

@@ -45,6 +45,7 @@ jobs:
     name: Production
     needs: eligible-release
     uses: ./.github/workflows/vps-transfer.yml
+    secrets: inherit
     with:
       target: production
       revision: ${{ needs.eligible-release.outputs.revision }}

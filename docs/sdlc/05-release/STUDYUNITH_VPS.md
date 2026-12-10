@@ -18,11 +18,11 @@
 ## 3. ย้ายข้อมูลไปฐาน PostgreSQL ใหม่
 
 1. ซ้อมจาก dump ที่กู้ลงฐานแยกก่อน จับเวลาสำรองและกู้คืนเพื่อกำหนดช่วงหยุดเขียน ระหว่างสลับจริง ให้หยุดงานเขียน WebA เดิมตามเวลาที่อนุมัติ ตรวจหน้าเว็บเดิม ผู้เรียก `api.studyunith.com` โดยตรง และงานเบื้องหลัง ถ้ายังหยุดตัวเขียนไม่ได้หรือมีผู้ใช้ API เดิมที่ต้องเห็นรายการใหม่ ให้ตกลงวิธีรองรับก่อนสลับ รอรายการที่กำลังทำอยู่เสร็จก่อนทำ PostgreSQL custom dump ล่าสุดของ `gatpat_prod` และสำรองไฟล์อัปโหลด เก็บชุดสำรองพร้อม checksum ในที่เก็บจำกัดสิทธิ์นอก VPS ตรวจ `pg_restore --list` แล้วทดสอบกู้ให้สำเร็จลงฐานสำเนาชื่อใหม่ ระหว่าง DNS ทยอยเปลี่ยน ให้จุดรับงานเขียนเดิมอยู่ในโหมดหยุดเขียนต่อ เพื่อให้ข้อมูลใหม่เข้าฐานรวมทางเดียว
-2. เตรียม source checkout ของ SHA เดียวกับ artifact ล่วงหน้า ให้ session สำหรับย้ายฐานใช้ Node.js `22.24.0` ตรวจ `node --version` แล้วรัน `npm ci --include=dev` บนเครื่องผู้ดูแลก่อนช่วงหยุดเขียน และใช้ SSH tunnel ไป PostgreSQL หากรันจากเครื่องผู้ดูแล เตรียมไฟล์ `migrate.env` สิทธิ์ `0600` ในโฟลเดอร์ที่ผู้ดูแลเข้าถึงได้ ตั้ง `GATPATA_LEGACY_DATABASE_URL` เป็นฐานสำเนาที่กู้จาก dump, `GATPATA_TARGET_DATABASE_URL` เป็นชื่อฐานรวมใหม่ที่ยังไม่มี และ `DATABASE_URL` สำหรับ CLI เป็นฐานรวมเดียวกัน บัญชีขั้นนี้ต้องสร้างฐานได้และเชื่อมต่อฐาน `postgres` ได้
+2. เตรียม source checkout ของ SHA เดียวกับ artifact ล่วงหน้า ให้ session สำหรับย้ายฐานใช้ Node.js `22.24.0` ตรวจ `node --version` แล้วรัน `npm ci --include=dev` บนเครื่องผู้ดูแลก่อนช่วงหยุดเขียน และใช้ SSH tunnel ไป PostgreSQL หากรันจากเครื่องผู้ดูแล เตรียมไฟล์ `migrate.env` สิทธิ์ `0600` นอก checkout ในโฟลเดอร์ส่วนตัวของผู้ดูแล ตั้ง `GATPATA_LEGACY_DATABASE_URL` เป็นฐานสำเนาที่กู้จาก dump, `GATPATA_TARGET_DATABASE_URL` เป็นชื่อฐานรวมใหม่ที่ยังไม่มี และ `DATABASE_URL` สำหรับ CLI เป็นฐานรวมเดียวกัน บัญชีขั้นนี้ต้องสร้างฐานได้และเชื่อมต่อฐาน `postgres` ได้
 3. รันคำสั่งจาก source checkout โดยตั้ง `migration_env` ให้ชี้ไฟล์ที่เตรียมไว้ สคริปต์อ่านฐานสำเนาแบบ read-only สร้างฐานเป้าหมายใหม่ ย้าย WebA และรัน migrations ที่เหลือ สคริปต์ปฏิเสธ `gatpat_prod` และฐานที่มีอยู่แล้วเมื่อระบุเป็นปลายทาง
 
    ```bash
-   migration_env="$PWD/migrate.env"
+   migration_env="$HOME/.config/studyunith/migrate.env"
    node --env-file="$migration_env" scripts/migrate-gatpat-snapshot.mjs
    node --env-file="$migration_env" node_modules/prisma/build/index.js migrate status
    ```
@@ -81,7 +81,18 @@ server {
 
 ## 5. เปิดรับ traffic แล้วตรวจรับ
 
-1. หลังอนุมัติช่วงหยุดงานเขียนและตรวจข้อมูลปลายทาง ให้นำ vhost ของ `studyunith.com` กับ `www.studyunith.com` ไปผูกกับ public HTTPS ตาม listener ของ VPS ให้ `www` proxy ไปยัง `127.0.0.1:3102` ตามชื่อหลักที่ใช้อยู่ ให้ apex เปลี่ยนเส้นทางด้วย `return 308 https://www.studyunith.com$request_uri;` และให้ HTTP ของสองชื่อนี้ไป HTTPS จำกัดการเข้าถึงแอปใหม่ให้เฉพาะ IP ผู้ตรวจรับในช่วงนี้ ตรวจ `nginx -t` แล้ว reload และทดสอบจาก IP ที่อนุญาตกับ IP ทั่วไป ตรวจ TLS จากภายนอกด้วย `curl --resolve` ชี้ทั้งสองชื่อไป IP จริงของ VPS ก่อนเปลี่ยน DNS ตรวจเส้นทาง `api.studyunith.com` และ `video.studyunith.com` เทียบกับผลก่อนเริ่มงาน
+1. หลังอนุมัติช่วงหยุดงานเขียนและตรวจข้อมูลปลายทาง ให้นำ vhost ของ `studyunith.com` กับ `www.studyunith.com` ไปผูกกับ public HTTPS ตาม listener ของ VPS ให้ `www` proxy ไปยัง `127.0.0.1:3102` และให้ HTTP ของสองชื่อนี้ไป HTTPS ใน vhost HTTPS ของ apex ให้ลิงก์ค้นหาเดิมไปยังหน้าค้นหาบน `www` โดยตรง ส่วนเส้นทางอื่นใช้ canonical HTTPS ตามตัวอย่างด้านล่าง จำกัดการเข้าถึงแอปใหม่ให้เฉพาะ IP ผู้ตรวจรับในช่วงนี้ ตรวจ `nginx -t` แล้ว reload และทดสอบจาก IP ที่อนุญาตกับ IP ทั่วไป ก่อนเปลี่ยน DNS ใช้ `curl --resolve` ชี้ทั้งสองชื่อไป IP จริงของ VPS ยืนยัน TLS หน้าแรก และ `302` ของ `/student/search?source=bookmark` พร้อม query เดิม ตรวจเส้นทาง `api.studyunith.com` และ `video.studyunith.com` เทียบกับผลก่อนเริ่มงาน
+
+   ```nginx
+   location = /student/search {
+       return 302 https://www.studyunith.com/gatpat/student/search$is_args$args;
+   }
+
+   location / {
+       return 308 https://www.studyunith.com$request_uri;
+   }
+   ```
+
 2. ใน Hostinger zone `studyunith.com` เปลี่ยนเฉพาะ `@` ให้ `A` ชี้ IPv4 จริงของ VPS และ `www` ให้ `CNAME` ชี้ `studyunith.com` หรือคง `A` ที่ชี้ VPS เดียวกัน ใช้ `AAAA` เฉพาะที่ VPS รับ IPv6 และตรวจ HTTPS แล้ว ตรวจ DNS และ HTTPS จากภายนอก เปิดการเข้าถึงสำหรับผู้ใช้ทั่วไปเมื่อเจ้าของระบบตรวจรับผ่าน คงการหยุดเขียนฝั่งเดิมระหว่างและหลังสลับ
 3. WebB ใช้ WebA Super Admin ที่ได้รับมอบหมายกด **เริ่มต้น WebB Admin** ครั้งเดียวจาก `/webb/admin/dashboard` แล้วสร้างบัญชีจริงแยกตามบทบาท เปิด exam sweep worker ด้วยบัญชี Production ก่อนเปิดสอบจริง โดยใช้ `WEBB_APP_URL=http://127.0.0.1:3102` และ `WEBB_EXAM_SWEEP_TOKEN` เดียวกับแอป และตรวจว่า worker เริ่มอัตโนมัติ ทดสอบ Feedback และลืมรหัสผ่านกับบัญชีผู้ส่ง Resend และอีเมลฝ่ายสนับสนุนที่อนุมัติ การเปิดขาย WebB รอช่องทางชำระเงินจริงที่ผ่านการทดสอบ
 

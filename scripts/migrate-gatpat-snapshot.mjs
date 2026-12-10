@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,7 +23,7 @@ const sourceUrl = new URL(sourceUrlText);
 const targetUrl = new URL(explicitTarget || sourceUrlText);
 if (!explicitTarget) targetUrl.pathname = "/studyunith_gatpat_a_next";
 const targetName = decodeURIComponent(targetUrl.pathname.slice(1));
-if (!/^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/.test(targetName) || ["postgres", "template0", "template1"].includes(targetName.toLowerCase())) {
+if (!/^[a-zA-Z_][a-zA-Z0-9_]{0,62}$/.test(targetName) || ["gatpat_prod", "postgres", "template0", "template1"].includes(targetName.toLowerCase())) {
   throw new Error("Choose a valid new target PostgreSQL database name.");
 }
 if (targetUrl.searchParams.get("schema") && targetUrl.searchParams.get("schema") !== "public") {
@@ -50,6 +51,11 @@ const legacy = new Client({ connectionString: sourceUrl.toString() });
 let targetCreated = false;
 let target;
 
+function recordIdsChecksum(rows) {
+  const sortedIds = rows.map(({ id }) => id).sort();
+  return createHash("sha256").update(JSON.stringify(sortedIds)).digest("hex");
+}
+
 async function copyTable(source, destination, table) {
   const columnInfo = await source.query(
     `SELECT column_name, data_type FROM information_schema.columns
@@ -63,7 +69,7 @@ async function copyTable(source, destination, table) {
   );
   const sourceResult = await source.query(`SELECT * FROM ${quoteIdent(table)}`);
   const rows = sourceResult.rows;
-  if (!rows.length) return 0;
+  if (!rows.length) return rows;
 
   const columns = [...Object.keys(rows[0]), ...(tenantTables.has(table) ? ["siteId"] : [])];
   const columnSql = columns.map(quoteIdent).join(", ");
@@ -86,7 +92,7 @@ async function copyTable(source, destination, table) {
       values,
     );
   }
-  return rows.length;
+  return rows;
 }
 
 try {
@@ -118,11 +124,14 @@ try {
   );
 
   const counts = {};
+  const sourceIdChecksums = {};
   await target.query("BEGIN");
   try {
     for (const table of tables) {
       try {
-        counts[table] = await copyTable(legacy, target, table);
+        const rows = await copyTable(legacy, target, table);
+        counts[table] = rows.length;
+        sourceIdChecksums[table] = recordIdsChecksum(rows);
       } catch (error) {
         throw new Error(`Failed while copying table ${table}: ${error instanceof Error ? error.message : "unknown database error"}`);
       }
@@ -158,8 +167,9 @@ try {
   });
 
   for (const table of tables) {
-    const result = await target.query(`SELECT count(*)::int AS count FROM ${quoteIdent(table)}`);
-    if (result.rows[0].count !== counts[table]) throw new Error(`Post-migration record count differs for ${table}.`);
+    const { rows } = await target.query(`SELECT "id" FROM ${quoteIdent(table)}`);
+    if (rows.length !== counts[table]) throw new Error(`Post-migration record count differs for ${table}.`);
+    if (recordIdsChecksum(rows) !== sourceIdChecksums[table]) throw new Error(`Post-migration record IDs differ for ${table}.`);
   }
   if (!explicitTarget) writeFileSync(envLocal, `DATABASE_URL=${targetUrl.toString()}\n`, { mode: 0o600, flag: "wx" });
   console.log(JSON.stringify({ targetDatabase: targetName, site: "gatpat-a", copiedRecordCounts: counts }, null, 2));

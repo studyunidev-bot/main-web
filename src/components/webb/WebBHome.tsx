@@ -91,7 +91,7 @@ function MatrixPreview({ imageSrc }: { imageSrc: string }) {
       aria-label="เรียนต่อมหาลัย TCAS 70 MOCK Exam"
     >
       <div className="w-full overflow-hidden rounded-[24px] sm:rounded-[30px] border border-slate-200/60 shadow-sm">
-        <WebBImage priority={false}
+        <WebBImage priority={false} unoptimized={imageSrc.startsWith("/api/webb/public-images/home/")}
           className="w-full h-auto block object-cover"
           src={imageSrc}
           alt="เรียนต่อมหาลัย TCAS 70 MOCK Exam"
@@ -115,6 +115,7 @@ export default function WebBHome() {
     code: family.name,
     name: family.homeSubtitle,
     coverImage: family.homeCoverImage,
+    durationMinutes: family.durationMinutes,
     saleAvailable: family.saleAvailable,
     href: `/webb/${family.code.toLowerCase().replace(/[^a-z0-9]/g, "").includes("alevel") ? "a-level" : "tgat"}?family=${encodeURIComponent(family.code)}`,
   }));
@@ -186,7 +187,7 @@ export default function WebBHome() {
         </section>
         <section className="wb-trial wb-container">
           <div className="wb-trial-photo">
-            {homeSettings.freeTrialCover && <WebBImage priority={false} className="wb-image" src={homeSettings.freeTrialCover} alt="ภาพตัวอย่างบรรยากาศทำข้อสอบ" />}
+            {homeSettings.freeTrialCover && <WebBImage priority={false} unoptimized={homeSettings.freeTrialCover.startsWith("/api/webb/public-images/home/")} className="wb-image" src={homeSettings.freeTrialCover} alt="ภาพตัวอย่างบรรยากาศทำข้อสอบ" />}
           </div>
           <div className="wb-trial-copy">
             <h2>ทดลองระบบสอบฟรี</h2>
@@ -242,6 +243,7 @@ export default function WebBHome() {
                   {subject.code}
                   <span>{subject.name}</span>
                 </h3>
+                {subject.durationMinutes != null && <p>เวลาสอบวิชาละ {subject.durationMinutes} นาที</p>}
                 {subject.saleAvailable ? (
                   <Link
                     className="wb-pill-button wb-pill-yellow"

@@ -14,7 +14,7 @@ for (const { set, width, height } of [{ set: "A", width: 402, height: 874 }, { s
     expect((await request.get("/api/webb/exam/plan")).status()).toBe(401);
 
     await registerFreshStudent(page.request, origin);
-    const selected = { offerId: offering.offer.id, examSetId: offering.examSet.id };
+    const selected = { offerId: offering.offer.id, examSetId: offering.examSet.id, quote: offering.offer.quote };
     const submitOrder = (quote: string) => page.request.post("/api/webb/orders", {
       headers: { origin, "idempotency-key": crypto.randomUUID() },
       data: { items: [{ ...selected, quote }] },

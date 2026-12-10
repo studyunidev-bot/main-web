@@ -13,10 +13,12 @@ import {
   type ManagedSolution,
 } from "./mock-admin-content";
 import { isLiveWebbApi } from "../webb-client-api";
+import { studentEnrollmentGroupKey } from "./student-view-model";
 
 export type StudentSolutionPurchase = Pick<DemoPurchase, "ref" | "productId" | "examSet" | "version"> & {
   purchaseId?: string;
   productName?: string;
+  enrollmentGroup?: string;
 };
 type StudentSolution = ManagedSolution & { purchaseId?: string; updatedAt?: string };
 type PublishedSolutionResponse = {
@@ -117,6 +119,10 @@ export function useStudentSolutions() {
               productName: sp.subjectTitle,
               examSet,
               version: versionLabel,
+              enrollmentGroup: studentEnrollmentGroupKey({
+                family: typeof sp.family?.id === "string" ? sp.family : null,
+                subjectId: typeof sp.subjectId === "string" ? sp.subjectId : productId,
+              }),
             });
 
             for (const sol of group.solutions) {
@@ -149,6 +155,7 @@ export function useStudentSolutions() {
                 youtubeUrl: typeof c.youtubeUrl === "string" ? c.youtubeUrl : undefined,
                 summary: typeof c.summary === "string" ? c.summary : undefined,
                 tutor: typeof c.tutor === "string" ? c.tutor : undefined,
+                tutorAvatar: typeof c.tutorAvatar === "string" ? c.tutorAvatar : undefined,
                 tutorCredential: typeof c.tutorCredential === "string" ? c.tutorCredential : undefined,
                 tutorBio: typeof c.tutorBio === "string" ? c.tutorBio : undefined,
                 videoUrl: sol.media?.videoUrl ?? undefined,

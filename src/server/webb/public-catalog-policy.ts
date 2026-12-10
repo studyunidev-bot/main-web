@@ -1,4 +1,14 @@
+import type { Prisma } from "@prisma/client";
+import { SUBJECT_CATALOG_FAMILY_CODES } from "@/components/webb/catalog-family-list";
+
 const PUBLIC_TAXONOMY_VISIBILITY = new Set(["AVAILABLE", "COMING_SOON"]);
+
+export const trialPublicSubjectWhere = {
+  NOT: { subject: { is: {
+    visibility: { in: ["HIDDEN", "RETIRED"] },
+    family: { code: { in: [...SUBJECT_CATALOG_FAMILY_CODES, "A-LEVEL"], mode: "insensitive" } },
+  } } },
+} satisfies Prisma.WebbExamSetWhereInput;
 
 type PublicWebbCatalogCandidate = Readonly<{
   productActive: boolean;

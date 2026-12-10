@@ -1,6 +1,8 @@
 import { z } from "zod";
 
-const imageSource = z.string().max(4_500_000).refine(
+export const WEBB_HOME_IMAGE_MAX_LENGTH = 4_500_000;
+
+const imageSource = z.string().max(WEBB_HOME_IMAGE_MAX_LENGTH).refine(
   (value) => value.startsWith("/images/webb/") || /^data:image\/webp;base64,[A-Za-z0-9+/]+={0,2}$/.test(value),
   "รูปภาพต้องเป็นไฟล์ WebP ที่อัปโหลด หรือภาพ WebB ที่อยู่ในระบบ",
 );

@@ -1,3 +1,4 @@
+import { expectedWebbE2eDatabaseName } from "./support/database-target";
 import { expect, test } from "@playwright/test";
 import { parse } from "dotenv";
 import { existsSync, readFileSync } from "node:fs";
@@ -13,7 +14,7 @@ test("catalog access uses one retry action and keeps bill cancellation on Orders
   const origin = new URL(baseURL!).origin;
   expect(["localhost", "127.0.0.1"]).toContain(new URL(origin).hostname);
   expect(["localhost", "127.0.0.1"]).toContain(target.hostname);
-  expect(target.pathname).toBe("/studyunith_webb_closeout_20261104");
+  expect(target.pathname).toBe(`/${expectedWebbE2eDatabaseName()}`);
   expect(env.DATABASE_URL).toBe(parse(readFileSync(".env.local")).DATABASE_URL);
   const db = new Client({ connectionString: env.DATABASE_URL });
   await db.connect();
@@ -26,7 +27,7 @@ test("catalog access uses one retry action and keeps bill cancellation on Orders
     async function buy() {
       const orderResponse = await request.post("/api/webb/orders", {
         headers: { origin, "idempotency-key": `catalog-access-${Date.now()}` },
-        data: { items: [{ offerId: offer.offer.id, examSetId: offer.examSet.id }] },
+        data: { items: [{ offerId: offer.offer.id, examSetId: offer.examSet.id, quote: offer.offer.quote }] },
       });
       expect(orderResponse.status()).toBe(201);
       const { data: order } = await orderResponse.json();

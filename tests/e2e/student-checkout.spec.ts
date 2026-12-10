@@ -31,7 +31,7 @@ test.describe('Task 7: Student Checkout, Payment Simulator, Entitlement E2E', ()
         'idempotency-key': idempotencyKey,
       },
       data: {
-        items: [{ offerId, examSetId }],
+        items: [{ offerId, examSetId, quote: purchasable.offer.quote }],
       },
     });
     expect(orderRes.status()).toBe(201);
@@ -47,7 +47,7 @@ test.describe('Task 7: Student Checkout, Payment Simulator, Entitlement E2E', ()
         'idempotency-key': idempotencyKey,
       },
       data: {
-        items: [{ offerId, examSetId }],
+        items: [{ offerId, examSetId, quote: purchasable.offer.quote }],
       },
     });
     expect(replayOrderRes.status()).toBe(200);
@@ -97,7 +97,7 @@ test.describe('Task 7: Student Checkout, Payment Simulator, Entitlement E2E', ()
 
       const orderRes = await request.post(`${baseURL}/api/webb/orders`, {
         headers: { origin: baseURL, 'idempotency-key': `e2e-${outcome.value}-${Date.now()}` },
-        data: { items: [{ offerId: purchasable.offer.id, examSetId: purchasable.examSet.id }] },
+        data: { items: [{ offerId: purchasable.offer.id, examSetId: purchasable.examSet.id, quote: purchasable.offer.quote }] },
       });
       expect(orderRes.status()).toBe(201);
       const order = (await orderRes.json()).data;

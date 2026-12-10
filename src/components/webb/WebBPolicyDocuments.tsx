@@ -54,10 +54,7 @@ export default function WebBPolicyDocuments({
     async function loadDocuments() {
       try {
         const pdfjs = await import("pdfjs-dist/build/pdf.mjs");
-        pdfjs.GlobalWorkerOptions.workerSrc = new URL(
-          "pdfjs-dist/build/pdf.worker.min.mjs",
-          import.meta.url,
-        ).toString();
+        pdfjs.GlobalWorkerOptions.workerSrc = `/api/webb/pdf-worker?v=${encodeURIComponent(pdfjs.version)}`;
         const loadedPages: PolicyPage[] = [];
         for (const document of documents) {
           const response = await fetch(document.src, { credentials: "same-origin", cache: "force-cache" });

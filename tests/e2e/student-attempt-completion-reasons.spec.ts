@@ -1,3 +1,4 @@
+import { expectedWebbE2eDatabaseName } from "./support/database-target";
 import { test, expect, request as playwrightRequest } from '@playwright/test';
 import * as dotenv from 'dotenv';
 import * as fs from 'node:fs';
@@ -13,7 +14,7 @@ test('a historical exit permits a retry, explicit submission blocks it, and revo
   const configured = dotenv.parse(fs.readFileSync(path.resolve(process.cwd(), '.env.e2e.local'), 'utf8')).DATABASE_URL;
   const local = dotenv.parse(fs.readFileSync(path.resolve(process.cwd(), '.env.local'), 'utf8')).DATABASE_URL;
   if (!configured || configured !== local || new URL(configured).hostname !== 'localhost' ||
-    decodeURIComponent(new URL(configured).pathname.slice(1)) !== 'studyunith_webb_closeout_20261104') {
+    decodeURIComponent(new URL(configured).pathname.slice(1)) !== expectedWebbE2eDatabaseName()) {
     throw new Error('Refusing to run exam completion E2E against a non-isolated database');
   }
   const db = new Client({ connectionString: configured });
@@ -25,7 +26,7 @@ test('a historical exit permits a retry, explicit submission blocks it, and revo
     expect(product).toBeTruthy();
     const orderResponse = await request.post(`${baseURL}/api/webb/orders`, {
       headers: { origin: baseURL, 'idempotency-key': `completion-${Date.now()}` },
-      data: { items: [{ offerId: product.offer.id, examSetId: product.examSet.id }] },
+      data: { items: [{ offerId: product.offer.id, examSetId: product.examSet.id, quote: product.offer.quote }] },
     });
     expect(orderResponse.status()).toBe(201);
     const order = (await orderResponse.json()).data;
@@ -95,7 +96,7 @@ test('a historical exit permits a retry, explicit submission blocks it, and revo
       expect((await db.query('select count(*)::int as total from webb_purchase_revocations where "purchaseId" = $1', [purchase.id])).rows[0].total).toBe(1);
       const newOrder = await request.post(`${baseURL}/api/webb/orders`, {
         headers: { origin: baseURL, 'idempotency-key': `repurchase-${Date.now()}` },
-        data: { items: [{ offerId: product.offer.id, examSetId: product.examSet.id }] },
+        data: { items: [{ offerId: product.offer.id, examSetId: product.examSet.id, quote: product.offer.quote }] },
       });
       expect(newOrder.status()).toBe(201);
     } finally {
@@ -111,7 +112,7 @@ test('stale heartbeat stays resumable until the deadline and then times out once
   const configured = dotenv.parse(fs.readFileSync(path.resolve(process.cwd(), '.env.e2e.local'), 'utf8')).DATABASE_URL;
   const local = dotenv.parse(fs.readFileSync(path.resolve(process.cwd(), '.env.local'), 'utf8')).DATABASE_URL;
   if (!configured || configured !== local || new URL(configured).hostname !== 'localhost' ||
-    decodeURIComponent(new URL(configured).pathname.slice(1)) !== 'studyunith_webb_closeout_20261104') {
+    decodeURIComponent(new URL(configured).pathname.slice(1)) !== expectedWebbE2eDatabaseName()) {
     throw new Error('Refusing to run sweep E2E against a non-isolated database');
   }
   const db = new Client({ connectionString: configured });
@@ -123,7 +124,7 @@ test('stale heartbeat stays resumable until the deadline and then times out once
     expect(product).toBeTruthy();
     const orderResponse = await request.post(`${baseURL}/api/webb/orders`, {
       headers: { origin: baseURL, 'idempotency-key': `disconnect-${Date.now()}` },
-      data: { items: [{ offerId: product.offer.id, examSetId: product.examSet.id }] },
+      data: { items: [{ offerId: product.offer.id, examSetId: product.examSet.id, quote: product.offer.quote }] },
     });
     expect(orderResponse.status()).toBe(201);
     const order = (await orderResponse.json()).data;

@@ -11,6 +11,7 @@ import { isValidTgat3ScoringRule } from "@/components/webb/tgat3-scoring";
 import { parseStructuredQuestion } from "@/server/webb/exam-authoring-contract";
 import { scoreWithRegisteredAlgorithm } from "@/server/webb/scoring-handler-registry";
 import { createDevelopmentExamArtifactStorage } from "@/server/webb/artifact-storage";
+import { InvalidWebbPdfError } from "@/server/webb/pdf-validation";
 import { authorizeWebbAdmin } from "@/server/webb/permissions";
 import { webbPrisma } from "@/server/webb/prisma";
 import { hasWebbSameOrigin } from "@/server/webb/request-security";
@@ -250,7 +251,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const storage = createDevelopmentExamArtifactStorage();
     const artifactSources = await Promise.all(manifest.artifacts.map(async (artifact) => {
       const stored = artifactRows.get(artifact.id)!;
-      const file = await storage.read(artifact);
+      const file = await storage.readForPublication(artifact);
       if (!file || BigInt(file.size) !== stored.byteLength) throw new Error(`Artifact ${artifact.id} is missing or failed SHA-256 verification`);
       return { artifactId: artifact.id, file };
     }));
@@ -308,6 +309,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     }, { isolationLevel: "Serializable" });
     return Response.json({ ok: true, data: updated });
   } catch (error) {
+    if (error instanceof InvalidWebbPdfError) return Response.json({ ok: false, error: error.message }, { status: 422 });
     if (error instanceof Error && /storage is not configured/i.test(error.message)) {
       return Response.json({ ok: false, error: "Development Artifact Storage is not configured" }, { status: 503 });
     }

@@ -7,6 +7,7 @@ import { LuArrowLeft, LuArrowRight, LuAward, LuFileText, LuGraduationCap } from 
 import { PublicShell, type PublicStudentSession } from "./PublicShell";
 import WebBSelect from "./WebBSelect";
 import { fetchPublicHomeCatalog, type PublicHomeFamily } from "./home-catalog-client";
+import { SUBJECT_CATALOG_FAMILY_CODES } from "./catalog-family-list";
 
 type SubjectKind = "tgat" | "a-level";
 type PublicHomeSet = PublicHomeFamily["sets"][number];
@@ -157,7 +158,8 @@ export default function WebBSubjectDetails({ kind }: { kind: SubjectKind }) {
             <section className={`wb-tutor-panel${isALevel ? "" : " is-tgat"}`}>
               <header>
                 <h2>รายวิชา &amp; ผู้ออกข้อสอบ</h2>
-                <span>{setLabel(currentSet.name)}</span>
+                <span>{setLabel(currentSet.name)}{family && SUBJECT_CATALOG_FAMILY_CODES.includes(family.code.toUpperCase().replaceAll("-", "")) && currentSet.durationMinutes != null
+                  ? ` · ${currentSet.durationMinutes} นาที` : ""}</span>
               </header>
               <div className={`wb-tutor-grid${isALevel ? " is-a-level" : ""}`}>
                 {currentSet.parts.map((part) => {

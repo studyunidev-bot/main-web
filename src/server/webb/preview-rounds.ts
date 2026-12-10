@@ -5,8 +5,8 @@ import type { PreviewAnswers, PreviewKind, PreviewRound, PreviewRoundAction } fr
 import { buildAdminArtifactPreviewUrl } from "@/components/webb/admin/admin-artifact-preview-url";
 import { webbPrisma } from "@/server/webb/prisma";
 import { buildWebbAttemptDeadline } from "@/server/webb/exam-attempt-deadline";
-import { examSetTimeWarningSettingKey, getPublishedVersionDurationSeconds, isTgatExamSet, resolveExamSetDurationMinutes, resolveExamTimeWarningMinutes } from "@/server/webb/exam-duration-contract";
-import { examFamilyRelations, parseTgatDurationMinutes, TGAT_DISPLAY_SETTING_KEY } from "@/server/webb/tgat-exam-settings";
+import { examSetTimeWarningSettingKey, getPublishedVersionDurationSeconds, resolveExamTimeWarningMinutes } from "@/server/webb/exam-duration-contract";
+import { examFamilyRelations, paidDurationSettingKeys, resolvePaidDurationMinutes } from "@/server/webb/tgat-exam-settings";
 import { resolveTrialExamDuration, resolveTrialExamWarning, TRIAL_EXAM_DURATION_SETTING_KEY, TRIAL_EXAM_WARNING_SETTING_KEY } from "@/server/webb/trial-duration-setting";
 import { selectPrimarySetOffer } from "@/server/webb/primary-set-offer";
 import { parseVersionPartSettingsSnapshot } from "@/server/webb/version-part-settings";
@@ -119,7 +119,7 @@ export async function openPreviewRound(adminId: string, input: OpenInput) {
     const warningKey = examSetTimeWarningSettingKey(version.examSetId);
     const settingKeys = [
       warningKey, TRIAL_EXAM_DURATION_SETTING_KEY, TRIAL_EXAM_WARNING_SETTING_KEY,
-      ...(input.kind === "paid" && isTgatExamSet(version.examSet) ? [TGAT_DISPLAY_SETTING_KEY] : []),
+      ...paidDurationSettingKeys(input.kind === "paid" ? [version.examSet] : []),
       ...version.parts.map((part) => `exam-part-settings:${version.examSetId}:${part.partId}`),
     ];
     const settingsRows = await tx.webbSystemSetting.findMany({ where: { settingKey: { in: settingKeys } }, select: { settingKey: true, value: true } });
@@ -153,7 +153,7 @@ export async function openPreviewRound(adminId: string, input: OpenInput) {
       };
     });
     if (!sections.some((section) => section.examPdfUrl)) throw new Error("PREVIEW_CONTENT_INVALID");
-    const setDuration = resolveExamSetDurationMinutes(version.examSet, parseTgatDurationMinutes(settingsByKey.get(TGAT_DISPLAY_SETTING_KEY)));
+    const setDuration = resolvePaidDurationMinutes(version.examSet, settingsByKey);
     const durationSeconds = input.kind === "trial"
       ? resolveTrialExamDuration(settingsByKey.get(TRIAL_EXAM_DURATION_SETTING_KEY)) * 60
       : setDuration === null

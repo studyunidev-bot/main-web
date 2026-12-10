@@ -10,8 +10,6 @@ test.describe("WEBB Interactive Full Lifecycle Journeys", () => {
   const baseURL = process.env.WEBB_E2E_BASE_URL || "http://localhost:3003";
   const adminEmail = process.env.WEBB_E2E_ADMIN_USERNAME || process.env.WEBB_E2E_ADMIN_EMAIL || "webb-closeout-owner@example.invalid";
   const adminPassword = process.env.WEBB_E2E_ADMIN_PASSWORD || "0joI1L8tlre_z9cP6X7DdFgcZpEzb7O7";
-  const studentUsername = process.env.WEBB_E2E_STUDENT_USERNAME || "webb_closeout_student";
-  const studentPassword = process.env.WEBB_E2E_STUDENT_PASSWORD || "90qUPsnU58GaVeAwN3BdHI8zfUN4f_s0";
 
   test("Journey 1: หลังบ้านแก้ไขข้อมูล (Settings) -> หน้าบ้าน Public เปลี่ยนแปลงทันที", async ({ playwright, page }) => {
     const adminContext = await playwright.request.newContext({ baseURL });
@@ -77,7 +75,7 @@ test.describe("WEBB Interactive Full Lifecycle Journeys", () => {
         "idempotency-key": `e2e-order-${Date.now()}`,
       },
       data: {
-        items: [{ offerId: item.offer.id, examSetId: item.examSet.id }],
+        items: [{ offerId: item.offer.id, examSetId: item.examSet.id, quote: item.offer.quote }],
       },
     });
     expect(orderRes.status()).toBe(201);
@@ -139,11 +137,7 @@ test.describe("WEBB Interactive Full Lifecycle Journeys", () => {
   test("Journey 3: นักเรียนแจ้งปัญหา/ขอสอบใหม่ (Requests) -> หน้าหลังบ้านตรวจรายการ", async ({ playwright }) => {
     const studentContext = await playwright.request.newContext({ baseURL });
 
-    // 1. Student login
-    await studentContext.post("/api/webb/auth/student/login", {
-      headers: { origin: baseURL },
-      data: { identifier: studentUsername, password: studentPassword },
-    });
+    await registerFreshStudent(studentContext, baseURL);
 
     // 2. นักเรียนดูรายการคำร้องที่มี
     const reqRes = await studentContext.get("/api/webb/student/requests");

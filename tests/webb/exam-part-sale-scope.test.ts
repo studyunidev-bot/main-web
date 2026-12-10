@@ -81,6 +81,8 @@ test("a single-Part purchase cannot read another Part's solution or a whole-set 
   const purchase = {
     studentId: "student", examVersionId: version.id, manifestHash: version.manifestHash,
     versionBindingStatus: "KNOWN", order: { status: "PAID" }, requiredPartIds: ["english"],
+    examStatus: "submitted",
+    attempts: [{ status: "submitted", examVersionId: version.id, manifestHash: version.manifestHash, versionBindingStatus: "KNOWN" }],
   };
   const input = { studentId: "student", version, purchase, solution };
   assert.equal(canReadWebbSolution(input), true);

@@ -129,7 +129,7 @@ export function ExamPartDetails({
   const hasAnswer = (question: PreviewQuestionScore) => question.answer !== "—";
   const isTgat3 = livePart !== null && isTgat3ResultPart(livePart);
   function countQuestions(questions: PreviewQuestionScore[]) {
-    if (isTgat3) return countTgat3ResultQuestions(questions);
+    if (isTgat3) return countTgat3ResultQuestions(questions, countUnansweredAsWrong);
     const correct = questions.filter((question) => question.correct).length;
     const counted = countUnansweredAsWrong ? questions.length : questions.filter(hasAnswer).length;
     return { correct, wrong: counted - correct };

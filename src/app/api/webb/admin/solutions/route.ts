@@ -6,6 +6,7 @@ import { hasWebbSameOrigin } from "@/server/webb/request-security";
 import { appendDraftContentAuthor } from "@/server/webb/draft-content-authorship";
 import { hashWebbSolutionContent, isValidWebbSolutionContent, isValidWebbSolutionVideoChoice } from "@/server/webb/solutions-contract";
 import { isStoredSolutionVideoAvailable, type SolutionVideoMimeType } from "@/server/webb/solution-video-storage";
+import { isValidSolutionPdfReference } from "@/server/webb/solution-artifact-storage";
 
 export const runtime = "nodejs";
 
@@ -45,6 +46,11 @@ export async function POST(request: Request) {
   const parsed = createSchema.safeParse(await request.json().catch(() => null));
   if (!parsed.success || !isValidWebbSolutionContent(parsed.data?.content) || !isValidWebbSolutionVideoChoice(parsed.data?.content)) return error(400, "Solution content or video source is invalid");
   const { examVersionId, partId, content } = parsed.data;
+  try {
+    if (!(await isValidSolutionPdfReference(content))) return error(400, "Uploaded Solution PDF is unavailable or invalid");
+  } catch {
+    return error(503, "Solution PDF storage is unavailable");
+  }
   if (typeof content.videoSha256 === "string") {
     try {
       if (!(await isStoredSolutionVideoAvailable(content.videoSha256, content.videoMimeType as SolutionVideoMimeType))) return error(400, "Uploaded Solution video is unavailable");

@@ -1,3 +1,4 @@
+import { expectedWebbE2eDatabaseName } from "./support/database-target";
 import { test, expect } from '@playwright/test';
 import * as dotenv from 'dotenv';
 import * as fs from 'node:fs';
@@ -9,7 +10,7 @@ dotenv.config({ path: path.resolve(process.cwd(), '.env.e2e.local') });
 dotenv.config({ path: path.resolve(process.cwd(), '.env.local') });
 
 const baseURL = process.env.WEBB_E2E_BASE_URL || 'http://localhost:3003';
-const expectedDatabase = 'studyunith_webb_closeout_20261104';
+const expectedDatabase = expectedWebbE2eDatabaseName();
 
 function isolatedDatabaseUrl() {
   const e2eUrl = dotenv.parse(fs.readFileSync(path.resolve(process.cwd(), '.env.e2e.local'), 'utf8')).DATABASE_URL;
@@ -40,7 +41,7 @@ test('Cancelling a paid order hides its submitted result from the Student and pr
     expect(offer).toBeTruthy();
     const created = await request.post('/api/webb/orders', {
       headers: { ...headers, 'idempotency-key': `cancel-result-${email}` },
-      data: { items: [{ offerId: offer.offer.id, examSetId: offer.examSet.id }] },
+      data: { items: [{ offerId: offer.offer.id, examSetId: offer.examSet.id, quote: offer.offer.quote }] },
     });
     expect(created.status(), await created.text()).toBe(201);
     const { data: order } = await created.json();
@@ -180,7 +181,7 @@ test('Admin reports follow payment outcomes, refund authorization and retry deci
     const createOrder = async () => {
       const response = await request.post('/api/webb/orders', {
         headers: { ...headers, 'idempotency-key': crypto.randomUUID() },
-        data: { items: [{ offerId: product.offer.id, examSetId: product.examSet.id }] },
+        data: { items: [{ offerId: product.offer.id, examSetId: product.examSet.id, quote: product.offer.quote }] },
       });
       expect(response.status(), await response.text()).toBe(201);
       return (await response.json()).data;
@@ -384,7 +385,7 @@ test('Published result visibility follows Admin state and survives Student reloa
 
     const orderResponse = await request.post(`${baseURL}/api/webb/orders`, {
       headers: { origin: baseURL, 'idempotency-key': `results-visibility-${Date.now()}` },
-      data: { items: [{ offerId: offer.offer.id, examSetId: offer.examSet.id }] },
+      data: { items: [{ offerId: offer.offer.id, examSetId: offer.examSet.id, quote: offer.offer.quote }] },
     });
     expect(orderResponse.status()).toBe(201);
     const order = (await orderResponse.json()).data;
@@ -489,7 +490,7 @@ test('Student ranking response protects privacy, enforces cohort suppression, an
     expect(offer).toBeTruthy();
     const orderResponse = await request.post(`${baseURL}/api/webb/orders`, {
       headers: { origin: baseURL, 'idempotency-key': `ranking-privacy-${Date.now()}` },
-      data: { items: [{ offerId: offer.offer.id, examSetId: offer.examSet.id }] },
+      data: { items: [{ offerId: offer.offer.id, examSetId: offer.examSet.id, quote: offer.offer.quote }] },
     });
     expect(orderResponse.status()).toBe(201);
     const order = (await orderResponse.json()).data;

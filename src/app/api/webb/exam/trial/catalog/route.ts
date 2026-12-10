@@ -3,6 +3,7 @@ import { parseExamVersionManifest, verifyExamVersionManifestHash } from "@/compo
 import { readTrialExamDisplayTitle, TRIAL_EXAM_DISPLAY_TITLE_SETTING_KEY } from "@/components/webb/trial-display-title";
 import { resolveOfferPartIds } from "@/server/webb/exam-set-binding-parts";
 import { readDisabledExamPartIds } from "@/server/webb/exam-part-availability";
+import { trialPublicSubjectWhere } from "@/server/webb/public-catalog-policy";
 import { resolveTrialExamDuration, resolveTrialExamWarning, TRIAL_EXAM_DURATION_SETTING_KEY, TRIAL_EXAM_WARNING_SETTING_KEY } from "@/server/webb/trial-duration-setting";
 
 export const runtime = "nodejs";
@@ -15,7 +16,7 @@ export async function GET() {
           status: "ACTIVE",
           product: { isTrial: true, isActive: true, isPublished: true },
         },
-        examSet: { isActive: true },
+        examSet: { isActive: true, ...trialPublicSubjectWhere },
       },
       orderBy: [
         { examSet: { position: "asc" } },

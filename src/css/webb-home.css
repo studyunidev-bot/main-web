@@ -624,6 +624,7 @@
   margin-top: 10px;
 }
 .wb-registration-actions button,
+.wb-registration-actions > :where(a.wb-registration-next),
 .wb-success-actions a {
   display: inline-flex;
   min-height: 48px;
@@ -9576,6 +9577,8 @@
 .wb-pick-pill.is-on { border-color: #111; background: #111; color: #fff; }
 .wb-pick-pill.is-owned { border-color: #a7e0bd; background: #e8f7ef; color: #1c754e; cursor: not-allowed; }
 .wb-pick-pill.is-unavailable { border-color: #e3e3e3; background: #f5f5f5; color: #969696; cursor: not-allowed; }
+.wb-live-purchase-selection .wb-pick-pill.is-on { border-color: #000; background: #000; }
+.wb-live-purchase-selection .wb-pick-pill.is-unavailable { color: #686868; }
 .wb-pick-pill small { font-size: 10px; font-weight: 500; }
 .wb-pick-card > .wb-pick-head + .wb-pick-sub { margin-top: 12px; }
 .wb-pick-sub { margin-bottom: 10px; border-radius: 14px; padding: 12px; background: #ffffff66; }
@@ -9830,6 +9833,12 @@
 .wb-pick-subject-children { grid-column: 2; }
 .wb-pick-subject-children summary { width: fit-content; cursor: pointer; text-decoration: underline; }
 .wb-pick-subject-children ul { margin: 4px 0; padding-inline-start: 20px; list-style: disc; }
+.wb-pick-subject-catalog .wb-pick-group-toggle strong { color: #222; }
+.wb-pick-subject-catalog .wb-pick-group-toggle small { color: #686868; }
+.wb-pick-purchase-subjects article { margin: 8px 0 0; padding: 10px; border-bottom: 0; }
+.wb-pick-subject-sets { grid-column: 2; margin: 6px 0; }
+.wb-pick-subject-sets .wb-pick-pill { height: auto; min-height: 36px; padding-block: 5px; }
+.wb-pick-purchase-subjects .wb-pick-detail { margin-top: 8px; }
 .wb-result-summary footer { justify-content: flex-start; flex-wrap: wrap; }
 .wb-result-summary footer button.is-primary { margin-left: auto; }
 .wb-ranking-view { background: linear-gradient(160deg, #ffca00 0%, #fff1a8 62%, #fffaf0 100%); }

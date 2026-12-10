@@ -38,7 +38,7 @@ async function createPendingOrder(request: import('@playwright/test').APIRequest
   expect(product).toBeTruthy();
   const response = await request.post(`${baseURL}/api/webb/orders`, {
     headers: { origin: baseURL, 'idempotency-key': key },
-    data: { items: [{ offerId: product.offer.id, examSetId: product.examSet.id }] },
+    data: { items: [{ offerId: product.offer.id, examSetId: product.examSet.id, quote: product.offer.quote }] },
   });
   expect(response.status(), await response.text()).toBe(201);
   return { product, order: (await response.json()).data };
@@ -164,7 +164,7 @@ test('failed payment retry creates a new Order from Checkout and duplicate purch
     expect((await db.query('select "status" from "webb_orders" where "id" = $1', [order.id])).rows[0].status).toBe('FAILED');
     const duplicatePurchase = await request.post(`${baseURL}/api/webb/orders`, {
       headers: { origin: baseURL, 'idempotency-key': `duplicate-paid-${Date.now()}` },
-      data: { items: [{ offerId: product.offer.id, examSetId: product.examSet.id }] },
+      data: { items: [{ offerId: product.offer.id, examSetId: product.examSet.id, quote: product.offer.quote }] },
     });
     expect(duplicatePurchase.status()).toBe(409);
     expect((await db.query('select count(*)::int as count from "webb_purchases" where "orderId" = $1', [retryOrder.id])).rows[0].count).toBe(1);
@@ -306,7 +306,7 @@ test('concurrent checkout requests keep each student order idempotent', async ()
     const key = crypto.randomUUID();
     const create = (session: typeof sessions[number]) => session.post('/api/webb/orders', {
       headers: { origin: new URL(baseURL).origin, 'idempotency-key': key },
-      data: { items: [{ offerId: entry.offer.id, examSetId: entry.examSet.id }] },
+      data: { items: [{ offerId: entry.offer.id, examSetId: entry.examSet.id, quote: entry.offer.quote }] },
     });
     const pairs = await Promise.all(sessions.map((session) => Promise.all([create(session), create(session)])));
     const ids: string[] = [];

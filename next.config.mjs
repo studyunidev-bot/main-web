@@ -4,6 +4,8 @@ const nextConfig = {
     ? { distDir: process.env.WEBB_DEV_DIST_DIR }
     : {}),
   compress: true,
+  // The server PDF parser loads its worker relative to the installed PDF.js module.
+  serverExternalPackages: ["pdfjs-dist"],
   allowedDevOrigins: [
     "127.0.0.1",
     "localhost",

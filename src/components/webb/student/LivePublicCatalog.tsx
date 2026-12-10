@@ -27,15 +27,16 @@ import {
 
 const money = (value: number) => `${value.toLocaleString("th-TH")} บาท`;
 const selectionKey = (entry: Pick<LivePublicCatalogEntry, "offerId" | "examSetId">) => `${entry.offerId}\0${entry.examSetId}`;
+const normalizedFamilyCode = (code: string | null) => code?.toUpperCase().replaceAll("-", "") ?? "";
 
-type DisplaySubject = Pick<PublicHomeSubject, "id" | "code" | "name"> & { children?: PublicHomeSubject[] };
+type DisplaySubject = Pick<PublicHomeSubject, "id" | "code" | "name" | "durationMinutes" | "questionCount"> & { children?: PublicHomeSubject[] };
 type PurchaseSubjectSection = { id: string; title?: string; subjects: DisplaySubject[] };
 
 const compareSubjectCodes = (left: DisplaySubject, right: DisplaySubject) =>
   left.code.localeCompare(right.code, "en", { numeric: true });
 
 function purchaseSubjectSections(family: PublicHomeFamily): PurchaseSubjectSection[] {
-  const code = family.code.toUpperCase().replaceAll("-", "");
+  const code = normalizedFamilyCode(family.code);
   if (code === "ALEVEL") return [{ id: family.id, subjects: [...family.subjects].sort(compareSubjectCodes) }];
 
   const ungrouped: DisplaySubject[] = [];
@@ -52,11 +53,14 @@ function purchaseSubjectSections(family: PublicHomeFamily): PurchaseSubjectSecti
 
   if (code === "TPAT") {
     for (const { group, subjects } of groups.values()) {
-      const parent = subjects.find((subject) => subject.code.toUpperCase() === group.code.toUpperCase());
+      const parent = subjects.find((subject) => group.rootSubjectId
+        ? subject.id === group.rootSubjectId : subject.code.toUpperCase() === group.code.toUpperCase());
       ungrouped.push({
         id: parent?.id ?? group.id,
-        code: group.code,
+        code: parent?.code ?? group.code,
         name: parent?.name ?? group.name,
+        durationMinutes: parent?.durationMinutes,
+        questionCount: parent?.questionCount,
         children: subjects.filter((subject) => subject.id !== parent?.id),
       });
     }
@@ -70,58 +74,124 @@ function purchaseSubjectSections(family: PublicHomeFamily): PurchaseSubjectSecti
   ];
 }
 
-function UnavailableSubjectGroup({
+function PurchaseSubjectGroup({
   family,
-  expandedDetails,
+  expanded,
   onToggle,
+  offersBySet,
+  selected,
+  isOwned,
+  onSelect,
   pickCheck,
 }: {
   family: PublicHomeFamily;
-  expandedDetails: string[];
-  onToggle: (id: string) => void;
+  expanded: boolean;
+  onToggle: () => void;
+  offersBySet: ReadonlyMap<string, LivePublicCatalogEntry>;
+  selected: readonly string[];
+  isOwned: (entry: LivePublicCatalogEntry) => boolean;
+  onSelect: (entry: LivePublicCatalogEntry) => void;
   pickCheck: (on: boolean, disabled?: boolean) => ReactNode;
 }) {
-  const id = family.code.toLowerCase();
-  const expanded = expandedDetails.includes(id);
   const sections = purchaseSubjectSections(family);
   const count = sections.reduce((total, section) => total + section.subjects.length, 0);
   const display = family.purchaseDisplay;
-  const timing = display ? `${display.durationMinutes} นาที · 📝 ${display.questionCount} ข้อ` : "— · 📝 —";
+  const familyOffers = family.sets.flatMap(({ id }) => offersBySet.get(id) ?? []);
+  const selectedOffers = familyOffers.filter((entry) => entry.purchasable && selected.includes(selectionKey(entry)) && !isOwned(entry));
+  const available = familyOffers.some((entry) => entry.purchasable);
+
+  function renderSets(subjectId: string, subjectName: string) {
+    const sets = family.sets.filter((set) => set.subjectId === subjectId);
+    if (!sets.length) return null;
+    return (
+      <div className="wb-pick-subject-sets">
+        <p className="wb-pick-hint">
+          เลือกชุดข้อสอบ <span>(เลือกได้มากกว่า 1 ชุดข้อสอบ)</span>
+        </p>
+        <div className="wb-pick-pills" role="group" aria-label={`ชุดข้อสอบ ${subjectName}`}>
+          {sets.map((set) => {
+            const entry = offersBySet.get(set.id);
+            const owned = !!entry && isOwned(entry);
+            const disabled = !entry?.purchasable || owned;
+            const active = !disabled && selected.includes(selectionKey(entry));
+            return (
+              <button
+                key={set.id}
+                type="button"
+                className={`wb-pick-pill${active ? " is-on" : ""}${disabled ? " is-unavailable" : ""}`}
+                disabled={disabled}
+                aria-pressed={active}
+                onClick={entry ? () => onSelect(entry) : undefined}
+              >
+                ชุด {set.name}{owned && <small> (มีสิทธิ์สอบแล้ว)</small>}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
   return (
-    <section className="wb-pick-card wb-pick-unavailable-card">
+    <section className={`wb-pick-card wb-pick-subject-catalog${available ? "" : " wb-pick-unavailable-card"}${selectedOffers.length ? " is-on" : ""}`}>
       <button
         type="button"
         className="wb-pick-group-toggle"
         aria-expanded={expanded}
-        onClick={() => onToggle(id)}
+        onClick={onToggle}
       >
-        {pickCheck(false, true)}
+        {pickCheck(selectedOffers.length > 0, !available)}
         <span>
           <strong>{[family.name, family.homeSubtitle].filter(Boolean).join(" ")}</strong>
-          <small>{count} วิชา · ยังไม่เปิดให้บริการ</small>
+          <small>{count} วิชา</small>
         </span>
         <b aria-hidden="true">{expanded ? "⌃" : "⌄"}</b>
       </button>
       {expanded && (
-        <div className="wb-pick-subject-details">
+        <div className="wb-pick-subject-details wb-pick-purchase-subjects">
           {sections.map((section) => (
             <div key={section.id} role={section.title ? "group" : undefined} aria-label={section.title}>
               {section.title && <h3 className="wb-pick-subject-group-title">{section.title}</h3>}
-              {section.subjects.map(({ id: subjectId, name, children }) => (
-                <article key={subjectId}>
-                  {pickCheck(false, true)}
-                  <strong>{name}</strong>
-                  <span>⏱ {timing} · ยังไม่เปิดให้บริการ</span>
-                  {!!children?.length && (
-                    <details className="wb-pick-subject-children">
-                      <summary aria-label={`ดูวิชาย่อยของ ${name}`}>ดูวิชาย่อย</summary>
-                      <ul>{children.map((child) => <li key={child.id}>{child.name}</li>)}</ul>
-                    </details>
-                  )}
-                </article>
-              ))}
+              {section.subjects.map(({ id: subjectId, name, durationMinutes, questionCount, children }) => {
+                const displayCount = questionCount ?? display?.questionCount;
+                const subjectIds = new Set([subjectId, ...(children ?? []).map(({ id }) => id)]);
+                const subjectSets = family.sets.filter((set) => set.subjectId && subjectIds.has(set.subjectId));
+                const subjectAvailable = subjectSets.some((set) => offersBySet.get(set.id)?.purchasable);
+                const subjectSelected = selectedOffers.some((entry) => subjectSets.some((set) => set.id === entry.examSetId));
+                return (
+                  <article key={subjectId} className="wb-pick-sub">
+                    {pickCheck(subjectSelected, !subjectAvailable)}
+                    <strong>{name}</strong>
+                    <span>⏱ {durationMinutes != null ? `${durationMinutes} นาที` : "—"} · 📝 {displayCount != null ? `${displayCount} ข้อ` : "—"}</span>
+                    {renderSets(subjectId, name)}
+                    {!!children?.length && (
+                      <details className="wb-pick-subject-children">
+                        <summary aria-label={`ดูวิชาย่อยของ ${name}`}>ดูวิชาย่อย</summary>
+                        <ul>{children.map((child) => {
+                          const childCount = child.questionCount ?? display?.questionCount;
+                          return <li key={child.id}>
+                            <span>{child.name}{child.durationMinutes != null ? ` · ${child.durationMinutes} นาที` : ""}{childCount != null ? ` · ${childCount} ข้อ` : ""}</span>
+                            {renderSets(child.id, child.name)}
+                          </li>;
+                        })}</ul>
+                      </details>
+                    )}
+                  </article>
+                );
+              })}
             </div>
           ))}
+          {!!selectedOffers.length && (
+            <div className="wb-pick-detail" aria-label="รายละเอียดชุดข้อสอบที่เลือก">
+              <strong>รายละเอียดข้อสอบ</strong>
+              {selectedOffers.map((entry) => (
+                <div className="wb-pick-detail-entry" key={selectionKey(entry)}>
+                  <span>{entry.offerName}</span>
+                  <span>{money(entry.payPrice)}</span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
     </section>
@@ -170,8 +240,8 @@ export function LivePublicCatalog({
       const tgat = result.data.find((family) => family.code.toUpperCase() === "TGAT");
       setTgatFamily(tgat ?? null);
       const order = SUBJECT_CATALOG_FAMILY_CODES;
-      setOtherFamilies(result.data.filter((family) => order.includes(family.code.toUpperCase().replaceAll("-", "")))
-        .sort((a, b) => order.indexOf(a.code.toUpperCase().replaceAll("-", "")) - order.indexOf(b.code.toUpperCase().replaceAll("-", ""))));
+      setOtherFamilies(result.data.filter((family) => order.includes(normalizedFamilyCode(family.code)))
+        .sort((a, b) => order.indexOf(normalizedFamilyCode(a.code)) - order.indexOf(normalizedFamilyCode(b.code))));
     });
     return () => { active = false; };
   }, []);
@@ -216,10 +286,7 @@ export function LivePublicCatalog({
     return () => { active = false; };
   }, []);
 
-  const selectedEntries = useMemo(
-    () => entries.filter((entry) => selected.includes(selectionKey(entry))),
-    [entries, selected],
-  );
+  const selectedEntries = entries.filter((entry) => entry.purchasable && selected.includes(selectionKey(entry)) && !isOwned(entry));
   const tgatName = tgatFamily ? [tgatFamily.name, tgatFamily.homeSubtitle].filter(Boolean).join(" ") : "";
   const selectedAmount = selectedEntries.reduce((sum, entry) => sum + entry.payPrice, 0);
 
@@ -235,14 +302,26 @@ export function LivePublicCatalog({
     return Array.from(bySet.values()).sort((a, b) => a.examSetPosition - b.examSetPosition || a.examSetName.localeCompare(b.examSetName) || a.examSetId.localeCompare(b.examSetId));
   }, [entries]);
 
+  const subjectOffersBySet = useMemo(() => {
+    const candidates = new Map(entries.filter((entry) => entry.isPrimary === true).map((entry) => [entry.examSetId, entry]));
+    return new Map(otherFamilies.flatMap((family) => family.sets.flatMap((set) => {
+      const entry = candidates.get(set.id);
+      return set.subjectId && entry && normalizedFamilyCode(entry.familyCode) === normalizedFamilyCode(family.code)
+        ? [[set.id, entry] as const] : [];
+    })));
+  }, [entries, otherFamilies]);
+
   const selectedTgatEntries = tgatSets.filter((entry) => selected.includes(selectionKey(entry)));
   const selectedTgatAmount = selectedTgatEntries.reduce((sum, entry) => sum + entry.payPrice, 0);
-  const isOwned = (entry: LivePublicCatalogEntry) => ownsWebbExam(activePurchases, { ...entry, setName: entry.examSetName });
+  function isOwned(entry: LivePublicCatalogEntry) {
+    return ownsWebbExam(activePurchases, { ...entry, setName: entry.examSetName });
+  }
   const tgatAvailable = tgatSets.some((entry) => entry.purchasable && !isOwned(entry));
+  const subjectAvailable = Array.from(subjectOffersBySet.values()).some((entry) => entry.purchasable && !isOwned(entry));
   const tgatMetricText = tgatDisplay
     ? `⏱ ${tgatDisplay.durationMinutes} นาที · 📝 ${tgatDisplay.questionCount} ข้อ`
     : tgatDisplayError ? "โหลดเวลาและจำนวนข้อไม่สำเร็จ"
-      : tgatAvailable ? "ยังไม่ได้ตั้งค่าเวลาและจำนวนข้อกลาง" : "ยังไม่เปิดให้บริการ";
+      : tgatAvailable ? "ยังไม่ได้ตั้งค่าเวลาและจำนวนข้อกลาง" : "";
 
   function pickCheck(on: boolean, disabled = false) {
     return (
@@ -257,7 +336,7 @@ export function LivePublicCatalog({
   }
 
   function toggleSet(entry: LivePublicCatalogEntry) {
-    if (!tgatGroupSelected || !entry.purchasable || isOwned(entry)) return;
+    if (!entry.purchasable || isOwned(entry) || (entry.familyCode?.toUpperCase() === "TGAT" && !tgatGroupSelected)) return;
     setNotice("");
     setSelectionError(false);
     const key = selectionKey(entry);
@@ -419,7 +498,7 @@ export function LivePublicCatalog({
           </div>
           <h1 className="wb-pick-title">{isExistingUser ? "เลือกซื้อข้อสอบเพิ่ม" : "เลือกวิชาที่ต้องการสอบ"}</h1>
           <p className="wb-pick-lead">
-            {loading ? "กำลังโหลดชุดข้อสอบที่เปิดจำหน่าย…" : `เลือกได้มากกว่า 1 วิชา · เลือกแล้ว ${selectedEntries.length} ชุด`}
+            {loading ? "กำลังโหลดชุดข้อสอบ…" : `เลือกได้มากกว่า 1 วิชา · เลือกแล้ว ${selectedEntries.length} ชุด`}
           </p>
 
           {error && <p className="wb-pick-notice" role="alert">{error}</p>}
@@ -444,7 +523,7 @@ export function LivePublicCatalog({
                 {pickCheck(tgatGroupSelected)}
                 <div className="wb-pick-head-text">
                   <strong>{tgatName || "—"}</strong>
-                  <span>{tgatMetricText}</span>
+                  {tgatMetricText && <span>{tgatMetricText}</span>}
                 </div>
                 <b className="wb-pick-price">
                   {selectedTgatEntries.length ? money(selectedTgatAmount) : tgatAvailable ? "เลือกชุด" : ""}
@@ -460,24 +539,21 @@ export function LivePublicCatalog({
                   <div className="wb-pick-pills">
                     {tgatSets.map((entry) => {
                       const key = selectionKey(entry);
-                      const isSelected = selected.includes(key);
                       const owned = isOwned(entry);
-                      const disabled = !tgatGroupSelected || !entry.purchasable || owned;
+                      const unavailable = !entry.purchasable || owned;
+                      const isSelected = !unavailable && selected.includes(key);
                       return (
                         <button
                           type="button"
                           key={key}
-                          disabled={disabled}
-                          title={owned ? "คุณมีสิทธิ์สอบชุดนี้แล้ว" : !tgatGroupSelected ? "เลือกหัวข้อ TGAT ก่อนเลือกชุดข้อสอบ" : !entry.purchasable ? entry.reasons.join(" · ") : undefined}
-                          className={`wb-pick-pill${isSelected ? " is-on" : ""}${disabled ? " is-unavailable" : ""}`}
+                          disabled={!tgatGroupSelected || unavailable}
+                          aria-pressed={isSelected}
+                          title={owned ? "คุณมีสิทธิ์สอบชุดนี้แล้ว" : !unavailable && !tgatGroupSelected ? "เลือกหัวข้อ TGAT ก่อนเลือกชุดข้อสอบ" : undefined}
+                          className={`wb-pick-pill${isSelected ? " is-on" : ""}${unavailable ? " is-unavailable" : ""}`}
                           onClick={() => toggleSet(entry)}
                         >
                           ชุด {entry.examSetName}
-                          {owned ? <small> (มีสิทธิ์สอบแล้ว)</small> : !entry.purchasable && (
-                            <small>
-                              {entry.offerSaleOpen ? " (เปิดขายแล้ว · ข้อสอบยังไม่พร้อม)" : " (ยังไม่เปิดขาย)"}
-                            </small>
-                          )}
+                          {owned && <small> (มีสิทธิ์สอบแล้ว)</small>}
                         </button>
                       );
                     })}
@@ -501,11 +577,15 @@ export function LivePublicCatalog({
             </section>
 
             {otherFamilies.map((family) => (
-              <UnavailableSubjectGroup
+              <PurchaseSubjectGroup
                 key={family.id}
                 family={family}
-                expandedDetails={expandedDetails}
-                onToggle={toggleDetails}
+                expanded={expandedDetails.includes(family.id)}
+                onToggle={() => toggleDetails(family.id)}
+                offersBySet={subjectOffersBySet}
+                selected={selected}
+                isOwned={isOwned}
+                onSelect={toggleSet}
                 pickCheck={pickCheck}
               />
             ))}
@@ -532,7 +612,7 @@ export function LivePublicCatalog({
             <button
               type="button"
               className="wb-pick-next"
-              disabled={loading || !tgatAvailable}
+              disabled={loading || !(tgatAvailable || subjectAvailable)}
               onClick={() => {
                 if (selectedEntries.length > 0) {
                   setSubStep(5);
@@ -578,7 +658,7 @@ export function LivePublicCatalog({
                 const expanded = expandedReviews.includes(key);
                 const detailsId = `set-details-${encodeURIComponent(key)}`;
                 const family = entry.familyCode?.toUpperCase() === "TGAT" ? tgatFamily
-                  : otherFamilies.find((family) => family.code === entry.familyCode);
+                  : otherFamilies.find((family) => normalizedFamilyCode(family.code) === normalizedFamilyCode(entry.familyCode));
                 const setParts = family?.sets.find((set) => set.id === entry.examSetId)?.parts;
                 return (
                   <div className="wb-review-line" key={key}>
@@ -586,7 +666,8 @@ export function LivePublicCatalog({
                       <div>
                         <strong>{entry.offerName}</strong>
                         <div className="wb-live-review-meta">
-                          {entry.durationMinutes && entry.questionCount ? `⏱ ${entry.durationMinutes} นาที 📝 ${entry.questionCount} ข้อ` : "—"}
+                          {entry.durationMinutes && (entry.questionCount || SUBJECT_CATALOG_FAMILY_CODES.includes(normalizedFamilyCode(entry.familyCode)))
+                            ? `⏱ ${entry.durationMinutes} นาที${entry.questionCount ? ` 📝 ${entry.questionCount} ข้อ` : ""}` : "—"}
                         </div>
                       </div>
                       <div className="wb-live-review-amount">

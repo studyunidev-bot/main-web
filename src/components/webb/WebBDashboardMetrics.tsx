@@ -41,6 +41,11 @@ const metrics: { id: Metric; label: string; color: string }[] = [
 const baht = (n: number) =>
   `${n.toLocaleString("th-TH", { maximumFractionDigits: 2, minimumFractionDigits: 2 })} บาท`;
 const applicantLoadingMessage = "กำลังโหลดข้อมูลผู้สมัครจากระบบ…";
+const dashboardDatePickerClass = `
+  !min-w-0 w-40 [&_.wb-flatpickr-label]:sr-only
+  [&_.wb-flatpickr-control>input]:pl-2 [&_.wb-flatpickr-control>input]:pr-[60px]
+  [&_.wb-flatpickr-clear]:right-7 [&_.wb-flatpickr-icon]:right-2 [&_.wb-flatpickr-icon]:size-4
+`;
 const inRange = (day: string, from: string, to: string) =>
   (!from || day >= from) && (!to || day <= to);
 const family = (product: string) =>
@@ -371,7 +376,7 @@ export default function WebBDashboardMetrics({
           value={from}
           max={to || undefined}
           onChange={setFrom}
-          className="!min-w-0 w-36 [&_.wb-flatpickr-label]:sr-only"
+          className={dashboardDatePickerClass}
         />
         <span className="text-slate-400">–</span>
         <WebBThaiDatePicker
@@ -379,7 +384,7 @@ export default function WebBDashboardMetrics({
           value={to}
           min={from || undefined}
           onChange={setTo}
-          className="!min-w-0 w-36 [&_.wb-flatpickr-label]:sr-only"
+          className={dashboardDatePickerClass}
         />
         <span className="text-xs font-semibold text-slate-500">
           เปรียบเทียบ
@@ -389,7 +394,7 @@ export default function WebBDashboardMetrics({
           value={compareFrom}
           max={compareTo || undefined}
           onChange={setCompareFrom}
-          className="!min-w-0 w-36 [&_.wb-flatpickr-label]:sr-only"
+          className={dashboardDatePickerClass}
         />
         <span className="text-slate-400">–</span>
         <WebBThaiDatePicker
@@ -397,7 +402,7 @@ export default function WebBDashboardMetrics({
           value={compareTo}
           min={compareFrom || undefined}
           onChange={setCompareTo}
-          className="!min-w-0 w-36 [&_.wb-flatpickr-label]:sr-only"
+          className={dashboardDatePickerClass}
         />
       </div>
       <WebBTrendChart

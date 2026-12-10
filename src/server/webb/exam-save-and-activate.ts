@@ -165,7 +165,7 @@ export async function saveAndActivateExamSet(input: SaveInput, actorId: string, 
     const verified = await Promise.all(saveParts.map(async (part) => {
       const candidate = selected.get(part.id);
       if (!candidate) return { partId: part.id, artifactId: "", verified: false };
-      const file = await storage.read(candidate.ref);
+      const file = await storage.readForPublication(candidate.ref);
       if (!file || BigInt(file.size) !== candidate.byteLength) fail(`${part.title}: เปิด PDF ที่บันทึกไว้ไม่ได้ กรุณาตรวจสอบไฟล์`);
       return { partId: part.id, artifactId: candidate.ref.id, verified: true };
     }));

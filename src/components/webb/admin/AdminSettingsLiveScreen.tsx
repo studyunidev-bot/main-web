@@ -24,11 +24,11 @@ const fields: [keyof typeof emptyWebBSocialSettings, string, string][] = [
   ["shopeeUrl", "ลิงก์ร้านค้า Shopee", "https://shopee.co.th/..."],
 ];
 
-const homePageSlots: { key: keyof Omit<WebBHomeSettings, "benefits">; label: string; dimensions: string }[] = [
+const homePageSlots: { key: keyof Omit<WebBHomeSettings, "benefits">; label: string; dimensions: string; imageLimit?: readonly [number, number] }[] = [
   { key: "studentCover", label: "หน้าปกเว็บบ์ / หน้านักเรียน", dimensions: "แนะนำ 1654 × 423 px · แบนเนอร์กว้าง" },
   { key: "confidenceCover", label: "เพิ่มความมั่นใจก่อนสอบจริง!", dimensions: "แนะนำ 1200 × 900 px · สัดส่วน 4:3" },
-  { key: "freeTrialCover", label: "ทดลองระบบสอบฟรี", dimensions: "แนะนำ 1600 × 1000 px · สัดส่วน 16:10" },
-  { key: "tcasMockCover", label: "ภาพ เรียนต่อมหาลัย TCAS 70 MOCK Exam", dimensions: "แนะนำ 1600 × 500 px · แบนเนอร์กว้าง" },
+  { key: "freeTrialCover", label: "ทดลองระบบสอบฟรี", dimensions: "แนะนำ 1600 × 1000 px · สัดส่วน 16:10", imageLimit: [1600, 1000] },
+  { key: "tcasMockCover", label: "ภาพ เรียนต่อมหาลัย TCAS 70 MOCK Exam", dimensions: "แบนเนอร์ 2560 × 800 px · โปสเตอร์สูงสุด 2560 × 3200 px", imageLimit: [2560, 3200] },
 ];
 
 export default function AdminSettingsLiveScreen({ settingsTabs, showReset }: { settingsTabs: ReactNode; showReset: boolean }) {
@@ -74,12 +74,13 @@ export default function AdminSettingsLiveScreen({ settingsTabs, showReset }: { s
     finally { setSaving(false); }
   }
 
-  async function uploadCover(file: File | undefined, onReady: (src: string) => void, isLogo = false) {
+  async function uploadCover(file: File | undefined, onReady: (src: string) => void, isLogo = false, imageLimit?: readonly [number, number]) {
     if (!file) return;
     if (isLogo) setUploadingLogo(true);
     setError(""); setNotice("");
     try {
-      const src = isLogo ? await compressHomeCover(file, 440, 128) : await compressHomeCover(file);
+      const src = await (isLogo ? compressHomeCover(file, 440, 128)
+        : imageLimit ? compressHomeCover(file, ...imageLimit, true) : compressHomeCover(file));
       onReady(src);
       toast.success(isLogo ? "เตรียมโลโก้แล้ว กรุณากดบันทึกข้อมูลบริษัทและโลโก้" : "อัปโหลดและประมวลผลรูปภาพสำเร็จ (กดบันทึกหน้าแรกเพื่อจัดเก็บ)");
     } catch (cause) {
@@ -163,11 +164,11 @@ export default function AdminSettingsLiveScreen({ settingsTabs, showReset }: { s
         <Button disabled={loading || saving} onClick={() => void save("homePage")}>{saving ? "กำลังบันทึก…" : "บันทึกหน้าแรก"}</Button>
       </div>
       <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {homePageSlots.map(({ key, label, dimensions }) => <label className="grid content-start gap-2 text-xs font-semibold text-slate-600" key={key}>
+        {homePageSlots.map(({ key, label, dimensions, imageLimit }) => <label className="grid content-start gap-2 text-xs font-semibold text-slate-600" key={key}>
           <span>{label}</span>
           <WebBImage src={homePage[key]} alt={`ตัวอย่าง ${label}`} className="h-32 w-full rounded-xl border border-slate-200 object-cover" />
           <small id={`wb-${key}-upload-hint`} className="wb-image-upload-hint">{dimensions} · WebP · ไม่เกิน 8 MB</small>
-          <input type="file" accept="image/png,image/jpeg,image/webp" aria-label={`เลือกรูป ${label}`} aria-describedby={`wb-${key}-upload-hint`} disabled={loading || saving} className="block max-w-full text-xs text-slate-600 file:mr-2 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:font-semibold file:text-slate-700" onChange={(event) => void uploadCover(event.target.files?.[0], (src) => setHomePage((current) => ({ ...current, [key]: src })))} />
+          <input type="file" accept="image/png,image/jpeg,image/webp" aria-label={`เลือกรูป ${label}`} aria-describedby={`wb-${key}-upload-hint`} disabled={loading || saving} className="block max-w-full text-xs text-slate-600 file:mr-2 file:rounded-lg file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:font-semibold file:text-slate-700" onChange={(event) => void uploadCover(event.target.files?.[0], (src) => setHomePage((current) => ({ ...current, [key]: src })), false, imageLimit)} />
         </label>)}
       </div>
       <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">

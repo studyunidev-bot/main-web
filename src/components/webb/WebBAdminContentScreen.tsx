@@ -1978,6 +1978,7 @@ export default function WebBAdminContentScreen({
             previewMode
             previewKind={activeScreen === "trial-exams" ? "trial" : "paid"}
             previewExamSetId={selectedExamSet?.id}
+            trialPreviewAnswerTitle={trialTitle || undefined}
             onPreviewExit={() => setTrialPreviewOpen(false)}
           />
         </div>,

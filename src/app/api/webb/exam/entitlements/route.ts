@@ -3,15 +3,14 @@ import { requirePurchasedPartIds } from "@/server/webb/exam-part-availability";
 import { webbPrisma } from "@/server/webb/prisma";
 import { pinnedDurationMinutes, pinnedQuestionCount } from "@/server/webb/student-entitlement-summary";
 import { canReadWebbPurchaseSolutions } from "@/server/webb/solutions-contract";
-import { isTgatExamSet, resolveExamSetDurationMinutes } from "@/server/webb/exam-duration-contract";
-import { parseTgatDurationMinutes, TGAT_DISPLAY_SETTING_KEY } from "@/server/webb/tgat-exam-settings";
+import { paidDurationSettingKeys, resolvePaidDurationMinutes } from "@/server/webb/tgat-exam-settings";
 
 import { selectReadableStudentPaidResults } from "@/server/webb/student-result-view";
 
 const familyInfo = { select: { id: true, code: true, name: true } } as const;
 const familyRelations = {
   family: familyInfo,
-  subject: { select: { family: familyInfo } },
+  subject: { select: { id: true, subjectGroupId: true, family: familyInfo } },
 };
 
 export async function GET(request: Request) {
@@ -77,7 +76,7 @@ export async function GET(request: Request) {
     });
 
     const settingKeys = [
-      ...(purchases.some((purchase) => isTgatExamSet(purchase.examSet)) ? [TGAT_DISPLAY_SETTING_KEY] : []),
+      ...paidDurationSettingKeys(purchases.map((purchase) => purchase.examSet)),
       ...new Set(
         purchases.flatMap((purchase) =>
           (purchase.examSet?.parts ?? []).flatMap((part) => [
@@ -99,11 +98,9 @@ export async function GET(request: Request) {
         })
       : [];
     const settingsByKey = new Map(settingRows.map((row) => [row.settingKey, row.value]));
-    const tgatMinutes = parseTgatDurationMinutes(settingsByKey.get(TGAT_DISPLAY_SETTING_KEY));
-
     const enriched = purchases.map((purchase) => {
       const examSet = purchase.examSet;
-      const setDuration = resolveExamSetDurationMinutes(examSet, tgatMinutes);
+      const setDuration = resolvePaidDurationMinutes(examSet, settingsByKey);
       const version = purchase.examVersion;
       const family = examSet?.family ?? examSet?.subject?.family ??
         version?.examSet.family ?? version?.examSet.subject?.family;

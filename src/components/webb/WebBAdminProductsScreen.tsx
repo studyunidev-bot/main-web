@@ -869,6 +869,7 @@ export default function WebBAdminProductsScreen({
             previewMode
             previewKind="trial"
             previewExamSetId={trialPreview.examSetId}
+            trialPreviewAnswerTitle={getTrialDisplayTitle(trialPreview.name, trialPreview.examSetName)}
             onPreviewExit={() => setTrialPreview(null)}
           />
         </div>,

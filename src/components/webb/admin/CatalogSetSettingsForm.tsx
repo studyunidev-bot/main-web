@@ -21,7 +21,8 @@ export default function CatalogSetSettingsForm({ set, canEdit, onSave, onPreview
   const [price, setPrice] = useState(String(offer?.price ?? ""));
   const [payPrice, setPayPrice] = useState(String(offer?.payPrice ?? offer?.price ?? ""));
   const [duration, setDuration] = useState(String(set.durationMinutes ?? ""));
-  const shownDuration = set.usesTgatDuration ? String(set.durationMinutes ?? "") : duration;
+  const durationManaged = set.usesTgatDuration || Boolean(set.durationSource);
+  const shownDuration = durationManaged ? String(set.durationMinutes ?? "") : duration;
   const durationLimit = shownDuration || "1440";
   const [warningMinutes, setWarningMinutes] = useState(String(set.warningMinutes ?? 5));
   const [saving, setSaving] = useState(false);
@@ -40,7 +41,7 @@ export default function CatalogSetSettingsForm({ set, canEdit, onSave, onPreview
     const numericPayPrice = Number(payPrice);
     const numericDuration = Number(durationLimit);
     const numericWarningMinutes = Number(warningMinutes);
-    if (!canSave || !name.trim() || !price.trim() || !payPrice.trim() || !Number.isInteger(numericPrice) || numericPrice < 0 || !Number.isInteger(numericPayPrice) || numericPayPrice < 0 || (!set.usesTgatDuration && !shownDuration) || !Number.isInteger(numericDuration) || numericDuration < 1 || numericDuration > 1440 || !Number.isInteger(numericWarningMinutes) || numericWarningMinutes < 0 || numericWarningMinutes > numericDuration) {
+    if (!canSave || !name.trim() || !price.trim() || !payPrice.trim() || !Number.isInteger(numericPrice) || numericPrice < 0 || !Number.isInteger(numericPayPrice) || numericPayPrice < 0 || (!durationManaged && !shownDuration) || !Number.isInteger(numericDuration) || numericDuration < 1 || numericDuration > 1440 || !Number.isInteger(numericWarningMinutes) || numericWarningMinutes < 0 || numericWarningMinutes > numericDuration) {
       toast.error("กรอกชื่อแพ็กเกจ ราคา เวลาสอบรวม และเวลาแจ้งเตือนให้ถูกต้อง โดยเวลาแจ้งเตือนต้องไม่เกินเวลาสอบ");
       return;
     }
@@ -48,7 +49,7 @@ export default function CatalogSetSettingsForm({ set, canEdit, onSave, onPreview
     try {
       await onSave({
         offerId: offer?.id ?? null, name: name.trim(), price: numericPrice, payPrice: numericPayPrice,
-        ...(set.usesTgatDuration ? {} : { durationMinutes: numericDuration }),
+        ...(durationManaged ? {} : { durationMinutes: numericDuration }),
         warningMinutes: numericWarningMinutes,
       });
       toast.success("บันทึกการตั้งค่ากลางของชุดสอบแล้ว");
@@ -69,11 +70,11 @@ export default function CatalogSetSettingsForm({ set, canEdit, onSave, onPreview
         เวลาสอบรวม (นาที)
         <WebBAdminInput
           aria-label="เวลาสอบรวม"
-          aria-describedby={set.usesTgatDuration ? "catalog-set-timing-source" : undefined}
+          aria-describedby={durationManaged ? "catalog-set-timing-source" : undefined}
           className="read-only:bg-slate-100 read-only:text-slate-600"
           type="number" min="1" max="1440" step="1" value={shownDuration}
-          readOnly={set.usesTgatDuration} onChange={(event) => setDuration(event.target.value)}
-          required={!set.usesTgatDuration}
+          readOnly={durationManaged} onChange={(event) => setDuration(event.target.value)}
+          required={!durationManaged}
         />
       </label>
       <label className="grid min-w-0 gap-1 text-sm font-semibold"> แจ้งเตือนเวลา (นาที)<WebBAdminInput aria-label="แจ้งเตือนเมื่อเหลือ (นาที)" type="number" min="0" max={durationLimit} step="1" value={warningMinutes} onChange={(event) => setWarningMinutes(event.target.value)} required /></label>
@@ -101,6 +102,11 @@ export default function CatalogSetSettingsForm({ set, canEdit, onSave, onPreview
     {set.usesTgatDuration && <p id="catalog-set-timing-source" className="mt-2 text-xs text-slate-600">
       {set.hasTgatDuration ? "ใช้ค่ากลาง TGAT" : "ยังไม่ได้ตั้งค่ากลาง TGAT ระบบใช้เวลาที่บันทึกไว้"}
       {" · ตั้งค่าที่คลังข้อสอบ › TGAT › แก้ไขข้อมูลหน้าบ้าน"}
+    </p>}
+    {set.durationSource && <p id="catalog-set-timing-source" className="mt-2 text-xs text-slate-600">
+      {set.durationSource === "ALEVEL"
+        ? "แก้เวลาสอบกลางที่คลังข้อสอบ › A-Level › แก้ไขข้อมูลหน้าบ้าน"
+        : "แก้เวลาสอบที่คลังข้อสอบ › จัดการวิชาย่อย › แก้ไขวิชา"}
     </p>}
     </div>
     {set.primaryOffer?.state === "ambiguous" && <p role="status" className="mt-2 text-sm text-amber-700">ยังระบุแพ็กเกจรวมของชุดนี้ไม่ได้ กรุณาตรวจสอบรายการที่ผูกกับชุดสอบ</p>}

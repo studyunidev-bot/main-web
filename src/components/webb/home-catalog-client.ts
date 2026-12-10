@@ -13,7 +13,9 @@ export type PublicHomeSubject = {
   id: string;
   code: string;
   name: string;
-  group: { id: string; code: string; name: string; position: number } | null;
+  durationMinutes?: number | null;
+  questionCount?: number | null;
+  group: { id: string; code: string; name: string; position: number; rootSubjectId?: string } | null;
 };
 
 export type PublicHomeFamily = {
@@ -24,7 +26,8 @@ export type PublicHomeFamily = {
   description: string;
   homeCoverImage: string;
   position: number;
-  purchaseDisplay: { durationMinutes: number; questionCount: number } | null;
+  durationMinutes?: number | null;
+  purchaseDisplay: { durationMinutes: number | null; questionCount: number } | null;
   subjects: PublicHomeSubject[];
   saleOpenSetCount: number;
   saleAvailable: boolean;

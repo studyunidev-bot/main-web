@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { Client } from 'pg';
+import { expectedWebbE2eDatabaseName } from './support/database-target';
 import * as dotenv from 'dotenv';
 import * as fs from 'node:fs';
 import { getTrialDisplayTitle } from '../../src/components/webb/trial-display-title';
@@ -96,18 +97,22 @@ test('near the end, preload an existing next trial without starting another atte
   const first = offerings.find((item) => item.parts.some((part) => part.examPdfUrl) && offerings.filter((other) => other.productId === item.productId && other.parts.some((part) => part.examPdfUrl)).length >= 2);
   test.skip(!first, 'Requires a trial product with at least two PDF sets');
   const sets = offerings.filter((item) => item.productId === first!.productId && item.parts.some((part) => part.examPdfUrl));
-  const firstOpen = page.waitForResponse((response) => response.url().endsWith('/api/webb/exam/trial/attempts') && response.request().method() === 'POST');
+  let nextAttempt: string;
+  await page.route('**/api/webb/exam/trial/attempts', async (route) => {
+    const firstOpen = await route.fetch();
+    const existing = await page.request.post('/api/webb/exam/trial/attempts', {
+      headers: { origin: new URL(baseURL!).origin },
+      data: { product: first!.productId, set: sets[1].set, entryId: route.request().postDataJSON().entryId },
+    });
+    expect(existing.status()).toBe(201);
+    nextAttempt = (await existing.json()).data.attempt.id;
+    await route.fulfill({ response: firstOpen });
+  }, { times: 1 });
+  const preloaded = page.waitForResponse((res) => res.url().includes('/api/webb/exam/trial/artifacts?') && new URL(res.url()).searchParams.get('attempt') === nextAttempt && res.status() === 200, { timeout: 25_000 });
   await page.goto(`${baseURL}/webb/exam?product=${encodeURIComponent(first!.productId)}&set=${encodeURIComponent(first!.set)}&type=trial`);
   await expect(page.locator('[data-exam-section-index="0"] canvas').first()).toBeVisible({ timeout: 20_000 });
-  const entryId = (await firstOpen).request().postDataJSON().entryId;
-  const existing = await page.request.post('/api/webb/exam/trial/attempts', {
-    headers: { origin: new URL(baseURL!).origin }, data: { product: first!.productId, set: sets[1].set, entryId },
-  });
-  expect(existing.ok()).toBeTruthy();
-  const nextAttempt = (await existing.json()).data.attempt.id as string;
   let starts = 0;
   page.on('request', (req) => { if (req.method() === 'POST' && req.url().endsWith('/api/webb/exam/trial/attempts')) starts++; });
-  const preloaded = page.waitForResponse((res) => res.url().includes('/api/webb/exam/trial/artifacts?') && new URL(res.url()).searchParams.get('attempt') === nextAttempt && res.status() === 200, { timeout: 15_000 });
   await page.locator('[data-testid="exam-document-sequence"]').evaluate((container) => {
     const firstSection = container.querySelector<HTMLElement>('[data-exam-section-index="0"]')!;
     container.scrollTop += firstSection.getBoundingClientRect().bottom - container.getBoundingClientRect().bottom - 400;
@@ -240,7 +245,7 @@ test('an expired next trial waits for an explicit restart and preserves the old 
   const local = dotenv.parse(fs.readFileSync('.env.local', 'utf8')).DATABASE_URL;
   const database = new URL(isolated);
   const databaseName = decodeURIComponent(database.pathname.slice(1));
-  test.skip(isolated !== local || database.hostname !== 'localhost' || !/^(webb_e2e_[a-z0-9_]+|studyunith_webb_closeout_20261104)$/.test(databaseName), 'Requires a disposable local WebB test database');
+  test.skip(isolated !== local || database.hostname !== 'localhost' || databaseName !== expectedWebbE2eDatabaseName(), 'Requires a disposable local WebB test database');
   const offerings = (await (await request.get('/api/webb/exam/trial/catalog')).json()).data as Array<{ productId: string; set: string; title: string; parts: Array<{ examPdfUrl: string }> }>;
   const first = offerings.find((item) => item.parts.some((part) => part.examPdfUrl) && offerings.filter((other) => other.productId === item.productId && other.parts.some((part) => part.examPdfUrl)).length >= 2);
   test.skip(!first, 'Requires a trial product with at least two PDF sets');

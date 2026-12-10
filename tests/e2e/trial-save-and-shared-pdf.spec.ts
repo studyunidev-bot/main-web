@@ -1,3 +1,4 @@
+import { expectedWebbE2eDatabaseName } from "./support/database-target";
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import * as dotenv from 'dotenv';
@@ -53,7 +54,7 @@ test('Trial Save All persists edited content and retries only the name if renami
   expect(new URL(origin).hostname).toMatch(/^(localhost|127\.0\.0\.1)$/);
   const database = new URL(process.env.DATABASE_URL!);
   expect(database.hostname).toMatch(/^(localhost|127\.0\.0\.1)$/);
-  expect(database.pathname).toBe('/studyunith_webb_closeout_20261104');
+  expect(database.pathname).toBe(`/${expectedWebbE2eDatabaseName()}`);
   const db = new Client({ connectionString: database.href });
   await db.connect();
   let fixture: { productId: string; offerId: string; examSetId: string; parts: { id: string }[] } | undefined;
@@ -247,9 +248,12 @@ test('Trial Save All persists edited content and retries only the name if renami
 
     const guest = await browser.newPage({ baseURL });
     try {
+      const { data: offerings } = await (await guest.request.get('/api/webb/exam/trial/catalog')).json();
+      const updated = offerings.find((offering: { offerId: string }) => offering.offerId === created.offerId);
+      expect(updated).toMatchObject({ set: name, title: renamed, scoreMaximum: 80 });
       const params = new URLSearchParams({ product: source.productId, set: name, type: 'trial', back: 'home' });
       await guest.goto(`/webb/rules?${params}`);
-      await expect(guest.getByRole('heading', { name: renamed, exact: true })).toBeVisible();
+      await expect(guest.getByRole('heading', { name: updated.displayTitle || renamed, exact: true })).toBeVisible();
       await expect(guest.locator('.wb-rules-facts')).toContainText('80 คะแนน');
       await guest.getByRole('button', { name: 'เริ่มทำข้อสอบ', exact: true }).click();
       await guest.getByRole('button', { name: /รับทราบเริ่มทำข้อสอบ/ }).click();
@@ -324,7 +328,7 @@ test('publishing a new trial Version preserves an active round and applies to th
   expect(new URL(origin).hostname).toMatch(/^(localhost|127\.0\.0\.1)$/);
   const database = new URL(process.env.DATABASE_URL!);
   expect(database.hostname).toMatch(/^(localhost|127\.0\.0\.1)$/);
-  expect(database.pathname).toBe('/studyunith_webb_closeout_20261104');
+  expect(database.pathname).toBe(`/${expectedWebbE2eDatabaseName()}`);
   const db = new Client({ connectionString: database.href });
   await db.connect();
 
@@ -754,7 +758,7 @@ test('real exam PDF scrolling, slow load, upward threshold, and zero duplicate f
     const catalogRes = await studentCtx.get(`${baseURL}/api/webb/catalog`);
     const catalog = (await catalogRes.json()).data as Array<{
       product: { code: string };
-      offer: { id: string; requiredParts?: string[] };
+      offer: { id: string; requiredParts?: string[]; quote?: string };
       examSet: { id: string };
       readiness: { purchasable: boolean };
     }>;
@@ -763,7 +767,7 @@ test('real exam PDF scrolling, slow load, upward threshold, and zero duplicate f
 
     const orderRes = await studentCtx.post(`${baseURL}/api/webb/orders`, {
       headers: { origin, 'idempotency-key': `pdf-real-${Date.now()}` },
-      data: { items: [{ offerId: multiPartOffer!.offer.id, examSetId: multiPartOffer!.examSet.id }] },
+      data: { items: [{ offerId: multiPartOffer!.offer.id, examSetId: multiPartOffer!.examSet.id, quote: multiPartOffer!.offer.quote }] },
     });
     expect(orderRes.status(), await orderRes.text()).toBe(201);
     const order = (await orderRes.json()).data;

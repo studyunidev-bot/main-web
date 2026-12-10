@@ -1,3 +1,4 @@
+import { expectedWebbE2eDatabaseName } from "./support/database-target";
 import { test, expect } from '@playwright/test';
 import * as dotenv from 'dotenv';
 import * as fs from 'node:fs';
@@ -17,7 +18,7 @@ function isolatedDatabaseUrl() {
   const local = dotenv.parse(fs.readFileSync(path.resolve(process.cwd(), '.env.local'), 'utf8')).DATABASE_URL;
   if (!configured) throw new Error('E2E DATABASE_URL is missing');
   const target = new URL(configured);
-  if (configured !== local || target.hostname !== 'localhost' || decodeURIComponent(target.pathname.slice(1)) !== 'studyunith_webb_closeout_20261104') {
+  if (configured !== local || target.hostname !== 'localhost' || decodeURIComponent(target.pathname.slice(1)) !== expectedWebbE2eDatabaseName()) {
     throw new Error('Refusing to run Student/Admin UI E2E against a non-isolated database target');
   }
   return configured;
@@ -27,7 +28,7 @@ async function verifyDatabaseTarget(databaseUrl: string) {
   const client = new Client({ connectionString: databaseUrl });
   await client.connect();
   const result = await client.query('select current_database() as database, inet_server_port() as port');
-  expect(result.rows[0]).toEqual({ database: 'studyunith_webb_closeout_20261104', port: 5432 });
+  expect(result.rows[0]).toEqual({ database: expectedWebbE2eDatabaseName(), port: 5432 });
   return client;
 }
 
@@ -69,7 +70,7 @@ test('Student Solutions API failure is rendered as Error, not an empty or paused
 test('Student solutions follow the current round and enable only media for their own row', async ({ request, page, playwright }) => {
   test.setTimeout(90_000);
   const origin = new URL(baseURL).origin;
-  expect(new URL(origin).hostname).toBe('localhost');
+  expect(new URL(origin).hostname).toMatch(/^(localhost|127\.0\.0\.1)$/);
   const db = await verifyDatabaseTarget(isolatedDatabaseUrl());
   const admin = await playwright.request.newContext({ baseURL });
   const solutionIds: string[] = [];
@@ -86,7 +87,7 @@ test('Student solutions follow the current round and enable only media for their
     for (const offer of [main, other]) {
       const checkout = await request.post(`${baseURL}/api/webb/orders`, {
         headers: { origin, 'idempotency-key': randomUUID() },
-        data: { items: [{ offerId: offer.offer.id, examSetId: offer.examSet.id }] },
+        data: { items: [{ offerId: offer.offer.id, examSetId: offer.examSet.id, quote: offer.offer.quote }] },
       });
       expect(checkout.status()).toBe(201);
       const { data: order } = await checkout.json();
@@ -283,7 +284,14 @@ test('Released Admin Solution reaches an entitled Student UI with the same persi
       const response = await adminContext.get(`${baseURL}/api/webb/admin/solutions?examVersionId=${encodeURIComponent(offer.examVersion.id)}`);
       expect(response.status()).toBe(200);
       const rows = (await response.json()).data;
-      const solution = rows.find((row: any) => row.status === 'RELEASED' && row.content?.kind === 'Video' && typeof row.content?.name === 'string' && row.content.name.length > 0);
+      const version = await db.query<{ parts: Array<{ partId: string }> }>(
+        "select manifest->'parts' as parts from webb_exam_versions where id = $1", [offer.examVersion.id],
+      );
+      const purchasedParts = new Set<string>(offer.offer.requiredParts);
+      const includesWholeVersion = version.rows[0]?.parts.every(({ partId }) => purchasedParts.has(partId));
+      const solution = rows.find((row: any) => row.status === 'RELEASED' && row.content?.kind === 'Video' &&
+        typeof row.content?.name === 'string' && row.content.name.length > 0 &&
+        (row.partId ? purchasedParts.has(row.partId) : includesWholeVersion));
       if (solution) { selected = { offer, solution }; break; }
     }
     expect(selected, 'Expected an existing purchasable Published Version with an Admin Released Video Solution').toBeTruthy();
@@ -292,7 +300,7 @@ test('Released Admin Solution reaches an entitled Student UI with the same persi
     await registerFreshStudent(request, baseURL);
     const orderResponse = await request.post(`${baseURL}/api/webb/orders`, {
       headers: { origin: new URL(baseURL).origin, 'idempotency-key': `solution-release-${Date.now()}` },
-      data: { items: [{ offerId: candidate.offer.offer.id, examSetId: candidate.offer.examSet.id }] },
+      data: { items: [{ offerId: candidate.offer.offer.id, examSetId: candidate.offer.examSet.id, quote: candidate.offer.offer.quote }] },
     });
     expect(orderResponse.status()).toBe(201);
     const order = (await orderResponse.json()).data;

@@ -5,8 +5,8 @@ import { getWebbStudentIdentity, isSameOriginMutation } from "@/server/webb/stud
 import { requirePurchasedPartIds } from "@/server/webb/exam-part-availability";
 import { webbPrisma } from "@/server/webb/prisma";
 import { buildStudentExamRuntime, projectWebbAttemptForStudent } from "@/server/webb/student-runtime-contract";
-import { getPublishedVersionDurationSeconds, isTgatExamSet, resolveExamSetDurationMinutes } from "@/server/webb/exam-duration-contract";
-import { examFamilyRelations, readTgatDurationMinutes } from "@/server/webb/tgat-exam-settings";
+import { getPublishedVersionDurationSeconds } from "@/server/webb/exam-duration-contract";
+import { examFamilyRelations, readPaidDurationSettings, resolvePaidDurationMinutes } from "@/server/webb/tgat-exam-settings";
 import { buildWebbAttemptDeadline } from "@/server/webb/exam-attempt-deadline";
 import { attachScoringCategorySnapshot, type ScoringCategorySnapshot } from "@/server/webb/versioned-scoring";
 import { validateAdminExamPartSettings } from "@/components/webb/admin/admin-exam-part-settings-contract";
@@ -70,8 +70,8 @@ export async function POST(request: Request) {
 
       const purchasedPartIds = requirePurchasedPartIds(retryVersion ? purchasedScope : purchase.requiredPartIds, version.parts);
       const startedAt = new Date();
-      const tgatMinutes = isTgatExamSet(purchase.examSet) ? await readTgatDurationMinutes(tx) : null;
-      const setDuration = resolveExamSetDurationMinutes(purchase.examSet, tgatMinutes);
+      const durationSettings = await readPaidDurationSettings(tx, [purchase.examSet]);
+      const setDuration = resolvePaidDurationMinutes(purchase.examSet, durationSettings);
       const durationSeconds = setDuration === null || setDuration === undefined
         ? getPublishedVersionDurationSeconds(version.parts, version.durationMinutesSnapshot)
         : Number.isInteger(setDuration) && setDuration >= 1 && setDuration <= 1_440

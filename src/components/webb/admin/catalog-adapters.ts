@@ -17,6 +17,7 @@ import {
   type CatalogSubject,
 } from "../webb-exam-catalog-data";
 import type { TutorSubject } from "../webb-tutors";
+import { SUBJECT_CATALOG_FAMILY_CODES } from "../catalog-family-list";
 
 export type SetManagementTab =
   | "overview"
@@ -49,7 +50,10 @@ export type FamilyContentDraft = {
   id: string;
   dbId: string;
   isTgat: boolean;
+  isAlevel: boolean;
+  hasSeparateDuration: boolean;
   displayDuration: string;
+  savedAlevelDuration?: string;
   displayCount: string;
   displayLoading: boolean;
   displayLoadError: boolean;
@@ -143,6 +147,7 @@ export function buildCatalogFamiliesFromApi(
         },
         durationMinutes: s.durationMinutes,
         usesTgatDuration: s.usesTgatDuration,
+        durationSource: s.durationSource,
         hasTgatDuration: s.hasTgatDuration,
         warningMinutes: s.warningMinutes,
         parts: (s.parts || []).map((p) => p.title),
@@ -175,16 +180,21 @@ export function buildCatalogFamiliesFromApi(
     }
 
     const subjectsList = famNode.subjects || [];
-    const activeSubjs = subjectsList.filter((s) =>
-      famNode.code === "TPAT" ? (s.code === "TPAT2" || !s.subjectGroupId) : true
-    );
+    const groups = new Map(famNode.groups?.map((group) => [group.id, group]));
+    const activeSubjs = subjectsList.filter((subject) => {
+      if (famNode.code.toUpperCase() !== "TPAT" || !subject.subjectGroupId) return true;
+      const group = groups.get(subject.subjectGroupId);
+      return group?.rootSubjectId ? group.rootSubjectId === subject.id : (group?.code ?? "TPAT2").toUpperCase() === subject.code.toUpperCase();
+    });
     const fSubjects: CatalogSubject[] = activeSubjs.map((subj) => {
       const sSets = uniqueExamSets
-        .filter((s) => s.subjectId === subj.id || s.id.startsWith(`${subj.code.toLowerCase()}-`))
+        .filter((s) => s.subjectId === subj.id || (!s.subjectId && s.id.startsWith(`${subj.code.toLowerCase()}-`)))
         .map(mapSet);
       return {
-        id: subj.code.toLowerCase(),
+        id: subj.id,
+        code: subj.code,
         name: subj.name,
+        visibility: subj.visibility,
         sets: sSets,
       };
     });
@@ -193,6 +203,7 @@ export function buildCatalogFamiliesFromApi(
       id: famId,
       dbId: famNode.id,
       code: famNode.code,
+      ...(SUBJECT_CATALOG_FAMILY_CODES.includes(famId.toUpperCase().replaceAll("-", "")) ? { position: famNode.position, visibility: famNode.visibility } : {}),
       name: famNode.name,
       description: famNode.description || "",
       homeSubtitle: famNode.homeSubtitle || "",

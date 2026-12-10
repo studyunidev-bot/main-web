@@ -7,11 +7,13 @@ export function WebBImage({
   alt = "ภาพตัวอย่าง Web B",
   src = WEBB_MOCK_IMAGE,
   priority = true,
+  unoptimized = false,
 }: {
   className?: string;
   alt?: string;
   src?: string;
   priority?: boolean;
+  unoptimized?: boolean;
 }) {
   return (
     <Image
@@ -19,7 +21,7 @@ export function WebBImage({
       alt={alt}
       width={1200}
       height={800}
-      unoptimized={src.startsWith("data:") || src.startsWith("/api/webb/public-images/family/")}
+      unoptimized={unoptimized || src.startsWith("data:") || src.startsWith("/api/webb/public-images/family/")}
       className={className}
       priority={priority}
     />

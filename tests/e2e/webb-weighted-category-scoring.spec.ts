@@ -1,3 +1,4 @@
+import { expectedWebbE2eDatabaseName } from "./support/database-target";
 import { expect, test } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -14,7 +15,7 @@ test('A-Level weighted scoring preserves linked answers and matches the live rep
   const url = new URL(env.DATABASE_URL);
   expect(new URL(origin).hostname).toMatch(/^(127\.0\.0\.1|localhost)$/);
   expect(url.hostname).toMatch(/^(127\.0\.0\.1|localhost)$/);
-  expect(url.pathname).toBe('/studyunith_webb_closeout_20261104');
+  expect(url.pathname).toBe(`/${expectedWebbE2eDatabaseName()}`);
   expect(url.href).toBe(new URL(parse(readFileSync('.env.local')).DATABASE_URL).href);
   const db = new Client({ connectionString: url.href });
   await db.connect();

@@ -1,3 +1,4 @@
+import { expectedWebbE2eDatabaseName } from "./support/database-target";
 import { test, expect } from '@playwright/test';
 import * as dotenv from 'dotenv';
 import * as fs from 'node:fs';
@@ -16,7 +17,7 @@ function isolatedDatabaseUrl() {
   const local = dotenv.parse(fs.readFileSync(path.resolve(process.cwd(), '.env.local'), 'utf8')).DATABASE_URL;
   if (!configured) throw new Error('E2E DATABASE_URL is missing');
   const target = new URL(configured);
-  if (configured !== local || target.hostname !== 'localhost' || decodeURIComponent(target.pathname.slice(1)) !== 'studyunith_webb_closeout_20261104') {
+  if (configured !== local || target.hostname !== 'localhost' || decodeURIComponent(target.pathname.slice(1)) !== expectedWebbE2eDatabaseName()) {
     throw new Error('Refusing to run Trial E2E against a non-isolated database target');
   }
   return configured;
@@ -45,7 +46,7 @@ async function verifyDatabaseTarget(databaseUrl: string) {
   await client.connect();
   try {
     const result = await client.query('select current_database() as database, inet_server_port() as port');
-    expect(result.rows[0]).toEqual({ database: 'studyunith_webb_closeout_20261104', port: 5432 });
+    expect(result.rows[0]).toEqual({ database: expectedWebbE2eDatabaseName(), port: 5432 });
     return client;
   } catch (error) {
     await client.end();

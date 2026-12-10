@@ -20,7 +20,7 @@ async function openPaidExamRules(page: Page) {
 
   const orderResponse = await request.post(`${baseURL}/api/webb/orders`, {
     headers: { origin: baseURL, 'idempotency-key': `live-failure-${Date.now()}` },
-    data: { items: [{ offerId: product.offer.id, examSetId: product.examSet.id }] },
+    data: { items: [{ offerId: product.offer.id, examSetId: product.examSet.id, quote: product.offer.quote }] },
   });
   expect(orderResponse.status()).toBe(201);
   const order = (await orderResponse.json()).data;

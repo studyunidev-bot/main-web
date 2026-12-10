@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
+import { useContext, useEffect, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import Link from "next/link";
 import { toast } from "react-toastify";
 import {
@@ -28,6 +28,7 @@ import type { SetManagementTab } from "./admin/catalog-view-model";
 import CatalogSetSettingsForm, { type CatalogSetSettingsInput } from "./admin/CatalogSetSettingsForm";
 import CatalogSubjectNames from "./admin/CatalogSubjectNames";
 import { SUBJECT_CATALOG_FAMILY_CODES } from "./catalog-family-list";
+import { WebBAdminPermissionsContext, WebBAdminRoleKeyContext } from "./WebBAdminAccess";
 
 export type ScoreCategoryEditorData = {
   partId: string;
@@ -38,6 +39,7 @@ export type ScoreCategoryEditorData = {
 export type ExamSetDetailModalModel = {
   isSetPage: boolean;
   selected: CatalogFamily;
+  selectableSubjects: CatalogSubject[];
   selectedSubject: CatalogSubject | undefined;
   selectedSet: CatalogSet | undefined;
   dialogRef: RefObject<HTMLDivElement | null>;
@@ -78,6 +80,7 @@ export default function ExamSetDetailModal({
   const {
     isSetPage,
     selected,
+    selectableSubjects,
     selectedSubject,
     selectedSet,
     dialogRef,
@@ -112,9 +115,16 @@ export default function ExamSetDetailModal({
 
   const [scoreCategoryEditor, setScoreCategoryEditor] = useState<ScoreCategoryEditorData | null>(null);
   const [subjectNamesFamilyId, setSubjectNamesFamilyId] = useState<string>();
-  const canRenameSubjects = canEdit && !!selected.dbId &&
-    SUBJECT_CATALOG_FAMILY_CODES.includes(selected.code?.toUpperCase().replaceAll("-", "") ?? "");
-  const showingSubjectNames = canRenameSubjects && subjectNamesFamilyId === selected.dbId;
+  const roleKey = useContext(WebBAdminRoleKeyContext);
+  const permissions = useContext(WebBAdminPermissionsContext);
+  const canCreateSubjects = roleKey === "super-admin" || permissions.exams?.add === true;
+  const familyCode = selected.code?.toUpperCase().replaceAll("-", "") ?? "";
+  const isSubjectFamily = SUBJECT_CATALOG_FAMILY_CODES.includes(familyCode);
+  const canChangeDuration = roleKey === "super-admin" || (permissions.exams?.edit === true && permissions.exams?.publish === true);
+  const hasSubjectDuration = familyCode === "TPAT" || familyCode === "NETSAT";
+  const canEditSubjectDuration = hasSubjectDuration && canChangeDuration;
+  const canManageSubjects = (canEdit || canCreateSubjects || canEditSubjectDuration) && !!selected.dbId && isSubjectFamily;
+  const showingSubjectNames = canManageSubjects && subjectNamesFamilyId === selected.dbId;
   const [scoreCategoryDraft, setScoreCategoryDraft] = useState<ScoreCategoryEditorData["categories"]>([]);
   const [scoreCategoryLoading, setScoreCategoryLoading] = useState(false);
   const [scoreCategorySaving, setScoreCategorySaving] = useState(false);
@@ -252,7 +262,7 @@ export default function ExamSetDetailModal({
                       <button
                         type="button"
                         onClick={() => openFamilyContentEditor(selected)}
-                        disabled={!canEdit}
+                        disabled={!canEdit && !(familyCode === "ALEVEL" && canChangeDuration)}
                         aria-label={`แก้ไขหน้าบ้าน ${selected.name}`}
                         title={`แก้ไขชื่อ รูปปก และรายละเอียด ${selected.name}`}
                         className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
@@ -290,7 +300,7 @@ export default function ExamSetDetailModal({
 
                   <section
                     aria-label={`จัดการ ${selected.name}`}
-                    className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm"
+                    className="space-y-5 "
                   >
                     {!isSetPage && selected.flow === "subject-first" && (
                       <div className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
@@ -302,23 +312,28 @@ export default function ExamSetDetailModal({
                             </p>
                           </div>
                           <div className="flex items-center gap-2">
-                            {canRenameSubjects && (
+                            {canManageSubjects && (
                               <button
                                 type="button" className={`${secondaryButton} inline-flex items-center gap-1.5`}
                                 aria-expanded={showingSubjectNames} aria-controls="catalog-subject-names"
                                 onClick={() => setSubjectNamesFamilyId(showingSubjectNames ? undefined : selected.dbId)}
                               >
-                                <LuPencil className="size-4" aria-hidden="true" /> แก้ชื่อวิชาย่อย
+                                <LuPencil className="size-4" aria-hidden="true" /> จัดการวิชาย่อย
                               </button>
                             )}
                             <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-semibold text-slate-600">
-                              {selected.subjects.length} วิชา
+                              {selectableSubjects.length} วิชา
                             </span>
                           </div>
                         </div>
 
                         {showingSubjectNames && selected.dbId && (
-                          <CatalogSubjectNames key={selected.dbId} familyId={selected.dbId} onSaved={() => refreshCatalog(true)} />
+                          <CatalogSubjectNames key={selected.dbId} familyId={selected.dbId} canCreate={canCreateSubjects} canEdit={canEdit}
+                            hasSubjectDuration={hasSubjectDuration} canEditDuration={canEditSubjectDuration}
+                            onSaved={async () => {
+                              setSelectedSetIds([]);
+                              await refreshCatalog(true);
+                            }} />
                         )}
 
                         <div className="overflow-x-auto rounded-xl border border-slate-200">
@@ -336,7 +351,7 @@ export default function ExamSetDetailModal({
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100">
-                              {selected.subjects.map((subject) => {
+                              {selectableSubjects.map((subject) => {
                                 const active = selectedSubject?.id === subject.id;
                                 return (
                                   <tr
@@ -384,14 +399,13 @@ export default function ExamSetDetailModal({
                                   </tr>
                                 );
                               })}
-                              {selected.subjects.length === 0 && (
+                              {selectableSubjects.length === 0 && (
                                 <tr>
                                   <td
                                     colSpan={4}
                                     className="px-4 py-8 text-center text-sm text-slate-500"
                                   >
-                                    ยังไม่มีวิชาย่อย กด “เพิ่มวิชาย่อย”
-                                    เพื่อเริ่มต้น
+                                    ยังไม่มีวิชาย่อย{canCreateSubjects && " เปิดจัดการวิชาย่อยเพื่อเพิ่มรายการ"}
                                   </td>
                                 </tr>
                               )}

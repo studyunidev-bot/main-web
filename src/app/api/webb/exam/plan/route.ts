@@ -1,6 +1,6 @@
 import { parseExamVersionManifest, verifyExamVersionManifestHash } from "@/components/webb/student/exam-version-contract";
-import { examSetTimeWarningSettingKey, getPublishedVersionDurationSeconds, isTgatExamSet, resolveExamSetDurationMinutes, resolveExamTimeWarningMinutes } from "@/server/webb/exam-duration-contract";
-import { examFamilyRelations, readTgatDurationMinutes } from "@/server/webb/tgat-exam-settings";
+import { examSetTimeWarningSettingKey, getPublishedVersionDurationSeconds, resolveExamTimeWarningMinutes } from "@/server/webb/exam-duration-contract";
+import { examFamilyRelations, readPaidDurationSettings, resolvePaidDurationMinutes } from "@/server/webb/tgat-exam-settings";
 import { requirePurchasedPartIds, resolveExamPlanPartIds } from "@/server/webb/exam-part-availability";
 import { webbPrisma } from "@/server/webb/prisma";
 import { getWebbStudentIdentity } from "@/server/webb/student-auth";
@@ -90,11 +90,10 @@ export async function GET(request: Request) {
       return unavailable(409, "ข้อสอบยังไม่พร้อมใช้งาน");
     }
     const activeAttempt = purchase.attempts[0]?.status === "in_progress" ? purchase.attempts[0] : null;
-    const tgatMinutes = !activeAttempt && isTgatExamSet(purchase.examSet) ? await readTgatDurationMinutes(webbPrisma) : null;
     const versionSeconds = getPublishedVersionDurationSeconds(version.parts, version.durationMinutesSnapshot);
     const durationMinutes = activeAttempt?.durationSeconds
       ? Math.ceil(activeAttempt.durationSeconds / 60)
-      : resolveExamSetDurationMinutes(purchase.examSet, tgatMinutes) ?? (versionSeconds === null ? null : versionSeconds / 60);
+      : resolvePaidDurationMinutes(purchase.examSet, await readPaidDurationSettings(webbPrisma, [purchase.examSet])) ?? (versionSeconds === null ? null : versionSeconds / 60);
     const warningSetting = await webbPrisma.webbSystemSetting.findUnique({
       where: { settingKey: examSetTimeWarningSettingKey(purchase.examSetId) },
       select: { value: true },

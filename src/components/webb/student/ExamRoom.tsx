@@ -12,11 +12,12 @@ import { getExamPlan } from "../exam-documents";
 import { useEnrolledExamState, type EnrolledExam } from "./enrollment-model";
 import { fetchWebbTrialCatalogApi, isLiveWebbApi, sortWebbTrialOfferings, type WebbTrialOffering } from "../webb-client-api";
 import { buildTrialRulesHref } from "./TrialOfferingList";
-import { studentRouteHref } from "./student-view-model";
+import { studentEnrollmentGroupKey, studentRouteHref } from "./student-view-model";
 
-export default function ExamRoom({ onOpenResult }: { onOpenResult: (resultId: string) => void }) {
+export default function ExamRoom({ onOpenResult, enrollmentGroup }: { onOpenResult: (resultId: string) => void; enrollmentGroup?: string }) {
   const [rulesOpen, setRulesOpen] = useState(true);
-  const { items: examItems, loading: examsLoading, error: examsError, reload: reloadExams } = useEnrolledExamState();
+  const { items, loading: examsLoading, error: examsError, reload: reloadExams } = useEnrolledExamState();
+  const examItems = enrollmentGroup ? items.filter((item) => studentEnrollmentGroupKey(item) === enrollmentGroup) : items;
   const [trialOfferings, setTrialOfferings] = useState<WebbTrialOffering[]>([]);
   const [trialCatalogLoading, setTrialCatalogLoading] = useState<boolean>(Boolean(isLiveWebbApi()));
   const [trialCatalogError, setTrialCatalogError] = useState("");

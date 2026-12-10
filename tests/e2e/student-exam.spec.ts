@@ -1,114 +1,124 @@
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
-import * as dotenv from 'dotenv';
-import * as path from 'path';
+import { parse } from 'dotenv';
+import { Client } from 'pg';
 import { registerFreshStudent } from './support/register-fresh-student';
 
-dotenv.config({ path: path.resolve(process.cwd(), '.env.e2e.local') });
-dotenv.config({ path: path.resolve(process.cwd(), '.env.local') });
+test('Paid exam resumes with saved answers and deadline, then publishes one result', async ({ page, baseURL }) => {
+  const origin = new URL(baseURL!).origin;
+  const databaseUrl = parse(readFileSync('.env.e2e.local')).DATABASE_URL;
+  if (!databaseUrl || !URL.canParse(databaseUrl)) throw new Error('Configure a valid WebB E2E database URL');
+  const target = new URL(databaseUrl);
+  expect(['localhost', '127.0.0.1']).toContain(new URL(origin).hostname);
+  expect(['localhost', '127.0.0.1']).toContain(target.hostname);
+  expect(decodeURIComponent(target.pathname.slice(1))).toMatch(/(^|[_-])(e2e|test|closeout)([_-]|$)/i);
+  expect(databaseUrl === parse(readFileSync('.env.local')).DATABASE_URL, 'The app and test database URLs must match').toBe(true);
 
-const baseURL = process.env.WEBB_E2E_BASE_URL || 'http://localhost:3003';
+  const db = new Client({ connectionString: databaseUrl });
+  await db.connect();
+  try {
+    await db.query('BEGIN READ ONLY');
+    const request = page.request;
+    const catalogResponse = await request.get('/api/webb/catalog');
+    expect(catalogResponse.ok()).toBe(true);
+    const { data: catalog } = await catalogResponse.json();
+    const product = catalog.find((row: any) => row.readiness.purchasable && row.offer.isPrimary !== false);
+    expect(product).toBeTruthy();
+    const binding = await db.query(
+      'SELECT "examVersionId" FROM webb_offer_sets WHERE "offerId" = $1 AND "examSetId" = $2',
+      [product.offer.id, product.examSet.id],
+    );
+    expect(binding.rows).toEqual([{ examVersionId: product.examVersion.id }]);
 
-test.describe('Task 8: Paid Exam Attempt, Submit, Scoring, Results E2E', () => {
-  test('Paid attempt blocks reconnect, saves answers, and persists one result', async ({ request }) => {
-    // 1. Register a dedicated Student so this persisted exam test is repeatable.
-    await registerFreshStudent(request, baseURL);
-
-    // 2. Fetch available entitlement (or create one if needed)
-    let entitlementsRes = await request.get(`${baseURL}/api/webb/exam/entitlements`);
-    let entitlements = (await entitlementsRes.json()).data || [];
-    let availablePurchase = entitlements.find((p: any) => p.examStatus === 'available');
-
-    if (!availablePurchase) {
-      // Buy one via checkout
-      const catalogRes = await request.get(`${baseURL}/api/webb/catalog`);
-      const catalog = (await catalogRes.json()).data;
-      const purchasable = catalog.find((c: any) => c.readiness.purchasable);
-      expect(purchasable).toBeTruthy();
-
-      const orderRes = await request.post(`${baseURL}/api/webb/orders`, {
-        headers: { origin: baseURL, 'idempotency-key': `exam-flow-${Date.now()}` },
-        data: { items: [{ offerId: purchasable.offer.id, examSetId: purchasable.examSet.id }] },
-      });
-      expect(orderRes.status()).toBe(201);
-      const order = (await orderRes.json()).data;
-      const paymentRes = await request.post(`${baseURL}/api/webb/orders/${order.id}/pay`, {
-        headers: { origin: baseURL },
-        data: { outcome: 'success' },
-      });
-      expect(paymentRes.status()).toBe(200);
-
-      entitlementsRes = await request.get(`${baseURL}/api/webb/exam/entitlements`);
-      entitlements = (await entitlementsRes.json()).data || [];
-      availablePurchase = entitlements.find((p: any) => p.examStatus === 'available');
-    }
-    expect(availablePurchase).toBeTruthy();
-    const purchaseId = availablePurchase.id;
-    console.log(`Using available purchaseId: ${purchaseId}`);
-
-    // 3. Start Exam Attempt
-    const startRes = await request.post(`${baseURL}/api/webb/exam/attempts`, {
-      headers: { origin: baseURL },
-      data: { purchaseId },
+    await registerFreshStudent(request, origin);
+    const orderResponse = await request.post('/api/webb/orders', {
+      headers: { origin, 'idempotency-key': `exam-flow-${randomUUID()}` },
+      data: { items: [{ offerId: product.offer.id, examSetId: product.examSet.id, quote: product.offer.quote }] },
     });
-    expect(startRes.status()).toBe(201);
-    const startBody = await startRes.json();
-    expect(startBody.ok).toBe(true);
-    const attempt = startBody.data.attempt;
-    const attemptId = attempt.id;
-    expect(attemptId).toBeTruthy();
-    expect(attempt.status).toBe('in_progress');
-    console.log(`Exam attempt started: id=${attemptId}, duration=${attempt.durationSeconds}s`);
+    expect(orderResponse.status()).toBe(201);
+    const { data: order } = await orderResponse.json();
+    const payment = await request.post(`/api/webb/orders/${order.id}/pay`, { headers: { origin }, data: { outcome: 'success' } });
+    expect(payment.status()).toBe(200);
+    expect(await payment.json()).toMatchObject({ data: { status: 'PAID', paymentMethod: 'Payment Simulator (Demo)' } });
 
-    // The active tab can save, but opening the attempt again is blocked for paid exams.
-    const getAttemptRes = await request.get(`${baseURL}/api/webb/exam/attempts/${attemptId}`);
-    expect(getAttemptRes.status()).toBe(409);
+    const entitlements = await request.get('/api/webb/exam/entitlements');
+    expect(entitlements.ok()).toBe(true);
+    const purchase = (await entitlements.json()).data.find((item: any) => item.orderId === order.id && item.examStatus === 'available');
+    expect(purchase).toBeTruthy();
+    const purchaseId = purchase.id;
 
-    // 5. Save answers (PATCH)
-    const questions = startBody.data.exam.questions;
-    expect(questions.length).toBeGreaterThan(0);
-    const q1 = questions[0];
-    const answersPayload = { [q1.id]: '1' }; // Choice 1 is 'alleviate'
+    const start = () => request.post('/api/webb/exam/attempts', { headers: { origin }, data: { purchaseId } });
+    const started = await start();
+    expect(started.status()).toBe(201);
+    const { data: { attempt } } = await started.json();
+    const attemptPath = `/api/webb/exam/attempts/${attempt.id}`;
+    const examUrl = `/webb/exam?${new URLSearchParams({
+      product: purchase.productId, set: purchase.setName, purchaseId, attempt: attempt.id, type: 'purchased',
+    })}`;
+    await page.goto(examUrl);
+    const firstChoice = page.getByRole('button', { name: /^ข้อ \d+ ตัวเลือก 1$/ }).first();
+    const countdown = page.getByLabel('เวลาที่เหลือ');
+    const remainingSeconds = async () => (await countdown.innerText()).trim().split(':')
+      .map(Number).reduce((total, part) => total * 60 + part, 0);
+    await expect(firstChoice).toBeVisible();
+    await expect(countdown).toHaveText(/^\d{2}:\d{2}:\d{2}$/);
 
-    const patchRes = await request.patch(`${baseURL}/api/webb/exam/attempts/${attemptId}`, {
-      headers: { origin: baseURL },
-      data: {
-        expectedUpdatedAt: attempt.updatedAt,
-        answers: answersPayload,
-      },
-    });
-    expect(patchRes.status()).toBe(200);
+    const saveResponse = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === attemptPath && response.request().method() === 'PATCH');
+    await firstChoice.click();
+    const saved = await saveResponse;
+    expect(saved.status()).toBe(200);
+    const { answers } = saved.request().postDataJSON();
+    expect(Object.keys(answers)).toHaveLength(1);
 
-    // 6. Submit Exam
-    const submitRes = await request.post(`${baseURL}/api/webb/exam/attempts/${attemptId}/submit`, {
-      headers: { origin: baseURL },
-      data: { answers: answersPayload },
-    });
-    expect(submitRes.status()).toBe(200);
-    const submitBody = await submitRes.json();
-    console.log('submitBody.data:', JSON.stringify(submitBody.data));
-    expect(submitBody.ok).toBe(true);
-    expect(submitBody.data?.totalScore !== undefined).toBe(true);
-    console.log(`Exam submitted successfully: totalScore=${submitBody.data.totalScore}/${submitBody.data.maxScore}`);
+    const initialTime = await remainingSeconds();
+    await expect.poll(remainingSeconds).toBeLessThan(initialTime);
+    const beforeReload = await remainingSeconds();
+    await page.reload();
+    await expect(firstChoice).toHaveAttribute('aria-pressed', 'true');
+    await expect(countdown).toHaveText(/^\d{2}:\d{2}:\d{2}$/);
+    const afterReload = await remainingSeconds();
+    expect(afterReload).toBeGreaterThan(0);
+    expect(afterReload).toBeLessThanOrEqual(beforeReload);
 
-    // 7. Double-submit idempotency
-    const replaySubmitRes = await request.post(`${baseURL}/api/webb/exam/attempts/${attemptId}/submit`, {
-      headers: { origin: baseURL },
-      data: { answers: answersPayload },
-    });
-    expect(replaySubmitRes.status()).toBe(200);
-    const replaySubmitBody = await replaySubmitRes.json();
-    expect(replaySubmitBody.ok).toBe(true);
-    expect(replaySubmitBody.replayed).toBe(true);
-    expect(replaySubmitBody.data.id).toBe(submitBody.data.id);
-    console.log(`Double-submit idempotency verified: returned same result ${submitBody.data.id}`);
+    const resumed = await request.get(attemptPath);
+    expect(resumed.status()).toBe(200);
+    const { data: active } = await resumed.json();
+    expect(active.attempt).toMatchObject({ id: attempt.id, deadlineAt: attempt.deadlineAt, status: 'in_progress' });
+    expect(active.answers).toEqual(answers);
+    const attempts = await db.query(
+      `SELECT id, "deadlineAt" AT TIME ZONE 'UTC' AS "deadlineAt", "answersJson" FROM webb_attempts WHERE "purchaseId" = $1`,
+      [purchaseId],
+    );
+    expect(attempts.rows).toEqual([{ id: attempt.id, deadlineAt: new Date(attempt.deadlineAt), answersJson: answers }]);
 
-    // 8. Results history check
-    const resultsRes = await request.get(`${baseURL}/api/webb/student/results`);
-    expect(resultsRes.status()).toBe(200);
-    const resultsBody = await resultsRes.json();
-    expect(resultsBody.ok).toBe(true);
-    const foundResult = resultsBody.data.find((r: any) => r.id === submitBody.data.id);
-    expect(foundResult).toBeTruthy();
-    console.log(`Result verified in history: resultId=${foundResult.id}, score=${foundResult.score ?? foundResult.totalScore}`);
-  });
+    await page.getByRole('button', { name: 'ส่งคำตอบ', exact: true }).click();
+    const submitResponse = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === `${attemptPath}/submit` && response.request().method() === 'POST');
+    await page.getByRole('button', { name: 'ยืนยันส่งคำตอบ', exact: true }).click();
+    expect((await submitResponse).status()).toBe(200);
+    await page.waitForURL((url) => url.pathname === '/webb/student' && url.searchParams.has('result'));
+    const resultId = new URL(page.url()).searchParams.get('result')!;
+
+    const replay = await request.post(`${attemptPath}/submit`, { headers: { origin }, data: { answers } });
+    expect(replay.status()).toBe(200);
+    expect(await replay.json()).toMatchObject({ replayed: true, data: { id: resultId } });
+    expect((await start()).status()).toBe(409);
+
+    const stored = await db.query(
+      `SELECT a.id AS "attemptId", r.id, r."totalScore", r."maxScore", r."isPublished", a.status
+       FROM webb_attempts a LEFT JOIN webb_exam_results r ON r."attemptId" = a.id WHERE a."purchaseId" = $1`,
+      [purchaseId],
+    );
+    expect(stored.rows).toEqual([expect.objectContaining({ attemptId: attempt.id, id: resultId, status: 'submitted', isPublished: true })]);
+    const [{ totalScore, maxScore }] = stored.rows;
+    const results = await request.get(`/api/webb/student/results?result=${encodeURIComponent(resultId)}`);
+    expect(results.ok()).toBe(true);
+    expect((await results.json()).data).toEqual(expect.arrayContaining([expect.objectContaining({ id: resultId, totalScore, maxScore })]));
+    await page.reload();
+    await expect(page.locator('.wb-result-summary > strong')).toHaveText(`${totalScore.toFixed(1)}/${maxScore}`);
+  } finally {
+    await db.end();
+  }
 });

@@ -1,0 +1,267 @@
+import type { TesterSection } from "./checklist-types";
+
+export const webbAdminSections: readonly TesterSection[] = [
+  {
+    id: "webb-admin-catalog",
+    title: "Web B · หลังบ้าน Catalog และการจัดทำข้อสอบ",
+    cases: [
+      {
+        id: "ADM-01",
+        title: "จัดประเภทสอบ กลุ่มวิชาและวิชา",
+        role: "Admin ที่มีสิทธิ์ Catalog",
+        pages: ["/webb/admin/exam-catalog", "/webb/admin/real-exams", "/webb/admin/exam-catalog-demo"],
+        api: ["GET /api/webb/admin/taxonomy", "POST /api/webb/admin/taxonomy", "PATCH /api/webb/admin/taxonomy", "DELETE /api/webb/admin/taxonomy"],
+        steps: [
+          "เปิดรายการทั้งสี่ประเภทและเส้นทางเดิม เลือกเพิ่มโครงสร้างทางการซ้ำ เพิ่มและแก้ family, กลุ่ม, วิชาและวิชาย่อย ทวนชื่อ รหัส ลำดับ รายละเอียด และ visibility",
+          "ทดสอบรหัสซ้ำต่างตัวพิมพ์ ซ่อน/คืนสถานะ เปลี่ยนชื่อคง ID เดิม ลบวิชาว่างเทียบวิชามีชุดผูก ตรวจความสัมพันธ์กลุ่มและวิชาหลักของ TPAT",
+          "ตรวจหลัง reload ที่หน้าจัดการ ตัวเลือกชุดและ Trial, Home, Catalog และ Checkout ที่อ่านข้อมูลเดียวกัน",
+        ],
+        expected: "taxonomy ทั้งสามระดับตรง PostgreSQL ไม่ซ้ำจากการเพิ่มโครงสร้างซ้ำ ลบวิชาที่มีชุดผูกไม่ได้ ชื่อและ visibility สะท้อนหน้าบ้านตาม policy และประวัติยังอ่านได้",
+      },
+      {
+        id: "ADM-02",
+        title: "ชุดสอบ พาร์ท สถานะขาย และแพ็กเกจกลาง",
+        role: "Admin จัดการ Catalog / Student",
+        pages: ["/webb/admin/[screen]", "/webb/admin/products", "/webb/admin/exam-management", "/webb/admin/exam-catalog/[familyId]/[setId]", "/webb/admin/exam-catalog-demo/[familyId]/[setId]"],
+        api: [
+          "GET /api/webb/admin/catalog", "POST /api/webb/admin/catalog", "PATCH /api/webb/admin/catalog", "DELETE /api/webb/admin/catalog",
+          "POST /api/webb/admin/exam-sets", "GET /api/webb/admin/exam-sets/[id]", "PATCH /api/webb/admin/exam-sets/[id]", "DELETE /api/webb/admin/exam-sets/[id]",
+          "GET /api/webb/admin/exam-sets/[id]/parts", "POST /api/webb/admin/exam-sets/[id]/parts",
+          "PATCH /api/webb/admin/exam-sets/[id]/parts", "DELETE /api/webb/admin/exam-sets/[id]/parts", "PATCH /api/webb/admin/offers/[id]/status",
+        ],
+        steps: [
+          "เปิดจาก Catalog และลิงก์ตรง รวมแท็บภาพรวม เนื้อหา ข้อเสนอ สิทธิ์ ผลและเฉลย ตรวจลิงก์เดิมและแท็บ activity ที่เปลี่ยนไป access",
+          "เพิ่ม/แก้ชุดและพาร์ท ชื่อ ลำดับ ชนิด จำนวนข้อ เปิด/ปิดพาร์ท ปรับราคาและสถานะขาย ทวนการบันทึกซ้ำและลบรายการว่างเทียบรายการที่มี binding/ประวัติ",
+          "ตรวจปุ่มแก้/ลบมีไอคอนและชื่อเข้าถึงได้ รายการที่ลบไม่ได้ยังจัดการสถานะตามสิทธิ์ ตรวจ Offer ที่สร้างจากการตั้งค่าชุดและ snapshot ของผู้ซื้อเดิม",
+        ],
+        expected: "โครงสร้างและ Product/Offer จริงผูก Set กับ Version/Part ถูกต้อง บันทึกไม่เพิ่มแพ็กเกจซ้ำหรือเปิดขายเอง Public/Checkout สะท้อนขอบเขตที่เปิด และข้อมูลซื้อ/สอบเก่ายังผูก snapshot เดิม",
+      },
+      {
+        id: "ADM-03",
+        title: "ข้อมูลแสดงผล จำนวนข้อ เวลาสอบและติวเตอร์",
+        role: "Admin ที่แก้ Catalog / ผู้มีสิทธิ์ Publish",
+        api: [
+          "PATCH /api/webb/catalog/family-display/[id]", "PATCH /api/webb/catalog/tgat-display",
+          "GET /api/webb/admin/exam-duration", "PATCH /api/webb/admin/exam-duration",
+          "GET /api/webb/admin/exam-part-tutors", "PATCH /api/webb/admin/exam-part-tutors",
+        ],
+        steps: [
+          "แก้ชื่อ คำอธิบาย เงื่อนไข รูป family และข้อมูล/รูปติวเตอร์รายพาร์ท เปิด Home, modal, Checkout และรายการซื้อหลัง reload",
+          "ตั้งเวลา/เวลาเตือนตามหน้าที่รองรับ ตรวจ TGAT และ A-Level ระดับประเภท TPAT/NETSAT ระดับวิชา และ fallback จากค่าระดับกลุ่มเดิม ลองเวลา 0, 1, 1440 และ 1441 นาที",
+          "แก้จำนวนข้อที่แสดงในวิชาที่รองรับ ตรวจช่วง 1–10,000 เทียบกับจำนวนข้อจริงของ Version และเทียบเวลา/จำนวนข้อระหว่าง Preview, paid Attempt ใหม่ และรอบที่เริ่มไปแล้ว",
+        ],
+        expected: "แต่ละค่าตรงขอบเขตประเภทหรือวิชาที่แก้ ระยะเวลาและ deadline ของรอบตรงกับค่าที่ server ใช้ รอบที่เริ่มแล้วรักษาค่าที่บันทึก การแก้เวลาสอบจริงต้องมีทั้งสิทธิ์แก้ Catalog และ Publish",
+      },
+      {
+        id: "ADM-04",
+        title: "จัดสมาชิก Bundle และเทียบกับช่องทางขาย",
+        role: "Admin Catalog / Student",
+        api: ["GET /api/webb/admin/bundles", "POST /api/webb/admin/bundles/[offerId]/members"],
+        steps: [
+          "ทวนรายการและแก้สมาชิก draft ตามลำดับ ทดสอบ Set ซ้ำ, Version ยังไม่เผยแพร่, revision/composition ที่เปลี่ยน และการส่งซ้ำ",
+          "เทียบราคาหรือสถานะที่คำนวณกับข้อกำหนด Bundle และตรวจการซื้อ ผ่านช่องทางที่มีจริงใน B-09",
+        ],
+        expected: "สมาชิกผูก Set/Version ที่อนุญาต การแก้ไขสะท้อน binding ตามลำดับและข้อมูลเดิมไม่ถูกเปลี่ยนเมื่อคำขอไม่ผ่าน การมีรายการใน Admin ไม่ทำให้ Bundle เปิดขายสาธารณะโดยอัตโนมัติ",
+      },
+      {
+        id: "ADM-05",
+        title: "Version, Structured และ Answer Slots",
+        role: "Author / Admin มีสิทธิ์แก้เนื้อหา",
+        pages: ["/webb/admin/content", "/webb/admin/exam-management?tab=content"],
+        api: [
+          "GET /api/webb/admin/exam-versions", "POST /api/webb/admin/exam-versions", "PATCH /api/webb/admin/exam-versions",
+          "DELETE /api/webb/admin/exam-versions/[id]", "GET /api/webb/admin/exam-versions/[id]/questions", "PUT /api/webb/admin/exam-versions/[id]/questions",
+          "GET /api/webb/admin/exam-part-settings", "PATCH /api/webb/admin/exam-part-settings",
+          "GET /api/webb/admin/exam-answer-slots", "POST /api/webb/admin/exam-answer-slots", "PATCH /api/webb/admin/exam-answer-slots", "DELETE /api/webb/admin/exam-answer-slots",
+        ],
+        steps: [
+          "สร้างและแก้ Draft ลบ Draft ที่ลบได้ เพิ่ม/แก้/ลบข้อ ตัวเลือก ประเภทคำตอบ ลำดับ กลุ่ม เฉลย คะแนน ข้อเชื่อมโยงและ answer slot",
+          "ลองคำตอบผิดชนิด slot/เลขข้อซ้ำ หมวด/น้ำหนักไม่ครบ Version/Part ไม่ตรง และแก้ published history ผ่านช่องทางร่าง",
+          "ตรวจสถานะแยกพาร์ทกับชุด การบันทึกร่าง เตือนก่อนออก และการคำนวณคะแนนเต็ม/ถ่วงน้ำหนัก เช่น TGAT3 และ A-Level จากคำตอบที่รู้ผล",
+        ],
+        expected: "Draft, revision, score/answer key และ manifest ตรงเนื้อหาที่บันทึก Published snapshot เปลี่ยนผ่าน lifecycle ของ Version การตั้งค่าพาร์ทไม่ทับ answer slots หรือ Version เก่า และเคสที่ยังตรวจไม่ได้ไม่สร้างเฉลยเริ่มต้นขึ้นเอง",
+      },
+      {
+        id: "ADM-06",
+        title: "Import Structured และบันทึกเนื้อหาใน editor",
+        role: "Author / Admin ที่มีสิทธิ์แก้เนื้อหา",
+        api: ["POST /api/webb/admin/exam-versions/[id]/imports", "GET /api/webb/admin/exam-sets/[id]/content-save", "POST /api/webb/admin/exam-sets/[id]/content-save"],
+        steps: [
+          "นำเข้าชุดทดสอบ Preview → Commit ตรวจ schema/ข้อซ้ำ/พาร์ทผิด/hash เก่า ทวนข้อมูลจริงก่อน Commit และลอง commit ซ้ำ",
+          "ทวน Save/Save All ทั้ง Structured และ PDF ตรวจพาร์ทที่พร้อมเทียบ blocker ระดับชุด ลองปิดระหว่างบันทึก การบันทึกบางส่วน และแก้พร้อมกัน",
+        ],
+        expected: "Import Preview ไม่เปลี่ยนโจทย์จริง Commit เขียนไป Version ที่ถูกต้องครั้งเดียว ร่างที่บันทึกอ่านคืนจาก API ได้ และความล้มเหลวไม่เปิดใช้ข้อมูลที่ยังไม่ครบ",
+      },
+      {
+        id: "ADM-07",
+        title: "อัปโหลด แทนไฟล์ และ retire PDF โจทย์",
+        role: "Author / Admin / Student ที่มีสิทธิ์",
+        api: ["GET /api/webb/admin/exam-artifacts", "POST /api/webb/admin/exam-artifacts", "POST /api/webb/admin/exam-artifacts/retire"],
+        steps: [
+          "ใช้ PDF A/B ที่หน้าแรกและหน้าท้ายต่างกัน อัปและแทนไฟล์ ลองไฟล์ว่าง เสีย ผิดประเภท ใหญ่กว่า 50 MiB และ retry การอัปที่ขาดช่วง",
+          "เปรียบ MIME ขนาด SHA-256, Version, Part และ artifact ID กับไฟล์ปลายทาง ทวน draft access และ retire ที่อนุญาตกับไฟล์ที่มีประวัติ",
+        ],
+        expected: "ไฟล์จริงผูก Version/Part ถูกต้อง เปิดจาก UI ได้ตามสิทธิ์ หลัง Publish รอบใหม่ได้ไฟล์ใหม่ และรอบเก่าที่ผูกเดิมเปิดไฟล์เดิมได้ตาม policy การ retire เก็บประวัติและไม่เปิดไฟล์ที่ถูกปิดจาก URL เดิม",
+      },
+      {
+        id: "ADM-08",
+        title: "Review, Publish และ Save & Activate",
+        role: "Author / Reviewer / Publisher / Student เดิมและใหม่",
+        api: ["POST /api/webb/admin/exam-versions/[id]/review", "POST /api/webb/admin/exam-versions/[id]/publish"],
+        steps: [
+          "แยกบทบาทส่ง review รับ/ปฏิเสธและ Publish ทดสอบ review เอง สิทธิ์ขาด ข้อหรือ scoring ไม่ครบ และ publish revision เก่า",
+          "บันทึกพร้อมเปิดใช้งานเทียบ publish ปกติ ตรวจสถานะขายก่อน/หลัง, audit และ binding ของผู้ซื้อเดิมที่ยังไม่เริ่ม/กำลังสอบ/ส่งแล้ว เทียบกับผู้ซื้อใหม่และรอบสอบใหม่ที่อนุมัติ",
+        ],
+        expected: "Version ที่ยังไม่พร้อมไม่เปลี่ยนข้อสอบที่ใช้จริง Publish/Save & Activate อัปเดต Offer ที่เข้าเงื่อนไขสำหรับการซื้อใหม่ ผู้ซื้อเดิมทั้งก่อนเริ่ม กำลังสอบและส่งแล้วรักษา Version เดิม การให้สอบใหม่เลือก Version ตามกติกาของ action และสถานะขายไม่เปิดเอง",
+      },
+      {
+        id: "ADM-09",
+        title: "จัดการชุดทดลองและ Preview ทั้งชุด",
+        role: "Admin ที่มีสิทธิ์ / Guest A/B",
+        pages: ["/webb/admin/trial-exams"],
+        api: [
+          "POST /api/webb/admin/trial-exams", "PATCH /api/webb/admin/trial-exams/[offerId]", "PATCH /api/webb/admin/trial-exams/[offerId]/status",
+          "GET /api/webb/admin/trial-exams/display-title", "PATCH /api/webb/admin/trial-exams/display-title",
+          "GET /api/webb/admin/trial-exams/duration", "PATCH /api/webb/admin/trial-exams/duration",
+          "POST /api/webb/admin/preview-rounds", "PATCH /api/webb/admin/preview-rounds",
+        ],
+        steps: [
+          "สร้างและแก้ Trial เปลี่ยนชื่อ เวลา/เวลาเตือน พาร์ทและไฟล์ เปิด/ปิดชุด ทวนขอบเขตเวลา 1–1440 นาที เวลาเตือน 0–เวลาสอบ และลองบันทึกชื่ออีกครั้งเมื่อ Save All บันทึกเนื้อหาได้แล้วแต่ชื่อไม่สำเร็จ",
+          "เปิด Preview ทั้งชุดทั้ง paid และ Trial จาก Version ที่ใช้จริง ตรวจพาร์ท PDF/Structured, save, submit, เตือน, หมดเวลา, เริ่มใหม่และ conflict จากอีกแท็บ",
+          "เทียบ Admin, Guest A ที่เริ่มไปแล้วและ B ที่เริ่มใหม่ รวม offer ที่ใช้ Draft ตาม policy Trial ตรวจว่า Preview สร้างเฉพาะ WebbPreviewRound และไม่เพิ่ม Attempt/Purchase/Result ของผู้สอบจริง",
+        ],
+        expected: "Preview เปิดชื่อ ลำดับ พาร์ท เวลาและไฟล์จริงของ Version พร้อมเจ้าของ Preview ชุด Trial เปิดให้เริ่มตามสถานะและการแก้ใหม่มีผลตาม snapshot ของแต่ละรอบ",
+      },
+    ],
+  },
+  {
+    id: "webb-admin-ops",
+    title: "Web B · หลังบ้านผู้เรียน การเงิน ผลสอบ และสิทธิ์",
+    cases: [
+      {
+        id: "ADM-10",
+        title: "Dashboard, ผู้สมัคร และตัวชี้วัด",
+        role: "Admin มีสิทธิ์อ่านภาพรวม",
+        pages: ["/webb/admin/dashboard"],
+        api: ["GET /api/webb/admin/dashboard"],
+        steps: [
+          "ทวนช่วงวันที่ Bangkok และวันธุรกิจของรายการย้อนหลัง ตรวจยอดขายชำระแล้ว จำนวนรายการ จำนวนผู้สอบ/ผู้สมัคร และคิวขอสอบใหม่ตามนิยามของแต่ละตัวชี้วัด",
+          "ค้นและส่งออกผลทั้งชุดเกินหน้าแรก เช่น ผู้สมัครเกิน 500 คน เทียบตัวกรองวันที่ ประเภท สถานะและกราฟกับ API/DB เปิดที่จอเล็กและใหญ่",
+        ],
+        expected: "ตัวเลขใช้ข้อมูลที่บันทึกจริง แยกค่ายกเลิกจากยอดขายและนับรอบปัจจุบันตาม policy ข้อมูลใน export ตรงตัวกรองครบทุกหน้า",
+      },
+      {
+        id: "ADM-11",
+        title: "Student Directory และการระงับบัญชี",
+        role: "Admin จัดการนักเรียน / Student",
+        pages: ["/webb/admin/students"],
+        api: ["GET /api/webb/admin/students", "POST /api/webb/admin/students", "PATCH /api/webb/admin/students", "DELETE /api/webb/admin/students"],
+        steps: [
+          "ค้น/กรอง/เปลี่ยนหน้า เพิ่มและแก้ผู้ใช้ทดสอบ ตรวจข้อมูลซ้ำ ฟิลด์ที่เปิดให้แก้ และการแสดงหลังเปิดโปรไฟล์จากฝั่ง Student",
+          "ระงับ/คืนสถานะและลบเฉพาะ fixture ที่อนุญาต ทวนบัญชีที่มีประวัติ สิทธิ์ผู้ดูแลจำกัด และ session เก่า/ใหม่",
+        ],
+        expected: "ข้อมูลทั้งสองฝั่งอ่านจากบัญชีจริงเดียวกัน ตรวจประวัติและความสัมพันธ์ Order/Attempt/Result ตามกติกาการลบ บัญชีระงับใช้สิทธิ์ตามสถานะล่าสุด",
+      },
+      {
+        id: "ADM-12",
+        title: "Orders, Payments, Finance และ CSV",
+        role: "Admin อ่านการเงิน / ผู้มีสิทธิ์ยกเลิก",
+        pages: ["/webb/admin/orders", "/webb/admin/payments", "/webb/admin/finance"],
+        api: ["GET /api/webb/admin/orders", "PATCH /api/webb/admin/orders", "GET /api/webb/admin/orders/export", "GET /api/webb/admin/payments", "GET /api/webb/admin/finance"],
+        steps: [
+          "ค้น/กรองตามสถานะ วันที่ ประเภทและผู้ซื้อ เทียบยอดและ currency กับ Payment และ Ledger ตรวจ page 2, วันที่ผิดช่วง และ export ข้อมูลเต็มตามตัวกรอง",
+          "ยกเลิกบิลทดสอบตามเงื่อนไข ทวนเหตุผล ผู้ดำเนินการ การกดซ้ำและผลจาก Student Results/My Purchases",
+        ],
+        expected: "รายการและ CSV สะท้อนสถานะการเงินจริง แยก paid/failed/cancelled/timeout ตามนโยบาย ป้องกันการตีความเซลล์ข้อมูลเป็นสูตร และการยกเลิกบันทึก audit พร้อมเปลี่ยนสิทธิ์ที่เกี่ยวข้อง",
+      },
+      {
+        id: "ADM-13",
+        title: "Attempts, Entitlements และการถอน/คืนสิทธิ์",
+        role: "Super Admin / Admin จำกัด / Student",
+        pages: ["/webb/admin/attempts", "/webb/admin/entitlements", "/webb/admin/exam-management?tab=access"],
+        api: [
+          "GET /api/webb/admin/attempts", "PATCH /api/webb/admin/attempts", "GET /api/webb/admin/entitlements",
+          "POST /api/webb/admin/entitlements/revoke", "PATCH /api/webb/admin/entitlements/revoke",
+        ],
+        steps: [
+          "ตรวจประวัติรอบและสิทธิ์ตาม Student, Purchase และชุด ทวน action จัดการ Attempt ที่รองรับกับสถานะ active/เสร็จสิ้นและ role จำกัด",
+          "Super Admin ถอนสิทธิ์ fixture พร้อมเหตุผล ลองถอนตอนกำลังสอบ ถอนซ้ำ และทวน action คืนสิทธิ์ตามที่ระบบรองรับ ตรวจ PDF/ผล/เฉลยและบิลเดิม",
+        ],
+        expected: "ถอนเฉพาะสิทธิ์ที่เข้าเกณฑ์และไม่ถอนระหว่างรอบ active บิล/ประวัติเดิมคงอยู่ สิทธิ์อื่นของบัญชีเดิมยังใช้ตาม policy การย้อนสถานะเมื่ออนุญาตมี audit",
+      },
+      {
+        id: "ADM-14",
+        title: "ตัดสินคำร้อง อนุญาตสอบใหม่ และคืนเงิน",
+        role: "Admin ผู้พิจารณา / ผู้มีสิทธิ์การเงิน",
+        pages: ["/webb/admin/approvals"],
+        api: [
+          "GET /api/webb/admin/approvals", "POST /api/webb/admin/approvals",
+          "GET /api/webb/admin/approvals/cases", "POST /api/webb/admin/approvals/cases",
+          "GET /api/webb/admin/requests", "PATCH /api/webb/admin/requests", "PATCH /api/webb/admin/refunds",
+        ],
+        steps: [
+          "ทวนรายการคำร้องและเคสที่ Admin เปิดเอง ค้นและเปิดหน้าถัดไป อนุมัติ/ปฏิเสธกับรอบแต่ละประเภท กดย้ำผลเดิมและลองตัดสินตรงข้าม",
+          "ตรวจสิทธิ์เพิ่มครั้งเดียวและรอบเก่า กรณีคืนเงินทดสอบ paid ที่ยังไม่เริ่มเทียบเริ่มแล้ว ยอดเต็ม currency/binding ไม่ครบ และอนุมัติซ้ำ",
+        ],
+        expected: "คำตัดสินผูกกับสิทธิ์ที่ถูกต้องและเกิดครั้งเดียว คำขอคืนเงินที่เข้าเกณฑ์ไป AUTHORIZED_PENDING_SETTLEMENT ตามสัญญาและไม่บันทึกว่าคืนเงินเสร็จก่อน settlement",
+      },
+      {
+        id: "ADM-15",
+        title: "รายงานผล เผยแพร่ และ Regrade",
+        role: "Admin ที่อ่าน/เผยแพร่ผล / Student",
+        pages: ["/webb/admin/results", "/webb/admin/exam-management?tab=results"],
+        api: ["GET /api/webb/admin/results", "PATCH /api/webb/admin/results", "GET /api/webb/admin/results/ranking", "GET /api/webb/admin/results/regrade", "POST /api/webb/admin/results/regrade"],
+        steps: [
+          "ตรวจผลตาม Package/Set/Version ช่วงวันที่ ตัวกรอง สถิติ จำนวนหน้าและ ranking ทวน reset filter โดยยังอยู่ชุดเดิม",
+          "เผยแพร่/ซ่อน บันทึก/ใช้ Regrade ด้วยคำตอบที่ตรวจคะแนนได้ ตรวจ permission, revision เก่า คะแนนเดิม และผลจาก Student หลัง reload",
+        ],
+        expected: "รายงานใช้ผลตาม binding และเกณฑ์เผยแพร่ คะแนนใหม่ตรงกับ revision และมีร่องรอยตรวจย้อนหลัง ผลและ ranking ที่เห็นจาก Student ใช้กติกาเดียวกัน",
+      },
+      {
+        id: "ADM-16",
+        title: "จัดทำและเผยแพร่เฉลย PDF/วิดีโอ",
+        role: "Admin Author/Publisher / Student",
+        pages: ["/webb/admin/solutions", "/webb/admin/exam-management?tab=solutions"],
+        api: [
+          "GET /api/webb/admin/solutions", "POST /api/webb/admin/solutions", "PATCH /api/webb/admin/solutions/[id]", "PUT /api/webb/admin/solutions/[id]",
+          "DELETE /api/webb/admin/solutions/[id]", "POST /api/webb/admin/solutions/[id]/pdf", "POST /api/webb/admin/solutions/[id]/video", "PUT /api/webb/admin/solutions/[id]/video",
+        ],
+        steps: [
+          "สร้าง Draft แก้ชื่อ ข้อ คำอธิบายและติวเตอร์ อัป PDF และ MP4/WebM แยกสถานะของสื่อ สลับไฟล์กับลิงก์และอัปแทน แล้วตรวจด้วยไฟล์จริง",
+          "ทวน Release/Retire ลบร่าง และ carry-forward เมื่อ Version เปลี่ยน ทดสอบ PDF เกิน 50 MiB, วิดีโอ legacy เกิน 100 MiB และแบบแบ่งชิ้นเกิน 2 GB รวม retry/finalize ที่ชิ้นไม่ครบและ finalize ซ้ำ",
+          "ตรวจ hash/ขนาดและ storage เปิด PDF เล่น/seek วิดีโอ เทียบ Range 206 และลิงก์นอกระบบจาก Student รุ่นที่มีสิทธิ์",
+        ],
+        expected: "เฉลยอยู่ Version/Part ที่ถูกต้อง ลบร่างตามสิทธิ์และ audit การเผยแพร่/retire สะท้อน list และการเปิดไฟล์ตรง การอัปไม่ครบไม่ทับสื่อที่เปิดอยู่",
+      },
+      {
+        id: "ADM-17",
+        title: "Staff, Roles, WebB session และ Audit",
+        role: "Super Admin / Admin จำกัด / บัญชีต่าง site",
+        pages: ["/webb/admin/admins", "/webb/admin/audit", "/webb/admin/manual"],
+        api: [
+          "GET /api/webb/admin/access", "POST /api/webb/admin/access", "PATCH /api/webb/admin/access",
+          "POST /api/webb/admin/staff", "PATCH /api/webb/admin/staff", "DELETE /api/webb/admin/staff",
+          "GET /api/webb/admin/session", "POST /api/webb/admin/session", "POST /api/webb/admin/sessions/revoke",
+          "GET /api/webb/admin/audit",
+        ],
+        steps: [
+          "เพิ่ม/แก้/ลบ Staff ทดสอบและกำหนด role ทีละ permission ตรวจการรวมหลาย role, เปิดแต่ละหน้าที่อนุญาตและเรียก API ด้วย role ที่ขาดสิทธิ์",
+          "ถอน Web B session ทวน session เดิมและ login ใหม่ ตรวจ Web A membership แยกกัน เปิด Audit กรอง actor/action/target และหน้าที่สอง รวมตรวจเมนูคู่มือ TGAT3",
+        ],
+        expected: "สิทธิ์ตรวจจาก session และ membership ฝั่ง server การ revoke ใช้กับ Web B ตาม policy audit ระบุ actor/action/ข้อมูลที่จำเป็นโดยไม่เผย credential ผู้เรียน และหน้าแบบอ่านอย่างเดียวไม่ให้สิทธิ์เขียน",
+      },
+      {
+        id: "ADM-18",
+        title: "ตั้งค่า Home, Social, Branding และสวิตช์ขาย",
+        role: "Admin ตั้งค่า / Guest",
+        pages: ["/webb/admin/settings"],
+        api: ["GET /api/webb/admin/settings", "PATCH /api/webb/admin/settings"],
+        steps: [
+          "แก้รายการที่หน้าตั้งค่ารองรับทีละฟิลด์ รวมสี่ช่องรูป/การ์ด Home, ลำดับ/visibility, โลโก้ ชื่อ ที่อยู่ ลิงก์และอีเมล สวิตช์ขายและเงื่อนไขระบบ",
+          "ทดสอบ validation URL และไฟล์ รูป A → B, caching, การบันทึกซ้ำ และเปิดจาก Guest ใหม่ ทวนตาม B-01, B-02 และ B-06",
+        ],
+        expected: "ค่าใน WebbSystemSetting และ public API ตรงตามสิทธิเขียน รูปและข้อมูลบริษัทอ้างค่าล่าสุดจากทุกจุดที่ใช้ การปิดขายกันคำสั่งซื้อใหม่ตาม policy",
+      },
+    ],
+  },
+];

@@ -4,7 +4,7 @@ import { authorizeWebbAdmin } from "@/server/webb/permissions";
 import { webbPrisma } from "@/server/webb/prisma";
 import { hasWebbSameOrigin } from "@/server/webb/request-security";
 import { hashWebbSolutionContent, isValidWebbSolutionContent, isValidWebbSolutionVideoChoice } from "@/server/webb/solutions-contract";
-import { readSolutionPdf } from "@/server/webb/solution-artifact-storage";
+import { isValidSolutionPdfReference } from "@/server/webb/solution-artifact-storage";
 import { isStoredSolutionVideoAvailable, type SolutionVideoMimeType } from "@/server/webb/solution-video-storage";
 
 export const runtime = "nodejs";
@@ -41,6 +41,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         if (solution.status !== "DRAFT" || solution.examVersion.status !== "PUBLISHED" ||
           solution.manifestHash !== solution.examVersion.manifestHash || !isValidWebbSolutionContent(solution.content) ||
           solution.contentHash !== hashWebbSolutionContent(solution.content)) throw new Error("SOLUTION_RELEASE_NOT_READY");
+        if (!(await isValidSolutionPdfReference(solution.content as Record<string, unknown>))) throw new Error("SOLUTION_PDF_UNREADABLE");
         const row = await tx.webbExamSolution.update({ where: { id }, data: {
           status: "RELEASED", releasedById: access.userId, releasedAt: new Date(), retiredAt: null,
         } });
@@ -65,6 +66,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       SOLUTION_NOT_FOUND: [404, "Solution was not found"],
       SOLUTION_AUTHOR_CANNOT_RELEASE: [403, "A content Author cannot release their own Solution"],
       SOLUTION_RELEASE_NOT_READY: [409, "Only a hash-bound Draft Solution for a Published Version can be released"],
+      SOLUTION_PDF_UNREADABLE: [422, "เปิด PDF เฉลยไม่ได้ กรุณาอัปโหลดไฟล์ใหม่"],
       SOLUTION_RETIRE_NOT_READY: [409, "Only a released Solution can be retired"],
     };
     if (cause instanceof Error && codes[cause.message]) {
@@ -86,16 +88,10 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
   const { id } = await context.params;
   if (!id || id.trim() !== id || id.length > 128) return error(400, "Solution ID is invalid");
   const content = parsed.data.content;
-  const pdfSha256 = content.pdfSha256;
-  if (pdfSha256 !== undefined || content.pdfObjectId !== undefined) {
-    if (typeof pdfSha256 !== "string" || !/^[a-f0-9]{64}$/.test(pdfSha256) || content.pdfObjectId !== pdfSha256) {
-      return error(400, "Uploaded Solution PDF is unavailable or invalid");
-    }
-    try {
-      if (!(await readSolutionPdf(pdfSha256))) return error(400, "Uploaded Solution PDF is unavailable or invalid");
-    } catch {
-      return error(503, "Solution PDF storage is unavailable");
-    }
+  try {
+    if (!(await isValidSolutionPdfReference(content))) return error(400, "Uploaded Solution PDF is unavailable or invalid");
+  } catch {
+    return error(503, "Solution PDF storage is unavailable");
   }
   if (typeof content.videoSha256 === "string") {
     try {

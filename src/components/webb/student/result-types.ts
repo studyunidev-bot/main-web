@@ -47,12 +47,15 @@ export function isTgat3ResultPart(part: { partId: string; partCode?: string | nu
   return /^tgat[\s_-]*3(?:-part)?$/i.test(part.partId) || /^tgat[\s_-]*3(?:\s|$)/i.test(part.title?.trim() ?? "");
 }
 
-export function countTgat3ResultQuestions(questions: readonly { earned: number; answer?: unknown }[]) {
+export function countTgat3ResultQuestions(
+  questions: readonly { earned: number; answer?: unknown }[],
+  countUnansweredAsWrong = true,
+) {
   let correct = 0;
   let wrong = 0;
   for (const question of questions) {
     if (question.earned > 0) correct++;
-    else if (formatResultAnswer(question.answer) !== undefined) wrong++;
+    else if (countUnansweredAsWrong || formatResultAnswer(question.answer) !== undefined) wrong++;
   }
   return { correct, wrong };
 }

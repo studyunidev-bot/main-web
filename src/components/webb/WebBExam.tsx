@@ -234,6 +234,7 @@ function WebBExamMock({
   previewDurationMinutes,
   previewWarningMinutes,
   previewSections,
+  trialPreviewAnswerTitle,
   previewActiveSectionIndex = 0,
   onPreviewExit,
 }: {
@@ -258,6 +259,7 @@ function WebBExamMock({
   previewDurationMinutes?: number;
   previewWarningMinutes?: number;
   previewSections?: WebBExamPreviewSection[];
+  trialPreviewAnswerTitle?: string;
   previewActiveSectionIndex?: number;
   onPreviewExit?: () => void;
 }) {
@@ -1069,6 +1071,10 @@ function WebBExamMock({
   const trialAnswerTitle = activeTrialPdfSection
     ? getTrialDisplayTitle(activeTrialPdfSection.offeringTitle, activeTrialPdfSection.set)
     : activeTrialOffering && getTrialDisplayTitle(activeTrialOffering.title, activeTrialOffering.set);
+  const previewAnswerSectionTitle = trialPreviewAnswerTitle && examPlan.sections.length > 1 &&
+    activeExamSection?.title && activeExamSection.title !== trialPreviewAnswerTitle
+    ? `${trialPreviewAnswerTitle} · ${activeExamSection.title}`
+    : trialPreviewAnswerTitle || undefined;
   const activeDemoPage = isLiveWebbApi() || examType === "trial" || pdfBacked
     ? null
     : hasLiveStructuredQuestions
@@ -1963,7 +1969,7 @@ function WebBExamMock({
             questionCount={activeExamSection?.questionCount || activeDemoPage?.questions.length || questionCount}
             totalQuestionCount={questionCount}
             examPlan={examPlan}
-            sectionTitle={examType === "trial" && !previewMode ? trialAnswerTitle ?? undefined : undefined}
+            sectionTitle={previewMode ? previewAnswerSectionTitle : examType === "trial" ? trialAnswerTitle ?? undefined : undefined}
             pdfBacked={pdfBacked || hasLiveStructuredQuestions}
             demoPageData={activeDemoPage}
             questionOffset={activeExamSection?.answerIndexStart ?? activeDemoPage?.questions[0]?.id ?? 0}
@@ -2058,6 +2064,7 @@ type WebBExamProps = {
   onPreviewExit?: () => void;
   previewKind?: PreviewKind;
   previewExamSetId?: string;
+  trialPreviewAnswerTitle?: string;
 };
 
 function ServerExamPreview(props: WebBExamProps & { previewExamSetId: string }) {
@@ -2090,6 +2097,7 @@ function ServerExamPreview(props: WebBExamProps & { previewExamSetId: string }) 
     key={round.id}
     previewRound={round}
     previewSections={round.sections}
+    trialPreviewAnswerTitle={previewKind === "trial" ? props.trialPreviewAnswerTitle : undefined}
     previewDurationMinutes={round.durationSeconds / 60}
     previewWarningMinutes={round.warningMinutes}
     onPreviewRestart={() => void load(round.id)}

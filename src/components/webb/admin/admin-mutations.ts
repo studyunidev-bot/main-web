@@ -28,6 +28,7 @@ import type { SolutionDraftState } from "./AdminModals";
 import type { DemoOrder, DemoStudent } from "./admin-types";
 import { IndexedDbExamArtifactStorage } from "../exam-artifact-storage";
 import { isLiveWebbAdmin, uploadAdminExamArtifactApi } from "./webb-admin-api";
+import { WEBB_HOME_IMAGE_MAX_LENGTH } from "../webb-home-settings-contract";
 
 export function downloadCsv(
   filename: string,
@@ -49,7 +50,7 @@ export function downloadCsv(
   URL.revokeObjectURL(url);
 }
 
-export function compressHomeCover(file: File, maxWidth = 1400, maxHeight = 900) {
+export function compressHomeCover(file: File, maxWidth = 1400, maxHeight = 900, preserveDetail = false) {
   return new Promise<string>((resolve, reject) => {
     if (!file.type.startsWith("image/")) {
       reject(new Error("เลือกไฟล์รูปภาพก่อน"));
@@ -62,10 +63,15 @@ export function compressHomeCover(file: File, maxWidth = 1400, maxHeight = 900) 
     const reader = new FileReader();
     reader.onerror = () => reject(new Error("อ่านไฟล์รูปภาพไม่สำเร็จ"));
     reader.onload = () => {
+      const source = String(reader.result);
       const image = new window.Image();
       image.onerror = () => reject(new Error("เปิดไฟล์รูปภาพไม่สำเร็จ"));
       image.onload = () => {
         const scale = Math.min(1, maxWidth / image.width, maxHeight / image.height);
+        if (preserveDetail && scale === 1 && source.startsWith("data:image/webp;base64,") && source.length <= WEBB_HOME_IMAGE_MAX_LENGTH) {
+          resolve(source);
+          return;
+        }
         const canvas = document.createElement("canvas");
         canvas.width = Math.max(1, Math.round(image.width * scale));
         canvas.height = Math.max(1, Math.round(image.height * scale));
@@ -74,10 +80,19 @@ export function compressHomeCover(file: File, maxWidth = 1400, maxHeight = 900) 
           reject(new Error("เตรียมรูปภาพไม่สำเร็จ"));
           return;
         }
+        if (preserveDetail) context.imageSmoothingQuality = "high";
         context.drawImage(image, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL("image/webp", 0.78));
+        let encoded = canvas.toDataURL("image/webp", preserveDetail ? 0.9 : 0.78);
+        if (preserveDetail && encoded.length > WEBB_HOME_IMAGE_MAX_LENGTH) {
+          encoded = canvas.toDataURL("image/webp", 0.78);
+          if (encoded.length > WEBB_HOME_IMAGE_MAX_LENGTH) {
+            reject(new Error("รูปภาพยังมีขนาดใหญ่หลังบีบอัด กรุณาเลือกไฟล์ WebP ที่เล็กลง"));
+            return;
+          }
+        }
+        resolve(encoded);
       };
-      image.src = String(reader.result);
+      image.src = source;
     };
     reader.readAsDataURL(file);
   });

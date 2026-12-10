@@ -1,6 +1,7 @@
 import { authorizeWebbAdmin } from "@/server/webb/permissions";
 import { hasWebbSameOrigin } from "@/server/webb/request-security";
 import { storeSolutionPdf, MAX_SOLUTION_PDF_BYTES } from "@/server/webb/solution-artifact-storage";
+import { InvalidWebbPdfError } from "@/server/webb/pdf-validation";
 import { webbPrisma } from "@/server/webb/prisma";
 
 export const runtime = "nodejs";
@@ -31,6 +32,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const artifact = await storeSolutionPdf(file);
     return Response.json({ ok: true, data: artifact }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (cause) {
+    if (cause instanceof InvalidWebbPdfError) return Response.json({ ok: false, error: cause.message }, { status: 422 });
     const message = cause instanceof Error ? cause.message : "Unable to store solution PDF";
     return Response.json({ ok: false, error: message }, { status: 503 });
   }

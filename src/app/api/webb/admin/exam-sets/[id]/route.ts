@@ -4,7 +4,7 @@ import { webbPrisma } from "@/server/webb/prisma";
 import { hasWebbSameOrigin } from "@/server/webb/request-security";
 import { examSetTimeWarningSettingKey, isExamTimeWarningThresholdValid, resolveExamTimeWarningMinutes } from "@/server/webb/exam-duration-contract";
 import { selectPrimarySetOffer } from "@/server/webb/primary-set-offer";
-import { ExamDurationSettingsError, examFamilyRelations, projectAdminExamSetTiming, readTgatDurationMinutes } from "@/server/webb/tgat-exam-settings";
+import { ExamDurationSettingsError, examFamilyRelations, projectAdminExamSetTiming, readPaidDurationSettings } from "@/server/webb/tgat-exam-settings";
 
 export const runtime = "nodejs";
 
@@ -34,17 +34,17 @@ export async function GET(request: Request, { params }: Context) {
       },
     });
     if (!examSet) return Response.json({ ok: false, error: "ไม่พบชุดสอบ" }, { status: 404 });
-    const [warningSetting, tgatDuration] = await Promise.all([
+    const [warningSetting, durationSettings] = await Promise.all([
       webbPrisma.webbSystemSetting.findUnique({
         where: { settingKey: examSetTimeWarningSettingKey(examSetId) }, select: { value: true },
       }),
-      readTgatDurationMinutes(webbPrisma),
+      readPaidDurationSettings(webbPrisma, [examSet]),
     ]);
     const { family, subject, offers, ...data } = examSet;
     return Response.json({ ok: true, data: {
       ...data,
       offers: offers.map((binding) => ({ ...binding, offer: { ...binding.offer, product: undefined } })),
-      ...projectAdminExamSetTiming({ ...data, family, subject, offers }, tgatDuration),
+      ...projectAdminExamSetTiming({ ...data, family, subject, offers }, durationSettings),
       warningMinutes: resolveExamTimeWarningMinutes(warningSetting?.value),
     } });
   } catch {
@@ -101,25 +101,31 @@ export async function PATCH(request: Request, { params }: Context) {
           },
         });
         if (!existing) throw new Error("WEBB_EXAM_SET_NOT_FOUND");
-        const [warningSetting, tgatDuration] = await Promise.all([
+        const [warningSetting, durationSettings] = await Promise.all([
           tx.webbSystemSetting.findUnique({
             where: { settingKey: examSetTimeWarningSettingKey(examSetId) }, select: { value: true },
           }),
-          readTgatDurationMinutes(tx),
+          readPaidDurationSettings(tx, [existing]),
         ]);
-        const setTiming = projectAdminExamSetTiming(existing, tgatDuration);
+        const setTiming = projectAdminExamSetTiming(existing, durationSettings);
+        const durationManaged = setTiming.usesTgatDuration || Boolean(setTiming.durationSource);
         const currentWarningMinutes = resolveExamTimeWarningMinutes(warningSetting?.value);
-        if (setTiming.usesTgatDuration && durationMinutes !== undefined &&
+        if (durationManaged && durationMinutes !== undefined &&
           durationMinutes !== setTiming.durationMinutes && durationMinutes !== existing.durationMinutes) {
-          throw new ExamDurationSettingsError(409, "กรุณาแก้เวลาสอบรวมที่คลังข้อสอบ > TGAT > แก้ไขข้อมูลหน้าบ้าน");
+          const timingMessage = setTiming.usesTgatDuration
+            ? "กรุณาแก้เวลาสอบรวมที่คลังข้อสอบ > TGAT > แก้ไขข้อมูลหน้าบ้าน"
+            : setTiming.durationSource === "ALEVEL"
+              ? "กรุณาแก้เวลาสอบที่คลังข้อสอบ > A-Level > แก้ไขข้อมูลหน้าบ้าน"
+              : "กรุณาแก้เวลาสอบที่คลังข้อสอบ > จัดการวิชาย่อย > แก้ไขวิชา";
+          throw new ExamDurationSettingsError(409, timingMessage);
         }
-        const nextDuration = setTiming.usesTgatDuration
+        const nextDuration = durationManaged
           ? setTiming.durationMinutes
           : (durationMinutes as number | undefined) ?? existing.durationMinutes;
         if (warningMinutes !== undefined && !isExamTimeWarningThresholdValid(Number(warningMinutes), nextDuration ?? 1_440)) {
           throw new ExamDurationSettingsError(400, "เวลาแจ้งเตือนต้องไม่เกินเวลาสอบรวม");
         }
-        const durationChanged = !setTiming.usesTgatDuration && nextDuration !== existing.durationMinutes;
+        const durationChanged = !durationManaged && nextDuration !== existing.durationMinutes;
         const warningChanged = warningMinutes !== undefined && currentWarningMinutes !== warningMinutes;
         if ((durationChanged || warningChanged) && !publishAccess?.ok) {
           throw new ExamDurationSettingsError(publishAccess?.status ?? 403, publishAccess?.error ?? "ไม่มีสิทธิ์แก้ไขเวลาสอบ");

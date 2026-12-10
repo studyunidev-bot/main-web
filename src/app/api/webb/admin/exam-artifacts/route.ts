@@ -6,6 +6,7 @@ import {
 } from "@/components/webb/student/exam-version-contract";
 import { MAX_EXAM_ARTIFACT_BYTES } from "@/components/webb/exam-artifact-core.mjs";
 import { createDevelopmentExamArtifactStorage } from "@/server/webb/artifact-storage";
+import { InvalidWebbPdfError } from "@/server/webb/pdf-validation";
 import { authorizeWebbAdmin } from "@/server/webb/permissions";
 import { webbPrisma } from "@/server/webb/prisma";
 import { hasWebbSameOrigin } from "@/server/webb/request-security";
@@ -203,6 +204,7 @@ export async function POST(request: Request) {
     }, { isolationLevel: "Serializable" });
     return Response.json({ ok: true, data: saved }, { status: 201 });
   } catch (error) {
+    if (error instanceof InvalidWebbPdfError) return Response.json({ ok: false, error: error.message }, { status: 422 });
     const status = typeof error === "object" && error !== null && "status" in error && typeof error.status === "number" ? error.status : 503;
     if (typeof error === "object" && error !== null && "code" in error && (error.code === "P2002" || error.code === "P2034")) {
       return Response.json({ ok: false, error: "Artifact binding changed concurrently; retry the upload" }, { status: 409 });

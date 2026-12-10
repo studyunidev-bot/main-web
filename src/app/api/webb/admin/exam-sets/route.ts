@@ -52,15 +52,15 @@ export async function POST(request: Request) {
         if (!family) throw new Error("WEBB_EXAM_SET_FAMILY_NOT_FOUND");
         resolvedFamilyId = family.id;
       } else {
-        const subject = await tx.webbSubject.findFirst({
+        const identity = { id: true, code: true } as const;
+        const subject = await tx.webbSubject.findUnique({ where: { id: rawSubjectId }, select: identity }) ?? await tx.webbSubject.findFirst({
           where: {
             OR: [
-              { id: rawSubjectId },
               { code: rawSubjectId.toUpperCase() },
               { code: rawSubjectId.toLowerCase() },
             ],
           },
-          select: { id: true, code: true },
+          select: identity,
         });
         if (!subject) throw new Error("WEBB_EXAM_SET_SUBJECT_NOT_FOUND");
         resolvedSubjectId = subject.id;

@@ -14,9 +14,9 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import AdminSelect from "@/components/ui/AdminSelect";
-import { selectMainExamFamilies } from "./catalog-family-list";
+import { selectMainExamFamilies, SUBJECT_CATALOG_FAMILY_CODES } from "./catalog-family-list";
 import { downloadCsvData } from "./WebBAdminTable";
-import { WebBAdminRoleContext } from "./WebBAdminAccess";
+import { WebBAdminPermissionsContext, WebBAdminRoleContext, WebBAdminRoleKeyContext } from "./WebBAdminAccess";
 import { WEBB_MOCK_IMAGE } from "./data";
 import {
   type TutorSubject,
@@ -117,7 +117,10 @@ export default function WebBExamCatalog({
 } = {}) {
   const isSetPage = Boolean(focusFamilyId && focusSetId);
   const role = useContext(WebBAdminRoleContext);
+  const roleKey = useContext(WebBAdminRoleKeyContext);
+  const permissions = useContext(WebBAdminPermissionsContext);
   const canEdit = role === "Super Admin" || role === "Content";
+  const canEditManagedDuration = roleKey === "super-admin" || (permissions.exams?.edit === true && permissions.exams?.publish === true);
   const [families, setFamilies] = useState<CatalogFamily[]>([]);
   const [catalogLoadError, setCatalogLoadError] = useState("");
   const mainFamilies = selectMainExamFamilies(families);
@@ -385,6 +388,7 @@ export default function WebBExamCatalog({
   }, [examPreviewProductId]);
 
   const selected = families.find((family) => family.id === selectedId);
+  const selectableSubjects = selected?.subjects.filter((subject) => subject.visibility !== "HIDDEN" && subject.visibility !== "RETIRED") ?? [];
   const focusedSubject =
     isSetPage && selected?.flow === "subject-first"
       ? selected.subjects.find((subject) =>
@@ -394,8 +398,8 @@ export default function WebBExamCatalog({
   const selectedSubject =
     selected?.flow === "subject-first"
       ? focusedSubject ||
-      selected.subjects.find((subject) => subject.id === subjectId) ||
-      selected.subjects[0]
+      selectableSubjects.find((subject) => subject.id === subjectId) ||
+      selectableSubjects[0]
       : undefined;
   const sets =
     selected?.flow === "set-first"
@@ -554,12 +558,17 @@ export default function WebBExamCatalog({
   }
 
   function openFamilyContentEditor(family: CatalogFamily) {
-    if (!canEdit) return;
     const dbId = family.dbId || family.id;
+    const code = (family.code || family.id).toUpperCase();
+    const isAlevel = code.replaceAll("-", "") === "ALEVEL";
+    const hasSeparateDuration = SUBJECT_CATALOG_FAMILY_CODES.includes(code.replaceAll("-", ""));
+    if (!canEdit && !(isAlevel && canEditManagedDuration)) return;
     setFamilyContentDraft({
       id: family.id,
       dbId,
-      isTgat: (family.code || family.id).toUpperCase() === "TGAT",
+      isTgat: code === "TGAT",
+      isAlevel,
+      hasSeparateDuration,
       displayDuration: "",
       displayCount: "",
       displayLoading: true,
@@ -574,18 +583,28 @@ export default function WebBExamCatalog({
       .then(async (response) => {
         const result = await response.json();
         if (!response.ok || !result.ok) throw new Error("load failed");
-        setFamilyContentDraft((current) => current?.dbId === dbId ? { ...current, displayLoading: false, displayConfigured: Boolean(result.data), displayDuration: result.data ? String(result.data.durationMinutes) : "", displayCount: result.data ? String(result.data.questionCount) : "" } : current);
+        const alevelDuration = result.alevelDurationMinutes?.toString();
+        setFamilyContentDraft((current) => current?.dbId === dbId ? {
+          ...current,
+          displayLoading: false,
+          displayConfigured: Boolean(result.data),
+          displayDuration: (isAlevel ? alevelDuration : result.data?.durationMinutes?.toString()) ?? "",
+          savedAlevelDuration: alevelDuration,
+          displayCount: result.data?.questionCount?.toString() ?? "",
+        } : current);
       })
       .catch(() => setFamilyContentDraft((current) => current?.dbId === dbId ? { ...current, displayLoading: false, displayLoadError: true } : current));
   }
 
   async function saveFamilyContent(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!familyContentDraft || !canEdit || familyContentSaving) return;
+    if (!familyContentDraft || familyContentSaving || (!canEdit && !(familyContentDraft.isAlevel && canEditManagedDuration))) return;
     if (familyContentDraft.displayLoading || familyContentDraft.displayLoadError) return;
-    const { displayDuration, displayCount } = familyContentDraft;
-    if (Boolean(displayDuration.trim()) !== Boolean(displayCount.trim()) || (familyContentDraft.displayConfigured && !displayDuration.trim())) {
-      setFamilyContentDraft({ ...familyContentDraft, error: "กรุณากรอกเวลาและจำนวนข้อให้ครบ" });
+    const { displayDuration, displayCount, hasSeparateDuration, isAlevel, savedAlevelDuration } = familyContentDraft;
+    const alevelDurationChanged = isAlevel && canEditManagedDuration && displayDuration !== savedAlevelDuration;
+    if ((!hasSeparateDuration && Boolean(displayDuration.trim()) !== Boolean(displayCount.trim())) ||
+        (familyContentDraft.displayConfigured && !displayCount.trim())) {
+      setFamilyContentDraft({ ...familyContentDraft, error: hasSeparateDuration ? "กรุณากรอกจำนวนข้อ" : "กรุณากรอกเวลาและจำนวนข้อให้ครบ" });
       return;
     }
     const name = familyContentDraft.name.trim();
@@ -619,10 +638,12 @@ export default function WebBExamCatalog({
           name,
           description: familyContentDraft.detailDescription.trim(),
           position: targetFamily?.position ?? 1,
-          visibility: targetFamily?.status === "open" ? "AVAILABLE" : "DRAFT",
+          visibility: (hasSeparateDuration ? targetFamily?.visibility : undefined) ?? (targetFamily?.status === "open" ? "AVAILABLE" : "DRAFT"),
           homeSubtitle: familyContentDraft.homeSubtitle.trim(),
           homeCoverImage: familyContentDraft.homeCoverImage || null,
-          ...(displayDuration.trim() && displayCount.trim() ? { purchaseDisplay: { durationMinutes: Number(displayDuration), questionCount: Number(displayCount) } } : {}),
+          ...(alevelDurationChanged ? { alevelDurationMinutes: Number(displayDuration) } : {}),
+          ...(displayCount.trim() ? { purchaseDisplay: { questionCount: Number(displayCount),
+            ...(hasSeparateDuration ? {} : { durationMinutes: Number(displayDuration) }) } } : {}),
         });
       } catch (error) {
         setFamilyContentDraft({ ...familyContentDraft, error: error instanceof Error ? error.message : "บันทึกข้อมูลไม่สำเร็จ กรุณาลองใหม่" });
@@ -633,7 +654,7 @@ export default function WebBExamCatalog({
     }
     save(next, "บันทึกข้อมูลหน้าบ้านของหมวดวิชาแล้ว");
     setFamilyContentDraft(null);
-    if (isWebbLiveMode() && familyContentDraft.isTgat) void refreshCatalogData();
+    if (isWebbLiveMode() && (familyContentDraft.isTgat || alevelDurationChanged)) void refreshCatalogData();
   }
 
   function updateSet(change: (set: CatalogSet) => CatalogSet, notice: string) {
@@ -925,6 +946,7 @@ export default function WebBExamCatalog({
     if (!selectedSet || !selected) return;
     const productId =
       part.match(/^(TGAT[123]|TPAT[1-5]|A-Level|NETSAT)\b/i)?.[0].toLowerCase() ||
+      selectedSubject?.code?.toLowerCase() ||
       selectedSubject?.id?.toLowerCase() ||
       selected.id.toLowerCase();
     const kind = selectedSet.primaryOffer?.state === "trial" ? "trial" : "paid";
@@ -1502,6 +1524,7 @@ export default function WebBExamCatalog({
             model={{
               isSetPage,
               selected,
+              selectableSubjects,
               selectedSubject,
               selectedSet,
               dialogRef,
@@ -1653,6 +1676,7 @@ export default function WebBExamCatalog({
           setFamilyContentDraft,
           saveFamilyContent,
           familyContentSaving,
+          canEditManagedDuration,
         }}
       />
     </main>

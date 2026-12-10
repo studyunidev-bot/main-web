@@ -17,10 +17,12 @@ type WebBFamilyContentModalModel = {
   setFamilyContentDraft: Dispatch<SetStateAction<FamilyContentDraft | null>>;
   saveFamilyContent: (event: FormEvent<HTMLFormElement>) => void;
   familyContentSaving: boolean;
+  canEditManagedDuration: boolean;
 };
 
 export default function WebBFamilyContentModal({ model }: { model: WebBFamilyContentModalModel }) {
-  const { familyContentDraft, setFamilyContentDraft, saveFamilyContent, familyContentSaving } = model;
+  const { familyContentDraft, setFamilyContentDraft, saveFamilyContent, familyContentSaving, canEditManagedDuration } = model;
+  const canEditDuration = !familyContentDraft?.hasSeparateDuration || canEditManagedDuration;
   return <>
 {familyContentDraft && (
         <WebBModalPortal>
@@ -42,7 +44,11 @@ export default function WebBFamilyContentModal({ model }: { model: WebBFamilyCon
                     แก้ไขข้อมูลหน้าบ้าน · {familyContentDraft.name}
                   </h2>
                   <p className="mt-1 text-xs text-slate-500">
-                    ข้อมูลตัวอย่างจะบันทึกในเบราว์เซอร์นี้และแสดงบนหน้าบ้าน
+                    {familyContentDraft.isAlevel
+                      ? "ข้อมูลและเวลาสอบต่อวิชาที่บันทึกจะแสดงบนหน้าบ้าน"
+                      : familyContentDraft.hasSeparateDuration
+                        ? "ข้อมูลที่บันทึกจะแสดงบนหน้าบ้าน"
+                        : "ข้อมูลตัวอย่างจะบันทึกในเบราว์เซอร์นี้และแสดงบนหน้าบ้าน"}
                   </p>
                 </div>
                 <button
@@ -149,12 +155,21 @@ export default function WebBFamilyContentModal({ model }: { model: WebBFamilyCon
                   />
                 </label>
                 <div className="space-y-2 border-t border-slate-200 pt-4">
-                  <h3 className="font-bold">ค่ากลาง {familyContentDraft.name}{familyContentDraft.isTgat ? "" : " สำหรับหน้าซื้อข้อสอบ"}</h3>
+                  <h3 className="font-bold">ค่ากลาง {familyContentDraft.name}{familyContentDraft.isTgat || familyContentDraft.isAlevel ? "" : " สำหรับหน้าซื้อข้อสอบ"}</h3>
                   <p className="text-xs text-slate-500">{familyContentDraft.isTgat
                     ? "ใช้เวลานี้กับการสอบจริงและ Preview ที่เริ่มใหม่ทุกชุด TGAT จำนวนข้อใช้แสดงบนหน้าซื้อข้อสอบ"
-                    : "ใช้แสดงทุกชุด โดยไม่เปลี่ยนเวลาสอบหรือจำนวนข้อของแต่ละชุด"}</p>
+                    : familyContentDraft.isAlevel ? "ใช้เวลาเดียวกันทุกวิชา A-Level สำหรับการสอบที่เริ่มใหม่และการแสดงบนหน้าบ้าน จำนวนข้อใช้แสดงบนหน้าซื้อข้อสอบ"
+                    : familyContentDraft.hasSeparateDuration ? "จำนวนข้อใช้แสดงบนหน้าซื้อข้อสอบ"
+                      : "ใช้แสดงทุกชุด โดยไม่เปลี่ยนเวลาสอบหรือจำนวนข้อของแต่ละชุด"}</p>
                   <div className="grid grid-cols-2 gap-3">
-                    <label className="grid gap-1 text-sm">เวลา (นาที)<WebBAdminInput type="number" min="1" max="1440" step="1" value={familyContentDraft.displayDuration} disabled={familyContentDraft.displayLoading || familyContentDraft.displayLoadError} onChange={(event) => setFamilyContentDraft({ ...familyContentDraft, displayDuration: event.target.value, error: undefined })} /></label>
+                    {(!familyContentDraft.hasSeparateDuration || familyContentDraft.isAlevel) && <label className="grid min-w-0 gap-1 text-sm">
+                      {familyContentDraft.isAlevel ? "เวลาสอบต่อวิชา (นาที)" : "เวลา (นาที)"}
+                      <WebBAdminInput type="number" min="1" max="1440" step="1" value={familyContentDraft.displayDuration}
+                        required={canEditDuration && familyContentDraft.isAlevel}
+                        readOnly={!canEditDuration}
+                        disabled={familyContentDraft.displayLoading || familyContentDraft.displayLoadError}
+                        onChange={(event) => setFamilyContentDraft({ ...familyContentDraft, displayDuration: event.target.value, error: undefined })} />
+                    </label>}
                     <label className="grid gap-1 text-sm">จำนวนข้อ<WebBAdminInput type="number" min="1" max="10000" step="1" value={familyContentDraft.displayCount} disabled={familyContentDraft.displayLoading || familyContentDraft.displayLoadError} onChange={(event) => setFamilyContentDraft({ ...familyContentDraft, displayCount: event.target.value, error: undefined })} /></label>
                   </div>
                   {familyContentDraft.displayLoading && <p role="status" className="text-sm">กำลังโหลดค่ากลาง…</p>}

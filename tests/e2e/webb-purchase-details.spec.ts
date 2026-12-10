@@ -28,16 +28,20 @@ test("TGAT uses the family display settings while only the selected prices are a
   const price = header.locator(".wb-pick-price");
   const expectedMetrics = `⏱ ${settings.durationMinutes} นาที · 📝 ${settings.questionCount} ข้อ`;
   const money = (amount: number) => `${amount.toLocaleString("th-TH")} บาท`;
+  const setAButton = page.getByRole("button", { name: "ชุด A", exact: true });
   await expect(metrics).toHaveText(expectedMetrics);
+  await expect(setAButton).toBeDisabled();
+  await expect(setAButton).toHaveCSS("background-color", "rgb(255, 255, 255)");
   await header.click();
 
-  await page.getByRole("button", { name: "ชุด A", exact: true }).click();
+  await setAButton.click();
+  await expect(setAButton).toHaveCSS("background-color", "rgb(0, 0, 0)");
   await expect(metrics).toHaveText(expectedMetrics);
   await expect(price).toHaveText(money(setA.offer.payPrice));
   await page.getByRole("button", { name: "ชุด B", exact: true }).click();
   await expect(metrics).toHaveText(expectedMetrics);
   await expect(price).toHaveText(money(setA.offer.payPrice + setB.offer.payPrice));
-  await page.getByRole("button", { name: "ชุด A", exact: true }).click();
+  await setAButton.click();
   await expect(metrics).toHaveText(expectedMetrics);
   await expect(price).toHaveText(money(setB.offer.payPrice));
 });

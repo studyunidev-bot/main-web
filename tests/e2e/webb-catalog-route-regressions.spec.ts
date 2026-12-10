@@ -1,3 +1,4 @@
+import { expectedWebbE2eDatabaseName } from "./support/database-target";
 import { test, expect, type APIRequestContext, type Page } from "@playwright/test";
 import { Client } from "pg";
 import * as dotenv from "dotenv";
@@ -126,7 +127,7 @@ test("Part availability persists and gates the linked public offer", async ({ re
   expect(databaseUrl).toBeTruthy();
   const target = new URL(databaseUrl!);
   expect(target.hostname).toBe("localhost");
-  expect(target.pathname).toBe("/studyunith_webb_closeout_20261104");
+  expect(target.pathname).toBe(`/${expectedWebbE2eDatabaseName()}`);
   expect(new URL(baseURL).hostname).toMatch(/^(localhost|127\.0\.0\.1)$/);
   await loginAdmin(request, page);
 

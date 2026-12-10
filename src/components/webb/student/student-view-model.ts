@@ -37,10 +37,15 @@ export function readStudentRouteState(search: string, fallback: StudentView, fal
   };
 }
 
-export function studentRouteHref(view: StudentView, part?: string, resultId?: string) {
+export function studentEnrollmentGroupKey({ family, subjectId }: { family?: { id: string } | null; subjectId: string }) {
+  return family ? `family:${family.id}` : `subject:${subjectId}`;
+}
+
+export function studentRouteHref(view: StudentView, part?: string, resultId?: string, enrollmentGroup?: string) {
   const params = new URLSearchParams({ view });
   if (part) params.set("part", part);
   if (resultId) params.set("result", resultId);
+  if (enrollmentGroup) params.set("enrollment", enrollmentGroup);
   return `/webb/student?${params.toString()}`;
 }
 

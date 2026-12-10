@@ -1,5 +1,7 @@
 # Test Strategy
 
+สำหรับ Tester ที่ตรวจ WebB หลังบ้าน ↔ หน้าบ้านบน `npm run dev` ให้เริ่มจาก [แผน UAT E2E WebB v3](WEBB_ADMIN_STUDENT_E2E_PLAN_V3.md) และ [วิธีรัน Playwright ในเครื่อง](../03-development/WEBB_E2E_LOCAL_RUN.md) ใช้ PostgreSQL, Live API และเกณฑ์เลือกทดสอบตามความเสี่ยงของ `AGENTS.md`
+
 **Evidence roots (committed):** curated `qa/` + `seo/` maps, `cleanup-audit/`, `docs/sdlc/`  
 **Baseline plan reference:** `qa/TEST_PLAN.md`, `qa/TEST_CASES.md`, `qa/TEST_RESULTS.md`  
 **Optional local dumps:** `qa/_evidence/`, `qa/_raw/`, `seo/_raw/` (see CURRENT_STATE.md)

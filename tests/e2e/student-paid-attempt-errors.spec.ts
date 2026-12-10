@@ -1,3 +1,4 @@
+import { expectedWebbE2eDatabaseName } from "./support/database-target";
 import { test, expect, request as playwrightRequest } from '@playwright/test';
 import * as dotenv from 'dotenv';
 import * as fs from 'node:fs';
@@ -15,7 +16,7 @@ function isolatedDatabaseUrl() {
   const local = dotenv.parse(fs.readFileSync(path.resolve(process.cwd(), '.env.local'), 'utf8')).DATABASE_URL;
   if (!configured) throw new Error('E2E DATABASE_URL is missing');
   const target = new URL(configured);
-  if (configured !== local || target.hostname !== 'localhost' || decodeURIComponent(target.pathname.slice(1)) !== 'studyunith_webb_closeout_20261104') {
+  if (configured !== local || target.hostname !== 'localhost' || decodeURIComponent(target.pathname.slice(1)) !== expectedWebbE2eDatabaseName()) {
     throw new Error('Refusing to run Paid Exam error E2E against a non-isolated database target');
   }
   return configured;
@@ -26,7 +27,7 @@ test('Paid attempt resumes after reload, and retry approval clears the previous 
   await db.connect();
   try {
     const target = await db.query('select current_database() as database, inet_server_port() as port');
-    expect(target.rows[0]).toEqual({ database: 'studyunith_webb_closeout_20261104', port: 5432 });
+    expect(target.rows[0]).toEqual({ database: expectedWebbE2eDatabaseName(), port: 5432 });
     await registerFreshStudent(request, baseURL);
 
     const catalogResponse = await request.get(`${baseURL}/api/webb/catalog`);
@@ -35,7 +36,7 @@ test('Paid attempt resumes after reload, and retry approval clears the previous 
     expect(product).toBeTruthy();
     const orderResponse = await request.post(`${baseURL}/api/webb/orders`, {
       headers: { origin: baseURL, 'idempotency-key': `paid-error-${Date.now()}` },
-      data: { items: [{ offerId: product.offer.id, examSetId: product.examSet.id }] },
+      data: { items: [{ offerId: product.offer.id, examSetId: product.examSet.id, quote: product.offer.quote }] },
     });
     expect(orderResponse.status()).toBe(201);
     const order = (await orderResponse.json()).data;

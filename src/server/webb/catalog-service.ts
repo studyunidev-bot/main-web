@@ -9,8 +9,7 @@ import { offerPartQuote, readDisabledExamPartIds, readOfferPartScope } from "@/s
 import { resolveSetOfferPayPrice, selectPrimarySetOffer } from "@/server/webb/primary-set-offer";
 import { webbPrisma } from "@/server/webb/prisma";
 import { historicalRegradeClosedMessage, readWebbActiveRegradeVersionIds } from "@/server/webb/active-regrade";
-import { resolveExamSetDurationMinutes } from "@/server/webb/exam-duration-contract";
-import { readTgatDurationMinutes } from "@/server/webb/tgat-exam-settings";
+import { readPaidDurationSettings, resolvePaidDurationMinutes } from "@/server/webb/tgat-exam-settings";
 import type { Prisma } from "@prisma/client";
 
 type JsonRecord = Record<string, unknown>;
@@ -146,6 +145,8 @@ export async function readWebbCatalog(db: CatalogDb = webbPrisma, disabledPartId
               family: { select: { visibility: true, code: true } },
               subject: {
                 select: {
+                  id: true,
+                  subjectGroupId: true,
                   visibility: true,
                   family: { select: { visibility: true, code: true } },
                   subjectGroup: { select: { visibility: true } },
@@ -168,9 +169,9 @@ export async function readWebbCatalog(db: CatalogDb = webbPrisma, disabledPartId
     },
     orderBy: [{ product: { name: "asc" } }, { name: "asc" }],
   });
-  const [disabled, tgatMinutes] = await Promise.all([
+  const [disabled, durationSettings] = await Promise.all([
     disabledPartIds ?? readDisabledExamPartIds(db),
-    readTgatDurationMinutes(db),
+    readPaidDurationSettings(db, storedOffers.flatMap((offer) => offer.examSets.map(({ examSet }) => examSet))),
   ]);
   const offers = storedOffers.filter((offer) => !/(^|[-_])(test|fixture|closeout|demo)([-_]|$)/i.test(offer.product.code));
   const regradedVersions = await readWebbActiveRegradeVersionIds(db, offers.flatMap(({ examSets }) =>
@@ -292,7 +293,7 @@ export async function readWebbCatalog(db: CatalogDb = webbPrisma, disabledPartId
         name: binding.examSet.name,
         familyCode: binding.examSet.family?.code ?? binding.examSet.subject?.family?.code ?? null,
         position: binding.examSet.position,
-        durationMinutes: resolveExamSetDurationMinutes(binding.examSet, tgatMinutes),
+        durationMinutes: resolvePaidDurationMinutes(binding.examSet, durationSettings),
         questionCount: readyVersion ? readinessParts.reduce((total, part) => total + part.questionCount, 0) : null,
         parts: binding.examSet.parts.filter((part) => !disabled.has(part.id))
           .sort((left, right) => left.position - right.position)

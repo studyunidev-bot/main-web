@@ -284,6 +284,7 @@ export default function WebBStudentArea({
   });
   const [selectedPart, setSelectedPart] = useState(initialPart ?? "");
   const [selectedResultId, setSelectedResultId] = useState(initialResultId);
+  const [enrollmentGroup, setEnrollmentGroup] = useState<string>();
   const [notice, setNotice] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [rankingOpen, setRankingOpen] = useState(mode === "ranking");
@@ -334,11 +335,13 @@ export default function WebBStudentArea({
   useEffect(() => {
     if (!isLiveWebbApi()) setStudent(readStudent());
     const syncViewFromUrl = () => {
+      const params = new URLSearchParams(window.location.search);
       const routeState = readStudentRouteState(window.location.search, modeToView(mode), mode === "ranking");
       setActiveView(routeState.activeView);
       setRankingOpen(routeState.rankingOpen);
       setSelectedPart(routeState.selectedPart ?? initialPart ?? "");
-      setSelectedResultId(new URLSearchParams(window.location.search).get("result") || undefined);
+      setSelectedResultId(params.get("result") || undefined);
+      setEnrollmentGroup(params.get("enrollment") || undefined);
       if (window.location.hash === "#exam-list") {
         setTimeout(() => document.getElementById("exam-list")?.scrollIntoView({ behavior: "smooth" }), 200);
       }
@@ -393,7 +396,7 @@ export default function WebBStudentArea({
     setNotice("คืนค่ารูปโปรไฟล์เริ่มต้นแล้ว");
   }
 
-  function selectView(view: StudentView, resultId?: string) {
+  function selectView(view: StudentView, resultId?: string, nextEnrollmentGroup?: string) {
     if (view === "ranking") {
       setRankingReturnHref(`${window.location.pathname}${window.location.search}`);
       setSelectedResultId(resultId ?? selectedResultId);
@@ -403,11 +406,16 @@ export default function WebBStudentArea({
       return;
     }
     setActiveView(view);
+    setEnrollmentGroup(nextEnrollmentGroup);
     setNotice("");
     const nextResultId = resultId ?? (view === "detail" || view === "subresults" ? selectedResultId : undefined);
     setSelectedResultId(nextResultId);
-    const href = studentRouteHref(view, undefined, nextResultId);
+    const href = studentRouteHref(view, undefined, nextResultId, nextEnrollmentGroup);
     if (`${window.location.pathname}${window.location.search}` !== href) window.history.pushState(null, "", href);
+  }
+
+  function openEnrollment(view: "exam" | "solutions", group: string) {
+    selectView(view, undefined, group);
   }
 
   function selectPart(part: string, resultId: string) {
@@ -456,6 +464,8 @@ export default function WebBStudentArea({
         <StudentSidebar
           student={student}
           onSelect={selectView}
+          enrollmentGroup={enrollmentGroup}
+          onOpenEnrollment={openEnrollment}
           onOpenAvatarModal={() => setAvatarModalOpen(true)}
         />
         <section className="wb-dashboard-main ">
@@ -475,18 +485,17 @@ export default function WebBStudentArea({
             </nav>
           )}
           {!isDetailView && <StudentBanner />}
-          {!isDetailView && <MobileEnrollCard onSelect={selectView} />}
+          {!isDetailView && <MobileEnrollCard enrollmentGroup={enrollmentGroup} onOpenEnrollment={openEnrollment} />}
           {activeView === "overview" ? (
             <StudentOverview onSelect={selectView} />
           ) : activeView === "exam" ? (
-            <ExamRoom onOpenResult={(resultId) => selectView("results", resultId)} />
+            <ExamRoom enrollmentGroup={enrollmentGroup} onOpenResult={(resultId) => selectView("results", resultId)} />
           ) : activeView === "results" ? (
             <ExamResults onSelect={selectView} student={student} resultId={selectedResultId} />
           ) : activeView === "subresults" ? (
             <ExamPartDetails
               partId={selectedPart}
               resultId={selectedResultId}
-              countUnansweredAsWrong={false}
               onBack={() => selectView("detail")}
             />
           ) : activeView === "detail" ? (
@@ -510,7 +519,7 @@ export default function WebBStudentArea({
               onResetAvatar={handleResetAvatar}
             />
           ) : activeView === "solutions" ? (
-            <StudentSolutions onAction={setNotice} />
+            <StudentSolutions onAction={setNotice} enrollmentGroup={enrollmentGroup} />
           ) : activeView === "ranking" ? (
             <ExamResults onSelect={selectView} student={student} resultId={selectedResultId} />
           ) : null}

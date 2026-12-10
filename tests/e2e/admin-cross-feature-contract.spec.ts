@@ -1,3 +1,4 @@
+import { expectedWebbE2eDatabaseName } from "./support/database-target";
 import { test, expect, request as playwrightRequest } from '@playwright/test';
 import * as dotenv from 'dotenv';
 import * as fs from 'node:fs';
@@ -9,7 +10,7 @@ dotenv.config({ path: path.resolve(process.cwd(), '.env.e2e.local') });
 dotenv.config({ path: path.resolve(process.cwd(), '.env.local') });
 
 const baseURL = process.env.WEBB_E2E_BASE_URL || 'http://localhost:3003';
-const expectedDatabase = 'studyunith_webb_closeout_20261104';
+const expectedDatabase = expectedWebbE2eDatabaseName();
 
 function isolatedDatabaseUrl() {
   const e2eUrl = dotenv.parse(fs.readFileSync(path.resolve(process.cwd(), '.env.e2e.local'), 'utf8')).DATABASE_URL;
@@ -87,7 +88,7 @@ test('Admin request permissions, page-two UI, and API rows match isolated Postgr
         const origin = new URL(baseURL).origin;
         const orderResponse = await student.post(`${baseURL}/api/webb/orders`, {
           headers: { origin, 'idempotency-key': `requests-page2-${Date.now()}-${index}` },
-          data: { items: [{ offerId: offer.offer.id, examSetId: offer.examSet.id }] },
+          data: { items: [{ offerId: offer.offer.id, examSetId: offer.examSet.id, quote: offer.offer.quote }] },
         });
         expect(orderResponse.status()).toBe(201);
         const order = (await orderResponse.json()).data;

@@ -119,6 +119,7 @@ export type DemoExamSet = {
   questionCount: number;
   durationMinutes?: number | null;
   usesTgatDuration?: boolean;
+  durationSource?: "ALEVEL" | "SUBJECT";
   hasTgatDuration?: boolean;
   warningMinutes?: number | null;
   familyId?: string | null;

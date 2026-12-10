@@ -1,3 +1,4 @@
+import { expectedWebbE2eDatabaseName } from "./support/database-target";
 import { test, expect } from "@playwright/test";
 import * as dotenv from "dotenv";
 import * as path from "path";
@@ -134,7 +135,7 @@ test.describe("Trial Exams Verification E2E", () => {
     expect(new URL(baseURL).hostname).toMatch(/^(localhost|127\.0\.0\.1)$/);
     const database = new URL(process.env.DATABASE_URL!);
     expect(database.hostname).toMatch(/^(localhost|127\.0\.0\.1)$/);
-    expect(database.pathname).toBe("/studyunith_webb_closeout_20261104");
+    expect(database.pathname).toBe(`/${expectedWebbE2eDatabaseName()}`);
 
     const guest = await browser.newPage();
     const catalog = await guest.request.get(`${baseURL}/api/webb/exam/trial/catalog`);
@@ -182,13 +183,16 @@ test.describe("Trial Exams Verification E2E", () => {
       await expect(page.getByRole("row").filter({ hasText: name })).toBeVisible();
 
       const params = new URLSearchParams({ product: offering.productId, set: offering.set, type: "trial" });
+      const { data: offerings } = await (await guest.request.get(`${baseURL}/api/webb/exam/trial/catalog`)).json();
+      const updated = offerings.find((row: { offerId: string }) => row.offerId === offering.offerId);
+      expect(updated).toMatchObject({ title: name, set: offering.set });
       await guest.goto(`${baseURL}/webb/rules?${params}`);
-      await expect(guest.getByRole("heading", { name, exact: true })).toBeVisible();
+      await expect(guest.getByRole("heading", { name: updated.displayTitle || name, exact: true })).toBeVisible();
       const resumed = await guest.request.post(attemptUrl, attemptInput);
       expect(resumed.status()).toBe(200);
       expect((await resumed.json()).data.attempt.id).toBe(attempt.id);
       await guest.goto(`${baseURL}/webb/exam?${params}`);
-      await expect(guest.locator(".wb-answer-header-person strong")).toHaveText(name);
+      await expect(guest.locator(".wb-answer-header-person strong")).toHaveText(updated.displayTitle || name);
       await expect(guest.locator(".wb-answer-instruction b")).toHaveText(name);
       await expect(guest.locator(".wb-answer-instruction small")).toContainText("ตัวเลือก");
     } finally {

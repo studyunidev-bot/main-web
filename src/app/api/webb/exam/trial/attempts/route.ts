@@ -11,6 +11,7 @@ import { readDisabledExamPartIds } from "@/server/webb/exam-part-availability";
 import { resolveTrialExamDuration, TRIAL_EXAM_DURATION_SETTING_KEY } from "@/server/webb/trial-duration-setting";
 import { createGuestTrialActiveKey, resolveTrialAttemptOwner } from "@/server/webb/trial-guest-session";
 import { projectWebbAttemptForStudent } from "@/server/webb/student-attempt-view";
+import { trialPublicSubjectWhere } from "@/server/webb/public-catalog-policy";
 
 export const runtime = "nodejs";
 
@@ -76,7 +77,7 @@ export async function POST(request: Request) {
       const binding = await tx.webbOfferSet.findFirst({
         where: {
           offer: { status: "ACTIVE", product: { code: product, isTrial: true, isActive: true, isPublished: true } },
-          examSet: { name: set, isActive: true },
+          examSet: { name: set, isActive: true, ...trialPublicSubjectWhere },
         },
         orderBy: [{ position: "asc" }, { offer: { name: "asc" } }, { offerId: "asc" }],
         include: {

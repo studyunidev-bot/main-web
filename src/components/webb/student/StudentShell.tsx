@@ -22,7 +22,7 @@ import StudentAvatar from "./StudentAvatar";
 import { enrolledExamLabel, useEnrolledExamState } from "./enrollment-model";
 import { studentHistoryApi, type StudentHistoryEntry } from "./live-history-api";
 import type { StudentInfo } from "./student-types";
-import type { StudentView } from "./student-view-model";
+import { studentEnrollmentGroupKey, type StudentView } from "./student-view-model";
 
 export const views: { id: StudentView; label: string }[] = [
   { id: "overview", label: "ภาพรวม" },
@@ -410,20 +410,32 @@ function StudentFeedbackDialog({ settings, onClose }: { settings: SocialSettings
   );
 }
 
-function EnrollmentFamilyButtons({ onSelect }: { onSelect: (view: StudentView) => void }) {
+type EnrollmentNavigationProps = {
+  enrollmentGroup?: string;
+  onOpenEnrollment: (view: "exam" | "solutions", group: string) => void;
+};
+
+function EnrollmentFamilyButtons({ enrollmentGroup, onOpenEnrollment }: EnrollmentNavigationProps) {
   const { items, loading, error } = useEnrolledExamState();
   if (loading) return <p role="status">กำลังโหลดรายการสอบ…</p>;
   if (error) return <p role="alert">โหลดรายการสอบไม่สำเร็จ</p>;
   if (!items.length) return <p>ยังไม่มีชุดข้อสอบที่สมัคร</p>;
 
-  const families = new Map<string, string>();
+  const families = new Map<string, { name: string; allSubmitted: boolean }>();
   for (const item of items) {
-    const key = item.family ? `family:${item.family.id}` : `subject:${item.subjectId}`;
-    if (!families.has(key)) families.set(key, item.family?.name ?? item.title);
+    const key = studentEnrollmentGroupKey(item);
+    const group = families.get(key);
+    if (group) group.allSubmitted &&= item.status === "submitted";
+    else families.set(key, { name: item.family?.name ?? item.title, allSubmitted: item.status === "submitted" });
   }
-  return Array.from(families, ([key, name], index) => (
-    <button type="button" className={index === 0 ? "is-active" : ""} key={key} onClick={() => onSelect("exam")}>
-      {name}
+  return Array.from(families, ([key, group], index) => (
+    <button
+      type="button"
+      className={(enrollmentGroup ? enrollmentGroup === key : index === 0) ? "is-active" : ""}
+      key={key}
+      onClick={() => onOpenEnrollment(group.allSubmitted ? "solutions" : "exam", key)}
+    >
+      {group.name}
     </button>
   ));
 }
@@ -432,7 +444,8 @@ export function StudentSidebar({
   student,
   onSelect,
   onOpenAvatarModal,
-}: {
+  ...enrollmentNavigation
+}: EnrollmentNavigationProps & {
   student: StudentInfo;
   onSelect: (view: StudentView) => void;
   onOpenAvatarModal?: () => void;
@@ -459,17 +472,13 @@ export function StudentSidebar({
       </section>
       <section className="wb-dashboard-enroll-card">
         <h3>ข้อสอบชุดที่สมัครสอบ</h3>
-        <EnrollmentFamilyButtons onSelect={onSelect} />
+        <EnrollmentFamilyButtons {...enrollmentNavigation} />
       </section>
     </aside>
   );
 }
 
-export function MobileEnrollCard({
-  onSelect,
-}: {
-  onSelect: (view: StudentView) => void;
-}) {
+export function MobileEnrollCard(enrollmentNavigation: EnrollmentNavigationProps) {
   const [isOpen, setIsOpen] = useState(true);
   return (
     <section className="wb-dashboard-card wb-mobile-enroll-card">
@@ -492,7 +501,7 @@ export function MobileEnrollCard({
         id="wb-mobile-enroll-pills"
         hidden={!isOpen}
       >
-        <EnrollmentFamilyButtons onSelect={onSelect} />
+        <EnrollmentFamilyButtons {...enrollmentNavigation} />
       </div>
     </section>
   );

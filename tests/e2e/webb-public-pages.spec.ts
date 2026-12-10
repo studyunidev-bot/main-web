@@ -1,33 +1,142 @@
 import { expect, test } from "@playwright/test";
 import { registerFreshStudent } from "./support/register-fresh-student";
+import type { PublicHomeFamily } from "../../src/components/webb/home-catalog-client";
 
 test("purchase catalog displays the subject hierarchy without offering unavailable exams", async ({ page }) => {
+  const catalog = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/webb/home-catalog" && url.searchParams.get("includeTutors") === "names";
+  });
   await page.goto("/webb/products");
+  const response = await catalog;
+  expect(response.ok()).toBe(true);
+  const { data: families } = await response.json() as { data: PublicHomeFamily[] };
+  const tpatFamily = families.find((family) => family.code === "TPAT")!;
+  const artsGroup = tpatFamily.subjects.find(({ group }) => group?.code === "TPAT2")!.group!;
+  const artsRoot = tpatFamily.subjects.find(({ id, code }) => artsGroup.rootSubjectId ? id === artsGroup.rootSubjectId : code === "TPAT2");
+  const artsName = artsRoot?.name ?? artsGroup.name;
+  const tpatNames = ["TPAT1", "TPAT2", "TPAT3", "TPAT4", "TPAT5"].map((code) =>
+    code === "TPAT2" ? artsName : tpatFamily.subjects.find((subject) => subject.code === code)!.name,
+  );
+  const artsSubjects = tpatFamily.subjects.filter((subject) => subject.group?.id === artsGroup.id && subject.id !== artsRoot?.id);
   const tpat = page.locator(".wb-pick-unavailable-card").filter({ hasText: "TPAT" }).first();
   const alevel = page.locator(".wb-pick-unavailable-card").filter({ hasText: "A-Level" }).first();
   const netsat = page.locator(".wb-pick-unavailable-card").filter({ hasText: "NETSAT" }).first();
   await expect(tpat.getByRole("button")).toContainText("5 วิชา");
   await tpat.getByRole("button").click();
-  await expect(tpat.locator("article > strong")).toHaveText([/^TPAT1 /, /^TPAT2 /, /^TPAT3 /, /^TPAT4 /, /^TPAT5 /]);
-  const art = tpat.locator("article").filter({ hasText: /TPAT2 ความถนัดศิลปกรรมศาสตร์/ }).locator("details");
-  await expect(art.getByText(/TPAT21/)).toBeHidden();
-  await art.locator("summary").focus();
-  await page.keyboard.press("Enter");
-  await expect(art.locator("li")).toHaveText([/^TPAT21 /, /^TPAT22 /, /^TPAT23 /]);
+  await expect(tpat.locator("article > strong")).toHaveText(tpatNames);
+  const expectClosedSets = async (family: PublicHomeFamily, card: typeof tpat) => {
+    for (const subject of family.subjects.filter(({ id, code, group }) =>
+      family.code !== "TPAT" || !group || (group.rootSubjectId ? group.rootSubjectId === id : group.code === code),
+    )) {
+      const sets = family.sets.filter((set) => set.subjectId === subject.id);
+      if (sets.length === 0 || sets.some((set) => set.saleAvailable)) continue;
+      const row = card.locator("article").filter({ has: page.getByText(subject.name, { exact: true }) });
+      const buttons = row.getByRole("button", { name: /^ชุด / });
+      await expect(buttons).toHaveText(sets.map((set) => `ชุด ${set.name}`));
+      for (const button of await buttons.all()) await expect(button).toBeDisabled();
+    }
+  };
+  await expectClosedSets(tpatFamily, tpat);
+  const art = tpat.locator("article").filter({ has: page.getByText(artsName, { exact: true }) }).locator("details");
+  await expect(art).toHaveCount(artsSubjects.length ? 1 : 0);
+  if (artsSubjects.length) {
+    await expect(art.locator("li").first()).toBeHidden();
+    await art.locator("summary").press("Enter");
+    await expect(art.locator("li")).toHaveCount(artsSubjects.length);
+    await expect(art.locator("li")).toContainText(artsSubjects.map(({ name }) => name));
+  }
 
-  await alevel.getByRole("button", { name: /A-Level.*16 วิชา/i }).click();
-  const codes = (await alevel.locator("article > strong").allTextContents()).map((label) => label.match(/\d+/)?.[0]);
-  expect(codes).toEqual(["61", "62", "63", "64", "65", "66", "70", "81", "82", "83", "84", "85", "86", "87", "88", "89"]);
+  const alevelFamily = families.find((family) => family.code.replaceAll("-", "") === "ALEVEL")!;
+  const alevelSubjects = alevelFamily.subjects;
+  await expect(alevel.getByRole("button")).toContainText(`${alevelSubjects.length} วิชา`);
+  await alevel.getByRole("button").click();
+  const sortedAlevel = [...alevelSubjects].sort((left, right) => left.code.localeCompare(right.code, "en", { numeric: true }));
+  await expect(alevel.locator("article > strong")).toHaveText(sortedAlevel.map(({ name }) => name));
+  await expectClosedSets(alevelFamily, alevel);
 
   await netsat.getByRole("button", { name: /NETSAT.*7 วิชา/ }).click();
   await expect(netsat.getByRole("group", { name: "ความฉลาดรู้ทั่วไป", exact: true }).locator("article")).toHaveCount(3);
   await expect(netsat.getByRole("group", { name: "ความฉลาดรู้เฉพาะด้าน", exact: true }).locator("article")).toHaveCount(4);
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(art.getByText(/TPAT21/)).toBeVisible();
   await expect(netsat.getByText("ฟิสิกส์", { exact: true })).toBeVisible();
+  await expectClosedSets(families.find((family) => family.code === "NETSAT")!, netsat);
   await expect(page.locator(".wb-pick-lead")).toContainText("เลือกแล้ว 0 ชุด");
+  await expect(page.locator(".wb-pick-list")).not.toContainText(/ยังไม่เปิดขาย|ยังไม่พร้อมซื้อ|ข้อสอบยังไม่พร้อม/);
   await expect(page.locator(".wb-pick-unavailable-card").getByRole("checkbox")).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+});
+
+test("purchase catalog opens nested TPAT arts subjects with Enter", async ({ page }) => {
+  const group = { id: "arts", code: "TPAT2", name: "ความถนัดด้านศิลปกรรมศาสตร์", position: 0, rootSubjectId: "arts-root" };
+  const subjects = [
+    { id: "arts-root", code: group.code, name: group.name, group },
+    { id: "visual-arts", code: "TPAT21", name: "ทัศนศิลป์", group },
+    { id: "music", code: "TPAT22", name: "ดนตรี", group },
+    { id: "dance", code: "TPAT23", name: "นาฏศิลป์", group },
+  ];
+  const family: PublicHomeFamily = {
+    id: "tpat", code: "TPAT", name: "TPAT", homeSubtitle: "", description: "", homeCoverImage: "",
+    position: 0, purchaseDisplay: null, subjects, saleOpenSetCount: 0, saleAvailable: false,
+    sets: [{ id: "arts-set", code: "arts-set", name: "ชุดฝึก", position: 1, subjectId: "visual-arts",
+      subjectName: "ทัศนศิลป์", subjectGroupName: group.name, saleOpen: false, saleAvailable: false,
+      durationMinutes: null, price: null, packages: [], parts: [] }],
+  };
+  await page.route("**/api/webb/home-catalog?*", (route) => route.fulfill({ json: { ok: true, data: [family] } }));
+  await page.goto("/webb/products");
+  const tpat = page.locator(".wb-pick-unavailable-card").filter({ hasText: "TPAT" });
+  await expect(tpat.getByRole("button")).toContainText("1 วิชา");
+  await tpat.getByRole("button").click();
+  const art = tpat.locator("details");
+  await expect(art.locator("li").first()).toBeHidden();
+  await art.locator("summary").press("Enter");
+  await expect(art.locator("li").filter({ hasText: "ทัศนศิลป์" }).getByRole("button", { name: "ชุด ชุดฝึก", exact: true })).toBeDisabled();
+  await expect(art.locator("li > span")).toHaveText(["ทัศนศิลป์", "ดนตรี", "นาฏศิลป์"]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(art.locator("li").first()).toBeVisible();
+  await expect(tpat.getByRole("checkbox")).toHaveCount(0);
+});
+
+test("purchase catalog totals only selectable primary subject sets", async ({ page }) => {
+  const sets = ["A", "B", "C", "D"].map((name, position) => ({
+    id: `set-${name}`, code: name, name, position, subjectId: "physics", subjectName: "ฟิสิกส์", subjectGroupName: null,
+    saleOpen: name !== "C", saleAvailable: name !== "C", durationMinutes: 90,
+    price: name === "C" ? null : 100, packages: [], parts: [],
+  }));
+  const family: PublicHomeFamily = {
+    id: "netsat", code: "NETSAT", name: "NETSAT", homeSubtitle: "", description: "", homeCoverImage: "", position: 0,
+    purchaseDisplay: null, subjects: [{ id: "physics", code: "PHYSICS", name: "ฟิสิกส์", group: null }],
+    saleOpenSetCount: 3, saleAvailable: true, sets,
+  };
+  const data = sets.filter(({ name }) => name !== "C").map((set, index) => ({
+    product: { id: `product-${set.name}`, name: "ข้อสอบฟิสิกส์" },
+    offer: { id: `offer-${set.name}`, name: `ฟิสิกส์ ชุด ${set.name}`, price: 100, payPrice: 125 + index * 10, isPrimary: true },
+    examSet: { ...set, familyCode: family.code, questionCount: 30 },
+    visibility: "AVAILABLE",
+    readiness: { purchasable: true, offerSaleStatus: true, reasons: [] },
+  }));
+  await page.route("**/api/webb/home-catalog?*", (route) => route.fulfill({ json: { ok: true, data: [family] } }));
+  await page.route("**/api/webb/catalog", (route) => route.fulfill({ json: { ok: true, data: [
+    { ...data[0], offer: { ...data[0].offer, id: "secondary", payPrice: 990, isPrimary: false } }, ...data,
+  ] } }));
+  await page.route("**/api/webb/orders", (route) => route.fulfill({ json: { ok: true, data: [{
+    status: "PAID", purchases: [{ examSetId: "set-D", revocation: null }],
+  }] } }));
+  await page.goto("/webb/products");
+  await page.getByRole("button", { name: /NETSAT.*1 วิชา/ }).press("Enter");
+  const closedSet = page.getByRole("button", { name: "ชุด C", exact: true });
+  await expect(closedSet).toBeDisabled();
+  await expect(closedSet).toHaveCSS("background-color", "rgb(245, 245, 245)");
+  await expect(page.getByRole("button", { name: "ชุด D (มีสิทธิ์สอบแล้ว)" })).toBeDisabled();
+  const setA = page.getByRole("button", { name: "ชุด A", exact: true });
+  await expect(setA).toBeEnabled();
+  await expect(setA).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await setA.click();
+  await expect(setA).toHaveCSS("background-color", "rgb(0, 0, 0)");
+  await page.getByRole("button", { name: "ชุด B", exact: true }).click();
+  await expect(page.locator(".wb-pick-lead")).toContainText("เลือกแล้ว 2 ชุด");
+  await page.getByRole("button", { name: /ถัดไป/ }).click();
+  await expect(page.locator(".wb-review-total")).toHaveText(/ยอดชำระทั้งหมด \(2 ชุด\)260 บาท/);
 });
 
 test("home hero keeps both actions visible before login, after login and after logout", async ({ page, baseURL }) => {

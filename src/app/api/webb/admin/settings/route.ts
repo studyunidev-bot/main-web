@@ -1,9 +1,11 @@
 import { z } from "zod";
+import sharp from "sharp";
 import { authorizeWebbAdmin } from "@/server/webb/permissions";
 import { hasWebbSameOrigin } from "@/server/webb/request-security";
 import { webbPrisma } from "@/server/webb/prisma";
 import { webbHomeSettingsSchema as homePageSettingsSchema } from "@/components/webb/webb-home-settings-contract";
 import { webbBrandingSettingsSchema, webbSocialSettingsSchema } from "@/components/webb/webb-social-settings-contract";
+import { WEBB_HOME_IMAGE_KEYS } from "@/server/webb/public-images";
 
 const mutation = z.discriminatedUnion("key", [
   z.object({ key: z.literal("sales"), value: z.object({ openSales: z.boolean() }).strict() }).strict(),
@@ -11,6 +13,26 @@ const mutation = z.discriminatedUnion("key", [
   z.object({ key: z.literal("branding"), value: webbBrandingSettingsSchema }).strict(),
   z.object({ key: z.literal("homePage"), value: homePageSettingsSchema }).strict(),
 ]);
+
+async function findUnreadableImage(settings: z.infer<typeof mutation>) {
+  const images = settings.key === "homePage"
+    ? [...WEBB_HOME_IMAGE_KEYS.map((key) => ({ field: key, source: settings.value[key] })),
+      ...settings.value.benefits.map((benefit, index) => ({ field: `benefits.${index}.image`, source: benefit.image }))]
+    : settings.key === "branding" ? [{ field: "logo", source: settings.value.logo }] : [];
+
+  const prefix = "data:image/webp;base64,";
+  for (const { field, source } of images) {
+    if (!source.startsWith(prefix)) continue;
+    try {
+      const image = sharp(Buffer.from(source.slice(prefix.length), "base64"), { failOn: "warning" });
+      if ((await image.metadata()).format !== "webp") return field;
+      await image.stats();
+    } catch {
+      return field;
+    }
+  }
+  return null;
+}
 
 export async function GET() {
   const access = await authorizeWebbAdmin("settings.read");
@@ -30,6 +52,8 @@ export async function PATCH(request: Request) {
   if (!access.ok) return Response.json({ ok: false, error: access.error }, { status: access.status });
   const parsed = mutation.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return Response.json({ ok: false, error: "Invalid settings payload", details: parsed.error.flatten() }, { status: 400 });
+  const invalidImageField = await findUnreadableImage(parsed.data);
+  if (invalidImageField) return Response.json({ ok: false, error: "เปิดไฟล์รูปภาพ WebP ไม่สำเร็จ กรุณาเลือกรูปใหม่", field: invalidImageField }, { status: 400 });
   try {
     const data = await webbPrisma.$transaction(async (tx) => {
       const saved = await tx.webbSystemSetting.upsert({

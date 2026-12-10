@@ -1,3 +1,4 @@
+import { expectedWebbE2eDatabaseName } from "./support/database-target";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { parse } from "dotenv";
 import { readFileSync } from "node:fs";
@@ -22,7 +23,7 @@ async function withReportingDatabase<T>(read: (db: Client) => Promise<T>) {
   const env = parse(readFileSync(".env.e2e.local"));
   const target = new URL(env.DATABASE_URL);
   expect(target.hostname).toMatch(/^(localhost|127\.0\.0\.1)$/);
-  expect(target.pathname).toBe("/studyunith_webb_closeout_20261104");
+  expect(target.pathname).toBe(`/${expectedWebbE2eDatabaseName()}`);
   const db = new Client({ connectionString: env.DATABASE_URL });
   await db.connect();
   try {
@@ -32,6 +33,67 @@ async function withReportingDatabase<T>(read: (db: Client) => Promise<T>) {
     await db.end();
   }
 }
+
+test("Dashboard date text stays clear of the reset button on desktop and mobile", async ({ page, baseURL }) => {
+  await signIn(page.request, baseURL!);
+  await page.clock.setFixedTime(new Date("2026-12-22T05:00:00Z"));
+  await page.goto("/webb/admin/dashboard");
+  const endDate = page.getByRole("textbox", { name: "สิ้นสุด", exact: true });
+  const clearEndDate = page.getByRole("button", { name: "ล้างสิ้นสุด", exact: true });
+  await expect(endDate).toHaveValue("22 ธ.ค. 2026");
+  await page.evaluate(() => document.fonts.ready);
+
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const geometry = await endDate.evaluate((input: HTMLInputElement) => {
+      const rect = input.getBoundingClientRect();
+      const style = getComputedStyle(input);
+      const context = document.createElement("canvas").getContext("2d")!;
+      context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      const textLeft = rect.left + parseFloat(style.borderLeftWidth) + parseFloat(style.paddingLeft);
+      const textRight = textLeft + context.measureText(input.value).width;
+      const inputContentRight = rect.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight);
+      const clear = input.parentElement!.querySelector(".wb-flatpickr-clear")!.getBoundingClientRect();
+      const calendar = input.parentElement!.querySelector(".wb-flatpickr-icon")!.getBoundingClientRect();
+      return { textRight, inputContentRight, clearLeft: clear.left, clearRight: clear.right, calendarLeft: calendar.left };
+    });
+    expect(geometry.textRight, `date text at ${width}px`).toBeLessThanOrEqual(geometry.clearLeft);
+    expect(geometry.textRight, `unclipped text at ${width}px`).toBeLessThanOrEqual(geometry.inputContentRight);
+    expect(geometry.clearRight, `separate controls at ${width}px`).toBeLessThan(geometry.calendarLeft);
+  }
+
+  const report = (to: string | null) => page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/webb/admin/dashboard"
+      && url.searchParams.get("from") === "2026-12-01"
+      && url.searchParams.get("to") === to;
+  });
+  const cleared = report(null);
+  await clearEndDate.click();
+  expect((await cleared).ok()).toBeTruthy();
+  await expect(endDate).toHaveValue("");
+
+  const selected = report("2026-12-22");
+  await endDate.click();
+  await page.locator('.wb-flatpickr-calendar.open [aria-label="22 ธันวาคม 2026"]').click();
+  expect((await selected).ok()).toBeTruthy();
+  await expect(endDate).toHaveValue("22 ธ.ค. 2026");
+
+  const comparisonStart = page.getByRole("textbox", { name: "เริ่มต้นเปรียบเทียบ", exact: true });
+  const comparisonEnd = page.getByRole("textbox", { name: "สิ้นสุดเปรียบเทียบ", exact: true });
+  await comparisonStart.click();
+  await page.locator('.wb-flatpickr-calendar.open [aria-label="20 ธันวาคม 2026"]').click();
+  const compared = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/webb/admin/dashboard"
+      && url.searchParams.get("compareFrom") === "2026-12-20"
+      && url.searchParams.get("compareTo") === "2026-12-21";
+  });
+  await comparisonEnd.click();
+  await page.locator('.wb-flatpickr-calendar.open [aria-label="21 ธันวาคม 2026"]').click();
+  expect((await compared).ok()).toBeTruthy();
+  await expect(comparisonEnd).toHaveValue("21 ธ.ค. 2026");
+});
 
 test("Dashboard and Results count current submissions and Dashboard counts the live retry queue", async ({ request, baseURL }) => {
   await signIn(request, baseURL!);

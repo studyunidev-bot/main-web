@@ -2,6 +2,7 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { assertReadableWebbPdf, InvalidWebbPdfError } from "./pdf-validation";
 
 export const MAX_SOLUTION_PDF_BYTES = 50 * 1024 * 1024;
 
@@ -23,7 +24,7 @@ export async function storeSolutionPdf(file: File) {
     throw new Error("PDF file is invalid or exceeds 50 MiB");
   }
   const bytes = new Uint8Array(await file.arrayBuffer());
-  if (new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-") throw new Error("Uploaded file is not a valid PDF");
+  await assertReadableWebbPdf(bytes);
   const sha256 = digest(bytes);
   const { root, path } = storagePath(sha256);
   await mkdir(root, { recursive: true, mode: 0o700 });
@@ -47,6 +48,22 @@ export async function readSolutionPdf(sha256: string) {
   }
   if (digest(bytes) !== sha256 || new TextDecoder().decode(bytes.subarray(0, 5)) !== "%PDF-" || bytes.length > MAX_SOLUTION_PDF_BYTES) return null;
   return new Blob([new Uint8Array(bytes)], { type: "application/pdf" });
+}
+
+export async function isValidSolutionPdfReference(content: Record<string, unknown>): Promise<boolean> {
+  const { pdfSha256, pdfObjectId } = content;
+  if (pdfSha256 === undefined && pdfObjectId === undefined) return true;
+  if (typeof pdfSha256 !== "string" || !/^[a-f0-9]{64}$/.test(pdfSha256) || pdfObjectId !== pdfSha256) return false;
+
+  const file = await readSolutionPdf(pdfSha256);
+  if (!file) return false;
+  try {
+    await assertReadableWebbPdf(new Uint8Array(await file.arrayBuffer()));
+    return true;
+  } catch (error) {
+    if (error instanceof InvalidWebbPdfError) return false;
+    throw error;
+  }
 }
 
 export async function hasStoredSolutionPdf(sha256: string) {

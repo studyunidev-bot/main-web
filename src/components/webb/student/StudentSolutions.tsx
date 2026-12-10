@@ -24,8 +24,10 @@ const WEBB_SOLUTION_UPDATED_AT = new Intl.DateTimeFormat("th-TH", {
 
 export default function StudentSolutions({
   onAction,
+  enrollmentGroup,
 }: {
   onAction: (message: string) => void;
+  enrollmentGroup?: string;
 }) {
   const [selectedSolution, setSelectedSolution] = useState<{
     id: string;
@@ -51,7 +53,7 @@ export default function StudentSolutions({
   } | null>(null);
   const liveMode = isLiveWebbApi();
   const {
-    eligiblePurchases,
+    eligiblePurchases: allEligiblePurchases,
     managedSolutions,
     solutionsPublished,
     loading,
@@ -59,6 +61,9 @@ export default function StudentSolutions({
     reload,
   } = useStudentSolutions();
 
+  const eligiblePurchases = enrollmentGroup
+    ? allEligiblePurchases.filter((purchase) => purchase.enrollmentGroup === enrollmentGroup)
+    : allEligiblePurchases;
   const selectedSolutionAvailable = !liveMode || (selectedSolution && eligiblePurchases.some((purchase) =>
     purchase.purchaseId === selectedSolution.purchaseId) && managedSolutions.some((solution) =>
     solution.id === selectedSolution.id && solution.purchaseId === selectedSolution.purchaseId && solution.videoUrl));

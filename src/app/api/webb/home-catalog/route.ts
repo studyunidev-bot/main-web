@@ -3,9 +3,9 @@ import { webbPrisma } from "@/server/webb/prisma";
 import { readWebbCatalog } from "@/server/webb/catalog-service";
 import { readDisabledExamPartIds, readOfferPartScope } from "@/server/webb/exam-part-availability";
 import { resolveOfferPartIds } from "@/server/webb/exam-set-binding-parts";
-import { resolveExamSetDurationMinutes } from "@/server/webb/exam-duration-contract";
 import { PUBLIC_WEBB_FAMILY_VISIBILITY, publicWebbTutorProfile, toWebbPublicImageUrl } from "@/server/webb/public-images";
-import { examFamilyDisplaySettingKey, parseTgatDurationMinutes, TGAT_DISPLAY_SETTING_KEY } from "@/server/webb/tgat-exam-settings";
+import { ALEVEL_DURATION_SETTING_KEY, displayQuestionCountInput, examFamilyDisplaySettingKey, paidDurationSettingKey, readPaidDurationSettings, resolvePaidDurationMinutes, subjectDisplayQuestionCountKey } from "@/server/webb/tgat-exam-settings";
+import { readSubjectGroupRoots } from "@/server/webb/subject-group-root";
 
 export const runtime = "nodejs";
 
@@ -58,6 +58,8 @@ export async function GET(request: Request) {
       },
     });
 
+    const groupRoots = await readSubjectGroupRoots(webbPrisma, families.filter((family) => family.code.toUpperCase() === "TPAT")
+      .flatMap((family) => family.subjects.flatMap((subject) => subject.subjectGroupId ? [subject.subjectGroupId] : [])));
     const sets = families.flatMap((family) => family.code.toUpperCase() === "TGAT"
       ? family.directExamSets
       : family.subjects.flatMap((subject) => subject.examSets));
@@ -73,12 +75,16 @@ export async function GET(request: Request) {
       : await webbPrisma.webbSystemSetting.findMany({
           where: { settingKey: { in: tutorKeys } }, select: { settingKey: true, value: true },
         });
+    const subjectCountKeys = new Map(families.flatMap((family) => ["TPAT", "NETSAT"].includes(family.code.toUpperCase())
+      ? family.subjects.map(({ id }) => [id, subjectDisplayQuestionCountKey(id)] as const) : []));
     const displaySettings = await webbPrisma.webbSystemSetting.findMany({
-      where: { settingKey: { in: families.map(examFamilyDisplaySettingKey) } },
+      where: { settingKey: { in: [...families.map(examFamilyDisplaySettingKey), ...subjectCountKeys.values()] } },
       select: { settingKey: true, value: true },
     });
     const displays = new Map(displaySettings.map((setting) => [setting.settingKey, setting.value]));
-    const tgatDuration = parseTgatDurationMinutes(displays.get(TGAT_DISPLAY_SETTING_KEY));
+    const durationSettings = await readPaidDurationSettings(webbPrisma, families.flatMap((family) => [
+      { family }, ...family.subjects.map((subject) => ({ subject: { ...subject, family } })),
+    ]));
     const tutorsByPart = new Map(settings.map((setting) => [setting.settingKey.slice("exam-part-tutor:v1:".length), setting.value]));
     const catalog = await readWebbCatalog(webbPrisma, disabledParts);
     const saleableSetIds = new Set(catalog.data.filter((entry) => entry.readiness.purchasable).map((entry) => entry.examSet.id));
@@ -92,11 +98,12 @@ export async function GET(request: Request) {
 
     return Response.json({ ok: true, data: families.map((family) => {
       const familySets = (family.code.toUpperCase() === "TGAT"
-        ? family.directExamSets.map((set) => ({ ...set, subjectName: null, subjectGroupName: null }))
+        ? family.directExamSets.map((set) => ({ ...set, subjectName: null, subjectGroupName: null, subjectGroupId: null }))
         : family.subjects.flatMap((subject) => subject.examSets.map((set) => ({
           ...set,
           subjectName: subject.name,
           subjectGroupName: subject.subjectGroup?.name ?? null,
+          subjectGroupId: subject.subjectGroupId,
         })))).map((set) => ({
           ...set,
           offers: set.offers.filter(({ offer }) => !readOfferPartScope(offer.requiredParts, set.parts, disabledParts).allDisabled),
@@ -111,16 +118,27 @@ export async function GET(request: Request) {
         homeCoverImage: tutorNamesOnly ? "" : imageUrls
           ? toWebbPublicImageUrl(family.homeCoverImage ?? "", "family", family.id) : family.homeCoverImage ?? "",
         position: family.position,
+        ...(paidDurationSettingKey({ family }) === ALEVEL_DURATION_SETTING_KEY ? {
+          durationMinutes: resolvePaidDurationMinutes({ family, durationMinutes: null }, durationSettings),
+        } : {}),
         purchaseDisplay: (() => {
           const value = displays.get(examFamilyDisplaySettingKey(family));
           if (!value || typeof value !== "object" || Array.isArray(value)) return null;
           const display = value as Record<string, unknown>;
-          return Number.isInteger(display.durationMinutes) && Number(display.durationMinutes) > 0 && Number.isInteger(display.questionCount) && Number(display.questionCount) > 0
-            ? { durationMinutes: display.durationMinutes, questionCount: display.questionCount } : null;
+          return Number.isInteger(display.questionCount) && Number(display.questionCount) > 0
+            ? { durationMinutes: Number.isInteger(display.durationMinutes) && Number(display.durationMinutes) > 0 ? Number(display.durationMinutes) : null,
+              questionCount: Number(display.questionCount) } : null;
         })(),
-        subjects: family.subjects.map((subject) => ({
-          id: subject.id, code: subject.code, name: subject.name, group: subject.subjectGroup,
-        })),
+        subjects: family.subjects.map((subject) => {
+          const group = subject.subjectGroup;
+          const rootSubjectId = group && groupRoots.get(group.id);
+          const scope = { subject: { ...subject, family }, durationMinutes: null };
+          const questionCountKey = subjectCountKeys.get(subject.id);
+          return { id: subject.id, code: subject.code, name: subject.name,
+            ...(family.code.toUpperCase() !== "TGAT" && paidDurationSettingKey(scope) ? { durationMinutes: resolvePaidDurationMinutes(scope, durationSettings) } : {}),
+            ...(questionCountKey ? { questionCount: displayQuestionCountInput.safeParse(displays.get(questionCountKey)).data ?? null } : {}),
+            group: rootSubjectId ? { ...group!, rootSubjectId } : group };
+        }),
         saleOpenSetCount: familySets.filter((set) => set.offers.some(({ offer }) => offer.product.isOnSale && offer.status === "ACTIVE")).length,
         saleAvailable: familySets.some((set) => saleableSetIds.has(set.id)),
         sets: familySets.map((set) => ({
@@ -133,7 +151,8 @@ export async function GET(request: Request) {
           subjectGroupName: set.subjectGroupName,
           saleOpen: set.offers.some(({ offer }) => offer.product.isOnSale && offer.status === "ACTIVE"),
           saleAvailable: saleableSetIds.has(set.id),
-          durationMinutes: resolveExamSetDurationMinutes({ family, durationMinutes: set.durationMinutes }, tgatDuration),
+          durationMinutes: resolvePaidDurationMinutes({ family, durationMinutes: set.durationMinutes,
+            subject: set.subjectId ? { id: set.subjectId, subjectGroupId: set.subjectGroupId, family } : null }, durationSettings),
           price: priceBySet.get(set.id) ?? null,
           packages: set.offers.map(({ offer }) => ({
             id: offer.id,

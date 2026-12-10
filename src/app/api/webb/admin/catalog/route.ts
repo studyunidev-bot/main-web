@@ -11,7 +11,7 @@ import { z } from "zod";
 import { projectAdminPartSummary } from "@/server/webb/admin-part-summary";
 import { resolveSetOfferPayPrice, selectPrimarySetOffer } from "@/server/webb/primary-set-offer";
 import { readDisabledExamPartIds, readOfferPartScope } from "@/server/webb/exam-part-availability";
-import { examFamilyRelations, parseTgatDurationMinutes, projectAdminExamSetTiming, TGAT_DISPLAY_SETTING_KEY } from "@/server/webb/tgat-exam-settings";
+import { ALEVEL_DURATION_SETTING_KEY, examFamilyRelations, projectAdminExamSetTiming, SUBJECT_DURATION_SETTING_PREFIX, TGAT_DISPLAY_SETTING_KEY } from "@/server/webb/tgat-exam-settings";
 
 const catalogQuerySchema = z.object({
   productId: z.string().trim().min(1).max(128).optional(),
@@ -135,6 +135,8 @@ async function readCatalog(filters: CatalogFilters = {}) {
         { settingKey: { startsWith: "exam-part-draft-pdf:" } },
         { settingKey: { startsWith: EXAM_SET_TIME_WARNING_SETTING_PREFIX } },
         { settingKey: TGAT_DISPLAY_SETTING_KEY },
+        { settingKey: ALEVEL_DURATION_SETTING_KEY },
+        { settingKey: { startsWith: SUBJECT_DURATION_SETTING_PREFIX } },
       ] },
       select: { settingKey: true, value: true },
     }),
@@ -144,8 +146,7 @@ async function readCatalog(filters: CatalogFilters = {}) {
   const systemSettingsMap = new Map(
     systemSettings.map((item) => [item.settingKey, item.value as Record<string, unknown>]),
   );
-  const tgatDuration = parseTgatDurationMinutes(systemSettingsMap.get(TGAT_DISPLAY_SETTING_KEY));
-  const setTimings = new Map(persistedSets.map((set) => [set.id, projectAdminExamSetTiming(set, tgatDuration)]));
+  const setTimings = new Map(persistedSets.map((set) => [set.id, projectAdminExamSetTiming(set, systemSettingsMap)]));
   const summarizePart = (set: { id: string; versions: Parameters<typeof projectAdminPartSummary>[0] }, part: { id: string; code: string }) => {
     const summary = projectAdminPartSummary(set.versions, part);
     const draft = validateAdminExamPartSettings(systemSettingsMap.get(adminExamPartDraftKey(set.id, part.id)));
@@ -301,7 +302,7 @@ async function readCatalog(filters: CatalogFilters = {}) {
           familyId: binding.examSet.familyId,
           subjectId: binding.examSet.subjectId,
           position: binding.examSet.position,
-          durationMinutes: binding.examSet.durationMinutes,
+          durationMinutes: setTimings.get(binding.examSet.id)?.durationMinutes ?? binding.examSet.durationMinutes,
           ...setTimings.get(binding.examSet.id),
           warningMinutes: resolveExamTimeWarningMinutes(systemSettingsMap.get(examSetTimeWarningSettingKey(binding.examSet.id))),
           hasReferences: ((binding.examSet._count.parts + binding.examSet._count.versions + binding.examSet._count.purchases + binding.examSet._count.orderItems) > 0),
@@ -344,7 +345,7 @@ async function readCatalog(filters: CatalogFilters = {}) {
         familyId: examSet.familyId,
         subjectId: examSet.subjectId,
         position: examSet.position,
-        ...projectAdminExamSetTiming(examSet, tgatDuration),
+        ...projectAdminExamSetTiming(examSet, systemSettingsMap),
         warningMinutes: resolveExamTimeWarningMinutes(systemSettingsMap.get(examSetTimeWarningSettingKey(examSet.id))),
         hasReferences: ((examSet._count.parts + examSet._count.versions + examSet._count.purchases + examSet._count.orderItems) > 0),
         referenceCounts: examSet._count,

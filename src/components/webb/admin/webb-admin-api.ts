@@ -168,7 +168,8 @@ export type AdminTaxonomyNode = {
   id: string; code: string; name: string; description: string | null; position: number;
   visibility: "DRAFT" | "COMING_SOON" | "AVAILABLE" | "HIDDEN" | "RETIRED";
   homeSubtitle?: string | null; homeCoverImage?: string | null;
-  familyId?: string; subjectGroupId?: string | null;
+  familyId?: string; subjectGroupId?: string | null; rootSubjectId?: string;
+  _count?: { examSets: number };
   groups?: AdminTaxonomyNode[]; subjects?: AdminTaxonomyNode[];
 };
 
@@ -177,11 +178,29 @@ export async function fetchAdminTaxonomyApi(familyId?: string) {
   return webbAdminRequest<{ ok: true; data: AdminTaxonomyNode[] }>(`/api/webb/admin/taxonomy${query}`);
 }
 
-export async function renameAdminSubjectApi(id: string, name: string) {
+export async function updateAdminSubjectDetailsApi(id: string, data: { code?: string; name?: string; durationMinutes?: number; questionCount?: number }) {
   return webbAdminRequest<{ ok: true; data: AdminTaxonomyNode }>("/api/webb/admin/taxonomy", {
     method: "PATCH", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ entity: "subjectName", id, data: { name } }),
+    body: JSON.stringify({ entity: "subjectName", id, data }),
   });
+}
+
+export async function setAdminSubjectVisibilityApi(id: string, visibility: "HIDDEN" | "DRAFT") {
+  return webbAdminRequest<{ ok: true; data: AdminTaxonomyNode }>("/api/webb/admin/taxonomy", {
+    method: "PATCH", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ entity: "subjectVisibility", id, data: { visibility } }),
+  });
+}
+
+export async function deleteAdminSubjectApi(familyId: string, subjectId: string) {
+  const query = new URLSearchParams({ familyId, subjectId });
+  return webbAdminRequest<{ ok: true; data: { id: string } }>(`/api/webb/admin/taxonomy?${query}`, { method: "DELETE" });
+}
+
+export type AdminSubjectDuration = { subjectId: string; name: string; durationMinutes: number | null; questionCount: number | null };
+
+export async function fetchAdminSubjectDurationsApi(familyId: string) {
+  return webbAdminRequest<{ data: AdminSubjectDuration[] }>(`/api/webb/admin/exam-duration?${new URLSearchParams({ familyId })}`);
 }
 
 export async function saveAdminFamilyContentApi(input: {
@@ -193,7 +212,8 @@ export async function saveAdminFamilyContentApi(input: {
   visibility: AdminTaxonomyNode["visibility"];
   homeSubtitle: string;
   homeCoverImage: string | null;
-  purchaseDisplay?: { durationMinutes: number; questionCount: number };
+  purchaseDisplay?: { durationMinutes?: number; questionCount: number };
+  alevelDurationMinutes?: number;
 }) {
   return webbAdminRequest<{ ok: true; data: AdminTaxonomyNode }>("/api/webb/admin/taxonomy", {
     method: "PATCH", headers: { "Content-Type": "application/json" },
@@ -202,6 +222,7 @@ export async function saveAdminFamilyContentApi(input: {
       position: input.position, visibility: input.visibility,
       homeSubtitle: input.homeSubtitle, homeCoverImage: input.homeCoverImage,
       ...(input.purchaseDisplay ? { purchaseDisplay: input.purchaseDisplay } : {}),
+      ...(input.alevelDurationMinutes !== undefined ? { alevelDurationMinutes: input.alevelDurationMinutes } : {}),
     } }),
   });
 }

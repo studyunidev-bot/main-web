@@ -47,6 +47,7 @@ export type CatalogSet = {
   };
   durationMinutes?: number | null;
   usesTgatDuration?: boolean;
+  durationSource?: "ALEVEL" | "SUBJECT";
   hasTgatDuration?: boolean;
   warningMinutes?: number | null;
   parts: string[];
@@ -65,7 +66,9 @@ export function getCatalogSetOffer(set: CatalogSet) {
 
 export type CatalogSubject = {
   id: string;
+  code?: string;
   name: string;
+  visibility?: CatalogFamily["visibility"];
   groupName?: string;
   sets: CatalogSet[];
 };

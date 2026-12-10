@@ -429,8 +429,9 @@ export default function WebBFullAnalysisPdfReport({
         {isLiveWebbApi() && livePartSections.map(({ part, groups, isAnalysis }, index) => {
           const questions = Array.isArray(part.questions) ? part.questions : [];
           const isTgat3 = isTgat3ResultPart(part);
-          const tgat3Counts = isTgat3 ? countTgat3ResultQuestions(questions) : null;
-          const unansweredCount = isTgat3 ? 0 : questions.filter((question: any) => formatResultAnswer(question.answer) === undefined).length;
+          const tgat3Counts = isTgat3 ? countTgat3ResultQuestions(questions, !isPreview) : null;
+          const showUnanswered = isPreview && !isTgat3;
+          const unansweredCount = showUnanswered ? questions.filter((question: any) => formatResultAnswer(question.answer) === undefined).length : 0;
           const correctCount = tgat3Counts?.correct ?? questions.filter((question: any) => question.correct).length;
           const wrongCount = tgat3Counts?.wrong ?? Math.max(0, questions.length - correctCount - unansweredCount);
           const partColor = reportParts.find((entry) => entry.id === part.partId)?.color || RESULT_PART_COLORS[0];
@@ -454,17 +455,19 @@ export default function WebBFullAnalysisPdfReport({
                   </div>
                   <div className="wb-subresults-header-score">
                     <div className="wb-subresults-score-num"><strong>{Number(part.score || 0).toFixed(1)}</strong><span>/{part.maxScore || 100}</span></div>
-                    <div className="wb-subresults-meta-desktop">· ถูก {correctCount} · ผิด {wrongCount}{!isTgat3 && ` · ยังไม่ตอบ ${unansweredCount}`} / {questions.length} ข้อ</div>
+                    <div className="wb-subresults-meta-desktop">· ถูก {correctCount} · ผิด {wrongCount}{showUnanswered && ` · ยังไม่ตอบ ${unansweredCount}`} / {questions.length} ข้อ</div>
                   </div>
                 </header>
 
                 {groups.length > 0 && <div className={`wb-subresults-grid is-${groups.length}-skills`}>
                   {groups.map((group: any) => {
                     const groupQuestions = group.questions;
-                    const tgat3GroupCounts = isTgat3 ? countTgat3ResultQuestions(groupQuestions) : null;
+                    const tgat3GroupCounts = isTgat3 ? countTgat3ResultQuestions(groupQuestions, !isPreview) : null;
                     const fullCreditCount = groupQuestions.filter((question: any) => question.correct).length;
                     const groupCorrect = tgat3GroupCounts?.correct ?? fullCreditCount;
-                    const groupWrong = tgat3GroupCounts?.wrong ?? groupQuestions.filter((question: any) => !question.correct && formatResultAnswer(question.answer) !== undefined).length;
+                    const groupWrong = tgat3GroupCounts?.wrong ?? (isPreview
+                      ? groupQuestions.filter((question: any) => !question.correct && formatResultAnswer(question.answer) !== undefined).length
+                      : groupQuestions.length - groupCorrect);
                     const category = weighted ? analysisCategories.find((entry) => entry.id === group.categoryId) : undefined;
                     const groupEarned = category?.earned ?? groupQuestions.reduce((sum: number, question: any) => sum + Number(question.earned || 0), 0);
                     const groupMaximum = category?.maximum ?? groupQuestions.reduce((sum: number, question: any) => sum + Number(question.maximum || 0), 0);

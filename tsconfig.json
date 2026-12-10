@@ -38,7 +38,9 @@
     "src/global.d.ts",
     ".next/dev/types/**/*.ts",
     ".next-webb-runtime/types/**/*.ts",
-    ".next-webb-runtime/dev/types/**/*.ts"
+    ".next-webb-runtime/dev/types/**/*.ts",
+    ".next-webb-tester-verify/types/**/*.ts",
+    ".next-webb-tester-verify/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules",

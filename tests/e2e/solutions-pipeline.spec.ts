@@ -117,7 +117,7 @@ test.describe("Exam Solutions Full Pipeline E2E", () => {
     expect((await csvDownload).suggestedFilename()).toMatch(/^exam_sets_tgat_.*\.csv$/);
 
     // 7. Open Set A to manage its persisted parts and offers
-    await page.goto("http://localhost:3003/webb/admin/exam-catalog/tgat/tgat-a");
+    await page.goto("/webb/admin/exam-catalog/tgat/tgat-a");
     await page.waitForLoadState("networkidle");
 
     // Switch to "ข้อสอบและเฉลย" tab

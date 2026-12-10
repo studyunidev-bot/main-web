@@ -137,7 +137,7 @@ test("TGAT set A overview shows full totals and clearing results filters keeps t
   }));
 
   await page.goto("/webb/admin/exam-catalog/tgat/tgat-a");
-  const nav = page.getByRole("navigation", { name: "เมนูจัดการ TGAT ชุด A" });
+  const nav = page.getByRole("navigation", { name: /^เมนูจัดการ TGAT(?: .+)? ชุด A$/ });
   const card = (title: string) => page.locator("article").filter({ has: page.getByText(title, { exact: true }) });
   await expect(card("การเข้าสอบ").locator("p").nth(1)).toHaveText(String(expected.attempts));
   await expect(card("ผลสอบ")).toContainText(`${counts[0]} ผลปัจจุบัน · ${counts[1]} ผลในประวัติ`);

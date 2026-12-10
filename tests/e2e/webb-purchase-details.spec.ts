@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { Client } from "pg";
 import { config } from "dotenv";
+import { expectedWebbE2eDatabaseName } from "./support/database-target";
 
 config({ path: ".env.e2e.local", quiet: true });
 
@@ -46,22 +47,48 @@ test("TGAT uses the family display settings while only the selected prices are a
   await expect(price).toHaveText(money(setB.offer.payPrice));
 });
 
-test("TGAT Set B keeps its price and remains purchasable with its enabled Parts", async ({ page }) => {
-  test.skip(!process.env.DATABASE_URL, "Requires the local WebB database for read-only comparison");
-  const db = new Client({ connectionString: process.env.DATABASE_URL });
+test("TGAT Set B keeps its price and remains purchasable with its enabled Parts", async ({ page, playwright, baseURL }) => {
+  test.skip(!process.env.WEBB_E2E_DATABASE_NAME, "Requires an isolated local WebB database");
+  const target = new URL(process.env.DATABASE_URL!);
+  const origin = new URL(baseURL!).origin;
+  expect(new URL(origin).hostname).toMatch(/^(localhost|127\.0\.0\.1)$/);
+  expect(target.hostname).toMatch(/^(localhost|127\.0\.0\.1)$/);
+  expect(target.pathname).toBe(`/${expectedWebbE2eDatabaseName()}`);
+  const db = new Client({ connectionString: target.href });
   await db.connect();
+  const admin = await playwright.request.newContext({ baseURL });
+  const endpoint = '/api/webb/admin/exam-sets/tgat-b/parts';
+  let restorePart: string | undefined;
   try {
     await db.query("BEGIN READ ONLY");
-    const { rows } = await db.query<{ partId: string; examSetId: string; offerId: string; price: number; payPrice: number | null }>(`
-      SELECT p.id AS "partId", p."examSetId", o.id AS "offerId", o.price::float AS price, o."payPrice"::float AS "payPrice"
+    const { rows } = await db.query<{ partId: string; examSetId: string; offerId: string; price: number; payPrice: number | null; disabled: boolean }>(`
+      SELECT p.id AS "partId", p."examSetId", o.id AS "offerId", o.price::float AS price, o."payPrice"::float AS "payPrice",
+        s.id IS NOT NULL AS disabled
       FROM webb_exam_parts p
-      JOIN webb_system_settings s ON s."settingKey" = 'exam-part-disabled:v1:' || p.id
+      LEFT JOIN webb_system_settings s ON s."settingKey" = 'exam-part-disabled:v1:' || p.id
       JOIN webb_offer_sets b ON b."examSetId" = p."examSetId"
       JOIN webb_offers o ON o.id = b."offerId"
-      WHERE p."examSetId" = 'tgat-b' AND o.status = 'ACTIVE'
+      WHERE p."examSetId" = 'tgat-b' AND p.title = 'ทดสอบ 02' AND o.status = 'ACTIVE'
         AND b."versionBindingStatus" = 'KNOWN' AND (o."requiredParts" ? p.id OR o."requiredParts" ? p.code)
     `);
-    test.skip(!rows.length, "Requires a disabled TGAT B Part linked to an offer");
+    expect(rows.length, "TGAT B fixture must include a second Part linked to a paid offer").toBeGreaterThan(0);
+    if (!rows[0].disabled) {
+      const csrf = await admin.get('/api/auth/csrf');
+      await admin.post('/api/auth/callback/credentials', { form: {
+        csrfToken: (await csrf.json()).csrfToken,
+        email: process.env.WEBB_E2E_ADMIN_USERNAME || process.env.WEBB_E2E_ADMIN_EMAIL || '',
+        password: process.env.WEBB_E2E_ADMIN_PASSWORD || '', json: 'true',
+      } });
+      expect((await admin.get('/api/webb/admin/session')).status()).toBe(200);
+      const controls = await admin.get(`${endpoint}?deletion=1`);
+      expect(controls.status()).toBe(200);
+      const part = (await controls.json()).data.find(({ partId }: { partId: string }) => partId === rows[0].partId);
+      expect(part?.enabled).toBe(true);
+      const expectedOfferIds = part.dependentOffers.map(({ id }: { id: string }) => id);
+      const disabled = await admin.patch(endpoint, { headers: { origin }, data: { partId: rows[0].partId, enabled: false, expectedOfferIds } });
+      expect(disabled.status()).toBe(200);
+      restorePart = rows[0].partId;
+    }
 
     const [catalogResponse, homeResponse] = await Promise.all([
       page.request.get("/api/webb/catalog"), page.request.get("/api/webb/home-catalog?family=TGAT"),
@@ -98,7 +125,15 @@ test("TGAT Set B keeps its price and remains purchasable with its enabled Parts"
     await expect(review.getByText(/TGAT1 การสื่อสารภาษาอังกฤษ/)).toBeVisible();
     await expect(page.getByText("ทดสอบ 02", { exact: true })).toHaveCount(0);
   } finally {
-    await db.end();
+    try {
+      if (restorePart) {
+        const restored = await admin.patch(endpoint, { headers: { origin }, data: { partId: restorePart, enabled: true, expectedOfferIds: [] } });
+        expect(restored.status()).toBe(200);
+      }
+    } finally {
+      await admin.dispose();
+      await db.end();
+    }
   }
 });
 

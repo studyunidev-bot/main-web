@@ -1,0 +1,192 @@
+name: StudyUnith CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, 'release/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify WebA and WebB
+    concurrency:
+      group: studyunith-ci-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: webb_regression_ci
+          POSTGRES_USER: studyunith_ci
+          POSTGRES_PASSWORD: ephemeral_ci_only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U studyunith_ci -d webb_regression_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://studyunith_ci:ephemeral_ci_only@127.0.0.1:5432/webb_regression_ci
+      NEXTAUTH_URL: http://127.0.0.1:3100
+      NEXTAUTH_SECRET: github-actions-ci-only-not-for-production
+      WEBB_STUDENT_SESSION_SECRET: github-actions-student-ci-only
+      NEXT_TELEMETRY_DISABLED: 1
+      TZ: UTC
+      WEBB_RUN_LOCAL_DB_TESTS: 0
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '22.24.0'
+          cache: npm
+      - name: Install dependencies
+        run: npm ci --include=dev
+      - name: Check TypeScript
+        run: npx --no-install tsc --noEmit --incremental false
+      - name: Test WebA
+        run: node --import tsx --conditions=react-server --test tests/gatpat/*.test.mjs
+      - name: Test WebB
+        run: bash scripts/test-webb.sh
+      - name: Apply PostgreSQL migrations
+        run: |
+          npm run db:migrate
+          npx --no-install prisma migrate status
+      - name: Build production app
+        env:
+          STUDYUNITH_BUILD_STANDALONE: '1'
+        run: npm run build
+      - name: Package and extract VPS release
+        run: |
+          bash scripts/package-studyunith-vps.sh "$GITHUB_SHA" "$RUNNER_TEMP/studyunith-vps"
+          cd "$RUNNER_TEMP/studyunith-vps"
+          archive="studyunith-vps-$GITHUB_SHA.tar.gz"
+          sha256sum --check "$archive.sha256"
+          mkdir "$RUNNER_TEMP/studyunith-runtime"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/studyunith-runtime"
+          test "$(cat "$RUNNER_TEMP/studyunith-runtime/REVISION")" = "$GITHUB_SHA"
+          test ! -e "$RUNNER_TEMP/studyunith-runtime/.local"
+          test ! -e "$RUNNER_TEMP/studyunith-runtime/.data"
+          test ! -e "$RUNNER_TEMP/studyunith-runtime/node_modules/@img/sharp-libvips-linuxmusl-x64"
+          grep -Eq '^[0-9a-f]{64}$' "$RUNNER_TEMP/studyunith-runtime/MIGRATIONS_SHA256"
+          du -h "$archive"
+          du -sh "$RUNNER_TEMP/studyunith-runtime"
+      - name: Smoke test both apps from the VPS release
+        run: |
+          cd "$RUNNER_TEMP/studyunith-runtime"
+          HOSTNAME=127.0.0.1 PORT=3100 node server.js > "$RUNNER_TEMP/studyunith.log" 2>&1 &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true' EXIT
+
+          ready=0
+          for ((attempt = 0; attempt < 30; attempt++)); do
+            if curl --silent --fail --max-time 2 "$NEXTAUTH_URL/api/auth/csrf" > /dev/null; then
+              ready=1
+              break
+            fi
+            if ! kill -0 "$app_pid" 2>/dev/null; then break; fi
+            sleep 1
+          done
+          if [[ "$ready" != 1 ]]; then
+            cat "$RUNNER_TEMP/studyunith.log"
+            exit 1
+          fi
+
+          legacy=$(curl --silent --show-error --max-time 10 --header 'Host: www.studyunith.com' \
+            --output /dev/null --write-out '%{http_code} %header{location}' \
+            "$NEXTAUTH_URL/admin/manage-students?q=check")
+          test "$legacy" = '307 /gatpat/admin/students?q=check'
+
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import { readFile } from 'node:fs/promises';
+          import { createCanvas } from '@napi-rs/canvas';
+          import ExcelJS from 'exceljs';
+          import { getDocument, VerbosityLevel } from 'pdfjs-dist/legacy/build/pdf.mjs';
+          import sharp from 'sharp';
+
+          async function expectResponse(path, status, headers) {
+            const response = await fetch(new URL(path, process.env.NEXTAUTH_URL), {
+              redirect: 'manual',
+              headers,
+              signal: AbortSignal.timeout(10000),
+            });
+            assert.equal(response.status, status, path);
+            console.log(`${path} → ${status}`);
+            return response;
+          }
+
+          for (const host of ['studyunith.com', 'www.studyunith.com']) {
+            const headers = { host };
+            const home = await (await expectResponse('/', 200, headers)).text();
+            assert.match(home, /href="\/gatpat\/student\/search"/);
+            assert.match(home, /href="\/webb"/);
+            await expectResponse('/student/search', 404, headers);
+            await expectResponse('/gatpat/student/search', 200, headers);
+            await expectResponse('/webb', 200, headers);
+          }
+          await expectResponse('/api/gatpat/admin/students', 401);
+          await expectResponse('/webb/products', 200);
+          const catalog = await expectResponse('/api/webb/home-catalog?includeTutors=names', 200);
+          assert.ok(Array.isArray((await catalog.json()).data), 'WebB catalog response');
+          await expectResponse('/api/webb/admin/session', 401);
+          const worker = await expectResponse('/api/webb/pdf-worker', 200);
+          assert.match(worker.headers.get('content-type') ?? '', /javascript/);
+          assert.ok((await worker.text()).length > 10000, 'PDF worker body');
+          const logo = await expectResponse('/images/logo/logo.png', 200);
+          assert.equal((await sharp(Buffer.from(await logo.arrayBuffer())).metadata()).format, 'png');
+          assert.ok(createCanvas(1, 1).getContext('2d'), 'Native PDF canvas');
+
+          const workbook = new ExcelJS.Workbook();
+          workbook.addWorksheet('CI').addRow(['ทดสอบนำเข้า']);
+          const importedWorkbook = new ExcelJS.Workbook();
+          await importedWorkbook.xlsx.load(await workbook.xlsx.writeBuffer());
+          assert.equal(importedWorkbook.getWorksheet('CI').getCell('A1').value, 'ทดสอบนำเข้า');
+
+          const pdf = getDocument({
+            data: Uint8Array.from(await readFile('public/exams/tgat/tgat1-set-04.pdf')),
+            verbosity: VerbosityLevel.ERRORS,
+            stopAtErrors: true,
+            disableFontFace: true,
+            useSystemFonts: false,
+          });
+          try {
+            const document = await pdf.promise;
+            const page = await document.getPage(1);
+            assert.ok((await page.getOperatorList()).fnArray.length > 0, 'First page of sample PDF');
+          } finally {
+            await pdf.destroy();
+          }
+          NODE
+      - name: Upload tested VPS release
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/'))
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: studyunith-vps-${{ github.sha }}
+          path: ${{ runner.temp }}/studyunith-vps/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  staging:
+    name: Staging
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.STUDYUNITH_STAGE_AUTO_DEPLOY == 'true'
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/vps-transfer.yml
+    with:
+      target: staging
+      revision: ${{ github.sha }}
+      run_id: ${{ github.run_id }}

@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
+import { EnrollmentSourceType } from "@prisma/client";
 import { z } from "zod";
 import { gatpatPrisma } from "@/server/gatpat/prisma";
-import { GATPATA_SITE_ID } from "@/server/gatpat/access";
+import { GATPATA_SITE_ID, gatpatApiError } from "@/server/gatpat/access";
 import { getPortalStudentId, portalIsOpen } from "@/server/gatpat/portal-security";
+import { admissionStatuses, lockActiveEnrollment } from "@/server/gatpat/enrollment-eligibility";
 
 export const runtime = "nodejs";
 
@@ -24,21 +26,29 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     return NextResponse.json({ message: "กรุณากรอกข้อมูลให้ครบและถูกต้อง" }, { status: 400 });
   }
   const { id } = await context.params;
-  const enrollment = await gatpatPrisma.enrollment.findFirst({
-    where: { id, studentId, siteId: GATPATA_SITE_ID, deletedAt: null, status: { in: ["REGISTERED", "PAID"] } },
-    select: { id: true },
-  });
-  if (!enrollment) return NextResponse.json({ message: "ไม่พบใบสมัครที่สามารถสละสิทธิ์ได้" }, { status: 404 });
+  const siteId = GATPATA_SITE_ID;
 
   try {
-    await gatpatPrisma.forfeitRequest.create({
-      data: { siteId: GATPATA_SITE_ID, enrollmentId: enrollment.id, ...body },
+    return await gatpatPrisma.$transaction(async (tx) => {
+      const enrollmentId = await lockActiveEnrollment(tx, siteId, { id, studentId });
+      const enrollment = enrollmentId && await tx.enrollment.findFirst({
+        where: {
+          id: enrollmentId, studentId, siteId,
+          student: { siteId, deletedAt: null },
+          status: { in: admissionStatuses },
+          sourceType: { not: EnrollmentSourceType.ONSITE_EXCEL },
+        },
+        select: { id: true },
+      });
+      if (!enrollment) return NextResponse.json({ message: "ไม่พบใบสมัครที่สามารถสละสิทธิ์ได้" }, { status: 404 });
+
+      await tx.forfeitRequest.create({ data: { siteId, enrollmentId: enrollment.id, ...body } });
+      return NextResponse.json({ success: true, message: "ส่งคำขอสละสิทธิ์เรียบร้อยแล้ว" }, { status: 201 });
     });
   } catch (error) {
     if (error && typeof error === "object" && "code" in error && error.code === "P2002") {
       return NextResponse.json({ message: "ใบสมัครนี้มีคำขอสละสิทธิ์แล้ว" }, { status: 409 });
     }
-    throw error;
+    return gatpatApiError(error);
   }
-  return NextResponse.json({ success: true, message: "ส่งคำขอสละสิทธิ์เรียบร้อยแล้ว" }, { status: 201 });
 }

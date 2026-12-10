@@ -1,4 +1,5 @@
 import "server-only";
+import { ZodError } from "zod";
 import { getAppSession } from "@/server/auth-options";
 import { gatpatPrisma } from "@/server/gatpat/prisma";
 
@@ -40,6 +41,9 @@ export async function requireGatpatPrincipal(allowedRoles: readonly string[] = G
 export function gatpatApiError(error: unknown) {
   if (error instanceof GatpatAccessError) {
     return Response.json({ message: error.message }, { status: error.status });
+  }
+  if (error instanceof ZodError) {
+    return Response.json({ message: "ข้อมูลที่ส่งไม่ถูกต้อง" }, { status: 400 });
   }
   console.error("Web A API error", error);
   return Response.json({ message: "เกิดข้อผิดพลาดในระบบ" }, { status: 500 });

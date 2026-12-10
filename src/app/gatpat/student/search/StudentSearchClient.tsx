@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
+import { enrollmentStatusLabel } from "../application-display";
 
 type Application = {
   id: string;
@@ -245,7 +246,7 @@ export default function StudentSearchClient({
                     หมายเลขบัตรประจำตัวประชาชน
                   </p>
                   <p className="font-mono text-lg font-bold text-slate-800 md:text-xl">
-                    {nationalId.trim()}
+                    {result.student.maskedIdentifier}
                   </p>
                 </div>
               </div>
@@ -337,9 +338,7 @@ export default function StudentSearchClient({
                         </div>
                         <div className="flex flex-col items-end gap-3">
                           <span className="rounded-full border border-emerald-100 bg-emerald-50 px-4 py-1.5 text-xs font-bold text-emerald-700">
-                            {application.status === "CANCELLED"
-                              ? "ยกเลิกแล้ว"
-                              : "ยืนยันสิทธิ์สำเร็จ"}
+                            {enrollmentStatusLabel[application.status] ?? application.status}
                           </span>
                           <span className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#1e1b4b] px-6 py-2.5 font-bold text-white shadow-md transition-all group-hover:scale-[1.03] group-hover:bg-[#2e2a78] md:w-auto">
                             รายละเอียด <span aria-hidden="true">→</span>
@@ -353,7 +352,7 @@ export default function StudentSearchClient({
               {result.applications.length > 0 && (
                 <div className="mt-6 text-center">
                   <Link
-                    href={`/gatpat/student/applications?id=${encodeURIComponent(nationalId.trim())}`}
+                    href="/gatpat/student/applications"
                     className="inline-flex items-center justify-center rounded-xl border border-[#1e1b4b]/15 px-5 py-3 text-sm font-bold text-[#1e1b4b] transition-colors hover:bg-[#1e1b4b]/5"
                   >
                     เปิดหน้ารายการการสมัครทั้งหมด

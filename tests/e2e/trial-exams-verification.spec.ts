@@ -2,6 +2,7 @@ import { expectedWebbE2eDatabaseName } from "./support/database-target";
 import { test, expect } from "@playwright/test";
 import * as dotenv from "dotenv";
 import * as path from "path";
+import { getTrialDisplayTitle } from "../../src/components/webb/trial-display-title";
 
 dotenv.config({ path: path.resolve(process.cwd(), ".env.e2e.local") });
 dotenv.config({ path: path.resolve(process.cwd(), ".env.local") });
@@ -12,6 +13,11 @@ test.describe("Trial Exams Verification E2E", () => {
   const adminPassword = process.env.WEBB_E2E_ADMIN_PASSWORD || "0joI1L8tlre_z9cP6X7DdFgcZpEzb7O7";
 
   test("1. Admin can manage and preview trial exams at /webb/admin/trial-exams", async ({ playwright, page }) => {
+    const catalog = await page.request.get(`${baseURL}/api/webb/exam/trial/catalog`);
+    expect(catalog.ok()).toBeTruthy();
+    const offering = (await catalog.json()).data.find((row: { set: string; examPdfUrl: string }) => row.set === "ชุดทดลอง 2" && row.examPdfUrl);
+    expect(offering, "A published trial PDF fixture is required").toBeTruthy();
+    const trialName = getTrialDisplayTitle(offering.title, offering.set);
     // 1. Authenticate Admin via NextAuth credentials API
     const adminContext = await playwright.request.newContext({ baseURL });
     const csrfRes = await adminContext.get("/api/auth/csrf");
@@ -36,14 +42,14 @@ test.describe("Trial Exams Verification E2E", () => {
     await expect(page).toHaveTitle(/ชุดทดลอง/);
 
     // Select an authored PDF set before opening the exam-room Preview.
-    await page.getByRole("row", { name: /ชุดทดลอง 2/ }).getByRole("button", { name: /แก้ไข/ }).click();
+    await page.getByRole("row").getByRole("button", { name: `แก้ไข ${trialName}`, exact: true }).click();
     await expect(page.getByRole("button", { name: "บันทึกทั้งหมด", exact: true })).toBeEnabled();
     await expect(page.getByRole("button", { name: "บันทึกการตั้งค่า", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "บันทึกเฉลย", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "บันทึก PDF", exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "บันทึกชื่อ", exact: true })).toHaveCount(0);
     const nameField = page.getByRole("textbox", { name: "ชื่อชุดทดลอง", exact: true });
-    await expect(nameField).toHaveValue("ชุดทดลอง 2");
+    await expect(nameField).toHaveValue(trialName);
     await expect(page.getByRole("button", { name: "← กลับรายการ" })).toHaveCount(0);
     await expect(page.getByText(/^ชุดทดลอง\s*·\s*Revision/)).toHaveCount(0);
     await expect(page.getByText("ทดลองฟรี", { exact: true })).toHaveCount(0);
@@ -142,6 +148,7 @@ test.describe("Trial Exams Verification E2E", () => {
     expect(catalog.ok()).toBeTruthy();
     const offering = (await catalog.json()).data.find((row: { set: string }) => row.set === "ชุดทดลอง 2");
     expect(offering).toBeTruthy();
+    const currentName = getTrialDisplayTitle(offering.title, offering.set);
     const renameUrl = `${baseURL}/api/webb/admin/trial-exams/${offering.offerId}`;
     const name = `ชุดทดลองแก้ไข ${Date.now()}`;
     const listUrl = `${baseURL}/webb/admin/trial-exams`;
@@ -153,10 +160,10 @@ test.describe("Trial Exams Verification E2E", () => {
       await page.request.post(`${baseURL}/api/auth/callback/credentials`, {
         form: { csrfToken, email: adminEmail, password: adminPassword, json: "true" },
       });
-      await page.goto(listUrl);
-      await page.getByRole("row").filter({ hasText: offering.set }).getByRole("button", { name: /^แก้ไข / }).click();
+      await page.goto(listUrl, { waitUntil: "domcontentloaded" });
+      await page.getByRole("row").getByRole("button", { name: `แก้ไข ${currentName}`, exact: true }).click();
       const nameField = page.getByRole("textbox", { name: "ชื่อชุดทดลอง", exact: true });
-      await expect(nameField).toHaveValue(offering.set);
+      await expect(nameField).toHaveValue(currentName);
       let contentWrites = 0;
       page.on("request", (request) => {
         if (request.method() === "POST" && request.url().endsWith(`/exam-sets/${offering.setId}/content-save`)) contentWrites += 1;
@@ -176,7 +183,7 @@ test.describe("Trial Exams Verification E2E", () => {
       renamed = (await saved).ok();
       expect(renamed).toBeTruthy();
       await expect(nameField).toHaveValue(name);
-      await page.reload();
+      await page.reload({ waitUntil: "domcontentloaded" });
       await expect(nameField).toHaveValue(name);
       expect(contentWrites).toBe(0);
       await page.getByRole("link", { name: "จัดการทดลองสอบ", exact: true }).click();
@@ -186,12 +193,12 @@ test.describe("Trial Exams Verification E2E", () => {
       const { data: offerings } = await (await guest.request.get(`${baseURL}/api/webb/exam/trial/catalog`)).json();
       const updated = offerings.find((row: { offerId: string }) => row.offerId === offering.offerId);
       expect(updated).toMatchObject({ title: name, set: offering.set });
-      await guest.goto(`${baseURL}/webb/rules?${params}`);
+      await guest.goto(`${baseURL}/webb/rules?${params}`, { waitUntil: "domcontentloaded" });
       await expect(guest.getByRole("heading", { name: updated.displayTitle || name, exact: true })).toBeVisible();
       const resumed = await guest.request.post(attemptUrl, attemptInput);
       expect(resumed.status()).toBe(200);
       expect((await resumed.json()).data.attempt.id).toBe(attempt.id);
-      await guest.goto(`${baseURL}/webb/exam?${params}`);
+      await guest.goto(`${baseURL}/webb/exam?${params}`, { waitUntil: "domcontentloaded" });
       await expect(guest.locator(".wb-answer-header-person strong")).toHaveText(updated.displayTitle || name);
       await expect(guest.locator(".wb-answer-instruction b")).toHaveText(name);
       await expect(guest.locator(".wb-answer-instruction small")).toContainText("ตัวเลือก");

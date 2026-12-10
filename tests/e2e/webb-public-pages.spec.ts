@@ -19,9 +19,10 @@ test("purchase catalog displays the subject hierarchy without offering unavailab
     code === "TPAT2" ? artsName : tpatFamily.subjects.find((subject) => subject.code === code)!.name,
   );
   const artsSubjects = tpatFamily.subjects.filter((subject) => subject.group?.id === artsGroup.id && subject.id !== artsRoot?.id);
-  const tpat = page.locator(".wb-pick-unavailable-card").filter({ hasText: "TPAT" }).first();
-  const alevel = page.locator(".wb-pick-unavailable-card").filter({ hasText: "A-Level" }).first();
-  const netsat = page.locator(".wb-pick-unavailable-card").filter({ hasText: "NETSAT" }).first();
+  const subjectCards = page.locator(".wb-pick-subject-catalog");
+  const tpat = subjectCards.filter({ has: page.getByRole("button", { name: /^TPAT\b/ }) });
+  const alevel = subjectCards.filter({ has: page.getByRole("button", { name: /^A-Level\b/i }) });
+  const netsat = subjectCards.filter({ has: page.getByRole("button", { name: /^NETSAT\b/ }) });
   await expect(tpat.getByRole("button")).toContainText("5 วิชา");
   await tpat.getByRole("button").click();
   await expect(tpat.locator("article > strong")).toHaveText(tpatNames);

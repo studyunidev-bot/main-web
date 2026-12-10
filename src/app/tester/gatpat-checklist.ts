@@ -10,9 +10,10 @@ export const gatpatSections: readonly TesterSection[] = [
         title: "ค้นหา เปิดรายการสมัคร และตรวจสิทธิ์ของเจ้าของ",
         role: "ผู้สมัคร A/B แยก context",
         pages: ["/gatpat", "/gatpat/student/search", "/gatpat/student/search/[identifier]", "/gatpat/student/applications", "/gatpat/student/applications/[id]"],
-        api: ["POST /api/gatpat/portal/search", "GET /api/gatpat/portal/applications/[id]"],
+        api: ["POST /api/gatpat/portal/search", "GET /api/gatpat/portal/search", "GET /api/gatpat/portal/applications/[id]"],
         steps: [
           "ค้นด้วยเลขหรือรหัสทดสอบที่มีหลายใบสมัคร ลองรูปแบบผิด รหัสหาไม่พบและสถานะค้นหาถี่ตามขีดจำกัดของระบบ",
+          "เปิดหน้ารายการสมัครอีกครั้งในเบราว์เซอร์เดิมระหว่างที่ session ยังใช้งานได้ แล้วตรวจว่าระบบแสดงใบสมัครชุดเดิม",
           "ทวนวัน เวลา รอบ สนาม ที่อยู่ สถานะ ข้อมูลการสอบ/คะแนนที่ระบบมีและบาร์โค้ดเทียบกับใบสมัครจริง เปิดจาก context ใหม่และหลัง portal session หมดอายุ 15 นาที",
         ],
         expected: "แสดงเฉพาะใบสมัครของผู้ค้นหาและปกปิดเลขประจำตัวในผลค้นหา ผู้สมัครอีกคนเปิดรายละเอียดแทนไม่ได้ ประวัติเรียงตามปีและรอบ และข้อมูลที่ขาดแสดงสถานะตรงข้อมูลจริง",

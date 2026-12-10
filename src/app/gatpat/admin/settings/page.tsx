@@ -1,7 +1,8 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useSession } from "next-auth/react";
+import ThaiDatePicker from "@/components/Gatpat/ThaiDatePicker";
 
 type Settings = {
   googleDriveLink: string | null;
@@ -17,12 +18,39 @@ type Settings = {
 };
 
 function localBangkok(value: string | null | undefined) {
-  if (!value) return "";
+  if (!value) return null;
   const fields = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Bangkok", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(value));
   return fields.replace(" ", "T");
 }
 
 const empty: Settings = { googleDriveLink: "", facebookLink: "", lineLink: "", studentSearchHeroBannerUrl: "", studentExamHeroBannerUrl: "", isUserPortalOpen: true, isCheckInOpen: true, announcement: "", userPortalOpensAt: null, userPortalClosesAt: null };
+
+function PortalScheduleField({ label, value, disabled, onChange }: {
+  label: string;
+  value: string | null;
+  disabled: boolean;
+  onChange: (value: string | null) => void;
+}) {
+  const [date, time = ""] = (value ?? "").split("T");
+
+  return (
+    <fieldset className="min-w-0 text-sm">
+      <legend>{label}</legend>
+      <div className="mt-2 grid gap-2 xl:grid-cols-[minmax(0,1fr)_auto]">
+        <ThaiDatePicker label={label} value={date} disabled={disabled} onChange={(nextDate) => onChange(nextDate ? `${nextDate}T${time}` : null)} />
+        <input
+          type="time"
+          aria-label={`${label} (ชั่วโมงและนาที)`}
+          value={time}
+          disabled={disabled || !date}
+          required={Boolean(date)}
+          onChange={(event) => onChange(`${date}T${event.target.value}`)}
+          className="min-h-[42px] min-w-0 rounded-lg border border-stroke bg-white px-3 py-2 text-dark disabled:cursor-not-allowed disabled:bg-gray-2 disabled:text-gray-5 dark:border-stroke-dark dark:bg-dark-2 dark:text-white"
+        />
+      </div>
+    </fieldset>
+  );
+}
 
 export default function GatpatSettingsPage() {
   const { data: session } = useSession();
@@ -30,14 +58,26 @@ export default function GatpatSettingsPage() {
   const [settings, setSettings] = useState<Settings>(empty);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const savedSchedule = useRef<Pick<Settings, "userPortalOpensAt" | "userPortalClosesAt">>(empty);
+
+  const applyStoredSettings = useCallback((stored: Settings | null) => {
+    const loaded = {
+      ...empty,
+      ...stored,
+      userPortalOpensAt: localBangkok(stored?.userPortalOpensAt),
+      userPortalClosesAt: localBangkok(stored?.userPortalClosesAt),
+    };
+    savedSchedule.current = loaded;
+    setSettings(loaded);
+  }, []);
 
   useEffect(() => {
     fetch("/api/gatpat/admin/settings", { cache: "no-store" }).then(async (response) => {
       const body = await response.json();
       if (!response.ok) throw new Error(body.message || "โหลดการตั้งค่าไม่สำเร็จ");
-      setSettings({ ...empty, ...body });
+      applyStoredSettings(body);
     }).catch((error) => setNotice(error.message));
-  }, []);
+  }, [applyStoredSettings]);
 
   function update<K extends keyof Settings>(key: K, value: Settings[K]) { setSettings((current) => ({ ...current, [key]: value })); }
 
@@ -48,11 +88,16 @@ export default function GatpatSettingsPage() {
       const response = await fetch("/api/gatpat/admin/settings", { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({
         googleDriveLink: settings.googleDriveLink ?? "", facebookPageLink: settings.facebookLink ?? "", lineOALink: settings.lineLink ?? "",
         isUserPortalOpen: settings.isUserPortalOpen, isCheckInOpen: settings.isCheckInOpen, announcement: settings.announcement,
-        userPortalOpensAt: toIso(settings.userPortalOpensAt), userPortalClosesAt: toIso(settings.userPortalClosesAt),
+        userPortalOpensAt: canChangeSchedule && settings.userPortalOpensAt !== savedSchedule.current.userPortalOpensAt
+          ? toIso(settings.userPortalOpensAt)
+          : undefined,
+        userPortalClosesAt: canChangeSchedule && settings.userPortalClosesAt !== savedSchedule.current.userPortalClosesAt
+          ? toIso(settings.userPortalClosesAt)
+          : undefined,
       }) });
       const body = await response.json();
       if (!response.ok) throw new Error(body.message || "บันทึกไม่สำเร็จ");
-      setSettings({ ...settings, ...body }); setNotice("บันทึกการตั้งค่าแล้ว");
+      applyStoredSettings(body); setNotice("บันทึกการตั้งค่าแล้ว");
     } catch (error) { setNotice(error instanceof Error ? error.message : "บันทึกไม่สำเร็จ"); }
     finally { setBusy(false); }
   }
@@ -77,8 +122,8 @@ export default function GatpatSettingsPage() {
       <section className="grid gap-4 rounded-xl border border-stroke bg-white p-5 shadow-1 dark:border-stroke-dark dark:bg-gray-dark sm:grid-cols-2">
         <label className="flex items-center gap-3"><input type="checkbox" checked={settings.isUserPortalOpen} onChange={(event) => update("isUserPortalOpen", event.target.checked)} />เปิด portal (ปิดเองได้)</label>
         <label className="flex items-center gap-3"><input type="checkbox" checked={settings.isCheckInOpen} onChange={(event) => update("isCheckInOpen", event.target.checked)} />เปิดระบบ check-in</label>
-        <label className="grid gap-2 text-sm">เวลาเริ่มเปิด portal<input disabled={!canChangeSchedule} className="rounded border p-3 disabled:cursor-not-allowed disabled:bg-gray-2 disabled:text-gray-5" type="datetime-local" value={localBangkok(settings.userPortalOpensAt)} onChange={(event) => update("userPortalOpensAt", event.target.value || null)} /></label>
-        <label className="grid gap-2 text-sm">เวลาปิด portal<input disabled={!canChangeSchedule} className="rounded border p-3 disabled:cursor-not-allowed disabled:bg-gray-2 disabled:text-gray-5" type="datetime-local" value={localBangkok(settings.userPortalClosesAt)} onChange={(event) => update("userPortalClosesAt", event.target.value || null)} /></label>
+        <PortalScheduleField label="เวลาเริ่มเปิด portal" value={settings.userPortalOpensAt} disabled={!canChangeSchedule} onChange={(value) => update("userPortalOpensAt", value)} />
+        <PortalScheduleField label="เวลาปิด portal" value={settings.userPortalClosesAt} disabled={!canChangeSchedule} onChange={(value) => update("userPortalClosesAt", value)} />
         <label className="grid gap-2 text-sm sm:col-span-2">ประกาศ<textarea className="rounded border p-3" rows={3} value={settings.announcement ?? ""} onChange={(event) => update("announcement", event.target.value)} /></label>
       </section>
       <section className="grid gap-4 rounded-xl border border-stroke bg-white p-5 shadow-1 dark:border-stroke-dark dark:bg-gray-dark">

@@ -1,10 +1,10 @@
 "use client";
 
-import { setAdminSignedIn } from "@/components/webb/admin/mock-access";
-
 import { getSession, signIn } from "next-auth/react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
+import { LuArrowLeft, LuArrowRight, LuCircleAlert, LuClipboardList, LuEye, LuEyeOff, LuFileText, LuGraduationCap, LuLockKeyhole, LuMail } from "react-icons/lu";
 import { resolvePostSignInDestination } from "@/lib/auth-redirect";
 
 type SigninWithPasswordProps = {
@@ -18,24 +18,9 @@ export default function SigninWithPassword({
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-
-  // =========================
-  // Demo Web A
-  // =========================
-  const webADemoEmail = "demo-web-a@studyunith.local";
-  const webADemoPassword = "1l6uQsNWBgp1oXkAsMXTLbI1";
-
-  // =========================
-  // Demo Web B
-  // =========================
-  const webBDemoEmail = "demo-web-b@studyunith.local";
-  const webBDemoPassword = "WebB-Demo-2570";
-  const adminDemoUsername = "aaa";
-  const adminDemoPassword = "aaa";
-  // WebB no longer accepts local/demo credentials; WebA's existing sign-in remains untouched.
-  const useWebbMockLogin = false;
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -46,34 +31,9 @@ export default function SigninWithPassword({
     setError("");
 
     try {
-      const normalizedEmail = email.trim().toLowerCase();
-      const loginEmail =
-        normalizedEmail === adminDemoUsername
-          ? "aaa@studyunith.local"
-          : normalizedEmail;
-
-      // =========================
-      // Web B Demo
-      // =========================
-      if (
-        useWebbMockLogin &&
-        ((normalizedEmail === webBDemoEmail && password === webBDemoPassword) ||
-          (normalizedEmail === adminDemoUsername && password === adminDemoPassword && callbackUrl.startsWith("/webb/admin/")))
-      ) {
-        setAdminSignedIn(true);
-        const destination = callbackUrl.startsWith("/webb/admin/")
-          ? callbackUrl
-          : "/webb/admin/dashboard";
-        window.location.href = destination;
-        return;
-      }
-
-      // =========================
-      // Web A / NextAuth Login
-      // =========================
       const result = await Promise.race([
         signIn("credentials", {
-          email: loginEmail,
+          email: email.trim().toLowerCase(),
           password,
           redirect: false,
           callbackUrl,
@@ -84,8 +44,8 @@ export default function SigninWithPassword({
         ),
       ]);
 
-      if (!result?.ok) {
-        setError("ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง");
+      if (!result?.ok || result.error) {
+        setError("อีเมลหรือรหัสผ่านไม่ถูกต้อง");
         return;
       }
 
@@ -114,190 +74,109 @@ export default function SigninWithPassword({
     }
   }
 
+  const passwordToggleLabel = showPassword ? "ซ่อนรหัสผ่าน" : "แสดงรหัสผ่าน";
+
   return (
-    <main className="flex min-h-screen items-center justify-center bg-[#f7f8fc] px-4 py-10">
-      <form
-        onSubmit={handleSubmit}
-        className="w-full max-w-md space-y-5 rounded-3xl border border-stroke bg-white p-6 shadow-2 md:p-8"
-      >
-        {/* =========================
-            Header
-        ========================== */}
-        <div>
-          <h1 className="text-2xl font-bold text-dark">เข้าสู่ระบบหลังบ้าน</h1>
+    <main className="flex min-h-svh items-center justify-center bg-[#f3f0f9] bg-[radial-gradient(ellipse_at_top_left,#eae2fa,transparent_55%)] px-4 py-8 sm:px-6 sm:py-12">
+      <div className="grid w-full max-w-[64rem] overflow-hidden rounded-[1.75rem] border border-white bg-white shadow-[0_24px_80px_rgba(43,26,79,0.13)] lg:grid-cols-[0.9fr_1.1fr]">
+        <aside className="relative isolate hidden min-h-[35rem] flex-col justify-end overflow-hidden bg-[#21143f] bg-[radial-gradient(ellipse_at_85%_5%,#7051aa_0%,#342058_43%,#21143f_74%)] p-12 text-white lg:flex">
+          <div aria-hidden="true" className="pointer-events-none absolute -right-28 -top-32 h-[30rem] w-[30rem] rounded-full border border-[#c6a6ff]/20 shadow-[inset_0_0_70px_rgba(216,194,255,0.12)]" />
+          <div aria-hidden="true" className="pointer-events-none absolute -right-8 -top-10 h-[24rem] w-[24rem] rounded-full border border-[#eadbff]/20" />
+          <div className="relative">
+            <h2 className="text-4xl font-medium leading-tight">ระบบจัดการสอบ</h2>
+            <div className="mt-8 space-y-3 border-t border-white/20 pt-6 text-sm text-[#e7dff7]">
+              <p className="flex items-center gap-3"><LuClipboardList aria-hidden="true" className="size-5 text-[#cdb6ff]" /> WebA · ระบบสมัครสอบ</p>
+              <p className="flex items-center gap-3"><LuFileText aria-hidden="true" className="size-5 text-[#cdb6ff]" /> WebB · ระบบข้อสอบ</p>
+            </div>
+          </div>
+        </aside>
 
-          <p className="mt-1 text-sm text-dark-6">
-            เลือกใช้บัญชีสาธิตสำหรับ Web A หรือ Web B
-          </p>
+        <div className="flex min-w-0 items-center justify-center px-6 py-8 sm:px-12 sm:py-12 lg:px-16">
+          <form onSubmit={handleSubmit} className="w-full max-w-sm" aria-labelledby="sign-in-title">
+            <div className="mb-7 flex items-center gap-2.5 sm:mb-9">
+              <span className="grid size-9 place-items-center rounded-xl bg-[#eee6f9] text-[#56368f]">
+                <LuGraduationCap aria-hidden="true" className="size-5" />
+              </span>
+              <span className="text-base font-semibold text-[#251838]">Study Unith</span>
+            </div>
+            <h1 id="sign-in-title" className="text-2xl font-semibold tracking-tight text-[#251838] sm:text-3xl">เข้าสู่ระบบหลังบ้าน</h1>
+
+            <div className="mt-7 space-y-5">
+              <div>
+                <label htmlFor="admin-email" className="text-sm font-medium text-[#382b49]">อีเมล</label>
+                <div className="mt-2 flex items-center rounded-xl border border-[#ded6e8] bg-[#fcfbfe] transition focus-within:border-[#704cb0] focus-within:ring-2 focus-within:ring-[#8b6bbd]/20">
+                  <LuMail aria-hidden="true" className="ml-3.5 size-4 shrink-0 text-[#746485]" />
+                  <input
+                    id="admin-email"
+                    type="email"
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    value={email}
+                    onChange={(event) => {
+                      setEmail(event.target.value);
+                      setError("");
+                    }}
+                    disabled={loading}
+                    required
+                    className="min-w-0 flex-1 rounded-xl bg-transparent px-3 py-3.5 text-base text-[#251838] outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="admin-password" className="text-sm font-medium text-[#382b49]">รหัสผ่าน</label>
+                <div className="mt-2 flex items-center rounded-xl border border-[#ded6e8] bg-[#fcfbfe] transition focus-within:border-[#704cb0] focus-within:ring-2 focus-within:ring-[#8b6bbd]/20">
+                  <LuLockKeyhole aria-hidden="true" className="ml-3.5 size-4 shrink-0 text-[#746485]" />
+                  <input
+                    id="admin-password"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(event) => {
+                      setPassword(event.target.value);
+                      setError("");
+                    }}
+                    disabled={loading}
+                    required
+                    className="min-w-0 flex-1 rounded-xl bg-transparent py-3.5 pl-3 pr-2 text-base text-[#251838] outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                  />
+                  <button
+                    type="button"
+                    aria-controls="admin-password"
+                    aria-label={passwordToggleLabel}
+                    title={passwordToggleLabel}
+                    onClick={() => setShowPassword((visible) => !visible)}
+                    className="mr-1 flex size-11 shrink-0 items-center justify-center rounded-lg text-[#675483] transition hover:bg-[#f0e8fa] hover:text-[#4e3486] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[#704cb0]"
+                  >
+                    {showPassword ? <LuEyeOff aria-hidden="true" className="size-5" /> : <LuEye aria-hidden="true" className="size-5" />}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {error && (
+              <p role="alert" className="mt-4 flex items-start gap-2 rounded-xl border border-[#f1c7cb] bg-[#fff5f5] px-3 py-2.5 text-sm text-[#a12535]">
+                <LuCircleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0" />{error}
+              </p>
+            )}
+
+            <button
+              type="submit"
+              disabled={loading}
+              className="mt-6 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-[#56368f] px-4 py-3 font-medium text-white transition hover:bg-[#462a79] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#704cb0] disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {loading ? "กำลังเข้าสู่ระบบ…" : "เข้าสู่ระบบ"}
+              {!loading && <LuArrowRight aria-hidden="true" className="size-4" />}
+            </button>
+
+            <Link href="/" className="mt-5 inline-flex min-h-11 items-center gap-2 rounded text-sm text-[#614c78] transition hover:text-[#462a79] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#704cb0]">
+              <LuArrowLeft aria-hidden="true" className="size-4" />
+              กลับหน้าแรก
+            </Link>
+          </form>
         </div>
-
-        {/* =========================
-            Demo Web A
-        ========================== */}
-        <section className="rounded-2xl border border-primary/20 bg-primary/5 p-4">
-          <h2 className="font-semibold text-dark">บัญชีสาธิตสำหรับเว็บ A</h2>
-
-          <dl className="mt-4 grid gap-2 text-sm">
-            <div className="flex flex-wrap justify-between gap-2">
-              <dt className="text-dark-6">อีเมล Demo</dt>
-
-              <dd className="break-all font-mono font-semibold text-dark">
-                {webADemoEmail}
-              </dd>
-            </div>
-
-            <div className="flex flex-wrap justify-between gap-2">
-              <dt className="text-dark-6">รหัสผ่าน Demo</dt>
-
-              <dd className="break-all font-mono font-semibold text-dark">
-                {webADemoPassword}
-              </dd>
-            </div>
-          </dl>
-
-          <button
-            type="button"
-            onClick={() => {
-              setEmail(webADemoEmail);
-              setPassword(webADemoPassword);
-              setError("");
-            }}
-            className="mt-4 w-full rounded-xl border border-primary/20 bg-white px-4 py-2.5 text-sm font-semibold text-primary transition hover:bg-primary/5"
-          >
-            ใช้บัญชี Demo เว็บ A
-          </button>
-        </section>
-
-        <section className="rounded-2xl border border-primary/20 bg-primary/5 p-4">
-          <h2 className="font-semibold text-dark">บัญชีแอดมินสาธิต</h2>
-          <dl className="mt-4 grid gap-2 text-sm">
-            <div className="flex justify-between gap-2">
-              <dt className="text-dark-6">ชื่อผู้ใช้</dt>
-              <dd className="font-mono font-semibold text-dark">aaa</dd>
-            </div>
-            <div className="flex justify-between gap-2">
-              <dt className="text-dark-6">รหัสผ่าน</dt>
-              <dd className="font-mono font-semibold text-dark">aaa</dd>
-            </div>
-          </dl>
-          <button
-            type="button"
-            onClick={() => {
-              setEmail(adminDemoUsername);
-              setPassword(adminDemoPassword);
-              setError("");
-            }}
-            className="mt-4 w-full rounded-xl border border-primary/20 bg-white px-4 py-2.5 text-sm font-semibold text-primary transition hover:bg-primary/5"
-          >
-            ใช้บัญชีแอดมินสาธิต
-          </button>
-        </section>
-
-        {/* =========================
-            Demo Web B
-        ========================== */}
-        <section className="rounded-2xl border border-primary/20 bg-primary/5 p-4">
-          <h2 className="font-semibold text-dark">บัญชีสาธิตสำหรับเว็บ B</h2>
-
-          <dl className="mt-4 grid gap-2 text-sm">
-            <div className="flex flex-wrap justify-between gap-2">
-              <dt className="text-dark-6">อีเมล Demo</dt>
-
-              <dd className="break-all font-mono font-semibold text-dark">
-                {webBDemoEmail}
-              </dd>
-            </div>
-
-            <div className="flex flex-wrap justify-between gap-2">
-              <dt className="text-dark-6">รหัสผ่าน Demo</dt>
-
-              <dd className="break-all font-mono font-semibold text-dark">
-                {webBDemoPassword}
-              </dd>
-            </div>
-          </dl>
-
-          <button
-            type="button"
-            onClick={() => {
-              setEmail(webBDemoEmail);
-              setPassword(webBDemoPassword);
-              setError("");
-            }}
-            className="mt-4 w-full rounded-xl border border-primary/20 bg-white px-4 py-2.5 text-sm font-semibold text-primary transition hover:bg-primary/5"
-          >
-            ใช้บัญชี Demo เว็บ B
-          </button>
-        </section>
-
-        {/* =========================
-            Email
-        ========================== */}
-        <label className="grid gap-2 text-sm font-medium text-dark">
-          อีเมลหรือชื่อผู้ใช้
-          <input
-            type="text"
-            autoComplete="username"
-            value={email}
-            onChange={(event) => {
-              setEmail(event.target.value);
-              setError("");
-            }}
-            disabled={loading}
-            required
-            className="rounded-xl border border-stroke p-3 outline-none transition focus:border-primary disabled:cursor-not-allowed disabled:opacity-60"
-          />
-        </label>
-
-        {/* =========================
-            Password
-        ========================== */}
-        <label className="grid gap-2 text-sm font-medium text-dark">
-          รหัสผ่าน
-          <input
-            type="password"
-            autoComplete="current-password"
-            value={password}
-            onChange={(event) => {
-              setPassword(event.target.value);
-              setError("");
-            }}
-            disabled={loading}
-            required
-            className="rounded-xl border border-stroke p-3 outline-none transition focus:border-primary disabled:cursor-not-allowed disabled:opacity-60"
-          />
-        </label>
-
-        {/* =========================
-            Error
-        ========================== */}
-        {error && (
-          <p role="alert" className="rounded-xl bg-red/5 p-3 text-sm text-red">
-            {error}
-          </p>
-        )}
-
-        {/* =========================
-            Submit
-        ========================== */}
-        <button
-          type="submit"
-          disabled={loading}
-          className="w-full rounded-xl bg-primary p-3 font-semibold text-white transition hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
-        >
-          {loading ? "กำลังเข้าสู่ระบบ…" : "เข้าสู่ระบบ"}
-        </button>
-
-        {/* =========================
-            Back
-        ========================== */}
-        <a
-          href="/"
-          className="block text-center text-sm text-dark-6 transition hover:text-primary"
-        >
-          กลับไปหน้าเลือกระบบ
-        </a>
-      </form>
+      </div>
     </main>
   );
 }

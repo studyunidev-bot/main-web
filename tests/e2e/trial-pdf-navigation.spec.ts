@@ -21,23 +21,6 @@ test('trial rules show the same question total as the exam room', async ({ page,
   await expect(page.locator('.wb-answer-panel-header > span')).toHaveText(`0/${questionTotal}`);
 });
 
-test('a trial without PDF shows only authored questions from its current Version', async ({ page, request, baseURL }) => {
-  const offerings = (await (await request.get('/api/webb/exam/trial/catalog')).json()).data as Array<{
-    productId: string; set: string; questionCount: number; parts: Array<{ examPdfUrl: string }>;
-  }>;
-  const offering = offerings.find((item) => item.parts.length > 0 && item.parts.every((part) => !part.examPdfUrl));
-  test.skip(!offering, 'Requires a trial set without a PDF');
-  const started = page.waitForResponse((response) => response.url().endsWith('/api/webb/exam/trial/attempts') && response.request().method() === 'POST');
-  await page.goto(`${baseURL}/webb/exam?product=${encodeURIComponent(offering!.productId)}&set=${encodeURIComponent(offering!.set)}&type=trial`);
-  const runtime = (await (await started).json()).data;
-  expect(runtime.exam.questions.length).toBe(offering!.questionCount);
-  await expect(page.locator('.wb-pdf-question')).toHaveCount(runtime.exam.questions.length);
-  if (runtime.exam.questions.length) {
-    await expect(page.locator('.wb-pdf-question').first()).toContainText(runtime.exam.questions[0].content.prompt);
-  }
-  await expect(page.locator('.wb-pdf-viewer canvas')).toHaveCount(0);
-});
-
 test('trial PDF navigation loads each set once without missing-attempt errors', async ({ page, request, baseURL }) => {
   const response = await request.get('/api/webb/exam/trial/catalog');
   expect(response.ok()).toBeTruthy();

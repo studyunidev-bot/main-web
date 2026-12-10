@@ -2,6 +2,7 @@ import { test, expect } from "@playwright/test";
 import * as dotenv from "dotenv";
 import * as path from "path";
 import { randomUUID } from "node:crypto";
+import { submitPaidExam } from "./support/submit-paid-exam";
 
 dotenv.config({ path: path.resolve(process.cwd(), ".env.e2e.local") });
 dotenv.config({ path: path.resolve(process.cwd(), ".env.local") });
@@ -10,10 +11,7 @@ test.describe("Exam Solutions Full Pipeline E2E", () => {
   const baseURL = process.env.WEBB_E2E_BASE_URL || "http://localhost:3003";
   const adminEmail = process.env.WEBB_E2E_ADMIN_USERNAME || process.env.WEBB_E2E_ADMIN_EMAIL || "webb-closeout-owner@example.invalid";
   const adminPassword = process.env.WEBB_E2E_ADMIN_PASSWORD || "0joI1L8tlre_z9cP6X7DdFgcZpEzb7O7";
-  const studentUsername = process.env.WEBB_E2E_STUDENT_USERNAME || "webb_closeout_student";
-  const studentPassword = process.env.WEBB_E2E_STUDENT_PASSWORD || "90qUPsnU58GaVeAwN3BdHI8zfUN4f_s0";
-
-  test("Step 1 -> 4: Admin checks solutions, student views solutions on /webb/solutions", async ({ playwright, request, page }) => {
+  test("Step 1 -> 4: Admin checks solutions, student views solutions on /webb/solutions", async ({ request, page }) => {
     // 1. Admin login
     const csrfRes = await request.get(`${baseURL}/api/auth/csrf`);
     const { csrfToken } = await csrfRes.json();
@@ -27,24 +25,7 @@ test.describe("Exam Solutions Full Pipeline E2E", () => {
     });
     expect([200, 302]).toContain(adminLoginRes.status());
 
-    // 2. Student login & check entitlements
-    const studentContext = await playwright.request.newContext({ baseURL });
-    const studentLoginRes = await studentContext.post("/api/webb/auth/student/login", {
-      headers: { origin: baseURL },
-      data: { identifier: studentUsername, password: studentPassword },
-    });
-    expect(studentLoginRes.status()).toBe(200);
-
-    const entRes = await studentContext.get("/api/webb/exam/entitlements");
-    expect(entRes.status()).toBe(200);
-    const entitlements = (await entRes.json()).data;
-    const submittedPurchase = entitlements.find(
-      (p: any) => p.attempts?.some((a: any) => a.status === "SUBMITTED" || a.submittedAt) || (p.results && p.results.length > 0)
-    );
-    expect(submittedPurchase).toBeTruthy();
-
-    const examVersionId = submittedPurchase.examVersionId;
-    expect(examVersionId).toBeTruthy();
+    const { examVersionId } = await submitPaidExam(page.request, baseURL);
 
     // 3. Admin checks solutions for this version
     const existingSolRes = await request.get(`/api/webb/admin/solutions?examVersionId=${examVersionId}`);
@@ -52,14 +33,9 @@ test.describe("Exam Solutions Full Pipeline E2E", () => {
     const existingSolutions = (await existingSolRes.json()).data;
     console.log(`Found ${existingSolutions.length} existing admin solutions for version ${examVersionId}`);
 
-    // 4. Student views solutions page in real browser
-    // Set student auth cookie for the page
-    const storageState = await studentContext.storageState();
-    const studentBrowserContext = await page.context();
-    await studentBrowserContext.addCookies(storageState.cookies);
-
     await page.goto(`${baseURL}/webb/solutions`, { waitUntil: "domcontentloaded" });
     await expect(page).toHaveTitle(/เฉลย/);
+    await expect(page.locator(".wb-solution-purchase")).toBeVisible();
 
     // Verify solutions view rendered cleanly without "เฉลยยังไม่พร้อมใช้งาน" error placeholder
     const blockedError = page.locator("text=เฉลยยังไม่พร้อมใช้งาน");
@@ -117,8 +93,7 @@ test.describe("Exam Solutions Full Pipeline E2E", () => {
     expect((await csvDownload).suggestedFilename()).toMatch(/^exam_sets_tgat_.*\.csv$/);
 
     // 7. Open Set A to manage its persisted parts and offers
-    await page.goto("/webb/admin/exam-catalog/tgat/tgat-a");
-    await page.waitForLoadState("networkidle");
+    await page.goto("/webb/admin/exam-catalog/tgat/tgat-a", { waitUntil: "domcontentloaded" });
 
     // Switch to "ข้อสอบและเฉลย" tab
     const contentTabBtn = page.getByRole("button", { name: "ข้อสอบและเฉลย", exact: true });

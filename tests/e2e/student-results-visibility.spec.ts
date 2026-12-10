@@ -364,8 +364,7 @@ test('Published result visibility follows Admin state and survives Student reloa
   const db = new Client({ connectionString: isolatedDatabaseUrl() });
   await db.connect();
   let adminContext: Awaited<ReturnType<typeof playwright.request.newContext>> | undefined;
-  let versionId: string | undefined;
-  let hidden = false;
+  let previousPublication: Array<{ id: string; isPublished: boolean }> = [];
   try {
     const target = await db.query('select current_database() as database, inet_server_port() as port');
     expect(target.rows[0]).toEqual({ database: expectedDatabase, port: 5432 });
@@ -373,15 +372,10 @@ test('Published result visibility follows Admin state and survives Student reloa
 
     const catalog = await request.get(`${baseURL}/api/webb/catalog`);
     expect(catalog.status()).toBe(200);
-    const rows = (await catalog.json()).data;
-    let offer: any;
-    for (const row of rows.filter((item: any) => item.readiness?.purchasable && item.examVersion?.id &&
-      ['tgat-a-package', 'tgat-full-b'].includes(item.product.code))) {
-      const persisted = await db.query('select count(*)::int count, bool_and("isPublished") as all_published from "webb_exam_results" where "examVersionId" = $1 and "manifestHash" = $2 and "versionBindingStatus" = \'KNOWN\'', [row.examVersion.id, row.examVersion.manifestHash]);
-      if (persisted.rows[0].all_published !== false) { offer = row; break; }
-    }
-    expect(offer, 'Expected a purchasable multipart TGAT offer whose result publication state can be restored').toBeTruthy();
-    versionId = offer.examVersion.id;
+    const offer = (await catalog.json()).data.find((item: any) => item.readiness?.purchasable && item.examVersion?.id &&
+      ['tgat-a-package', 'tgat-full-b'].includes(item.product.code));
+    expect(offer, 'Expected a purchasable multipart TGAT offer').toBeTruthy();
+    const versionId = offer.examVersion.id;
 
     const orderResponse = await request.post(`${baseURL}/api/webb/orders`, {
       headers: { origin: baseURL, 'idempotency-key': `results-visibility-${Date.now()}` },
@@ -415,6 +409,10 @@ test('Published result visibility follows Admin state and survives Student reloa
     expect(submitted.status()).toBe(200);
     const resultId = (await submitted.json()).data.id as string;
     expect((await db.query('select "isPublished" from "webb_exam_results" where "id" = $1', [resultId])).rows[0].isPublished).toBe(true);
+    previousPublication = (await db.query<{ id: string; isPublished: boolean }>(
+      'select id, "isPublished" from webb_exam_results where "examVersionId" = $1 and "manifestHash" = $2',
+      [versionId, offer.examVersion.manifestHash],
+    )).rows;
 
     adminContext = await playwright.request.newContext({ baseURL });
     const csrf = await adminContext.get('/api/auth/csrf');
@@ -429,7 +427,6 @@ test('Published result visibility follows Admin state and survives Student reloa
     });
     expect(hide.status()).toBe(200);
     expect((await hide.json()).data.updated).toBeGreaterThan(0);
-    hidden = true;
     expect((await db.query('select "isPublished" from "webb_exam_results" where "id" = $1', [resultId])).rows[0].isPublished).toBe(false);
     const hiddenRead = await request.get(`${baseURL}/api/webb/student/results?result=${encodeURIComponent(resultId)}`);
     expect(hiddenRead.status()).toBe(200);
@@ -440,18 +437,21 @@ test('Published result visibility follows Admin state and survives Student reloa
     });
     expect(publish.status()).toBe(200);
     expect((await publish.json()).data.updated).toBeGreaterThan(0);
-    hidden = false;
     expect((await db.query('select "isPublished" from "webb_exam_results" where "id" = $1', [resultId])).rows[0].isPublished).toBe(true);
     const visibleRead = await request.get(`${baseURL}/api/webb/student/results?result=${encodeURIComponent(resultId)}`);
     expect(visibleRead.status()).toBe(200);
     expect((await visibleRead.json()).data.map((item: any) => item.id)).toEqual([resultId]);
 
     await page.context().addCookies((await request.storageState()).cookies);
-    await page.goto(`${baseURL}/webb/results?result=${encodeURIComponent(resultId)}`, { waitUntil: 'domcontentloaded' });
-    const resultResponse = await page.waitForResponse((response) => response.url().includes('/api/webb/student/results') && response.status() === 200);
+    const [resultResponse] = await Promise.all([
+      page.waitForResponse((response) => response.url().includes('/api/webb/student/results') && response.status() === 200),
+      page.goto(`${baseURL}/webb/results?result=${encodeURIComponent(resultId)}`, { waitUntil: 'domcontentloaded' }),
+    ]);
     expect((await resultResponse.json()).data.map((item: any) => item.id)).toContain(resultId);
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    const reloadedResponse = await page.waitForResponse((response) => response.url().includes('/api/webb/student/results') && response.status() === 200);
+    const [reloadedResponse] = await Promise.all([
+      page.waitForResponse((response) => response.url().includes('/api/webb/student/results') && response.status() === 200),
+      page.reload({ waitUntil: 'domcontentloaded' }),
+    ]);
     const reloadedResults = (await reloadedResponse.json()).data;
     expect(reloadedResults.map((item: any) => item.id)).toContain(resultId);
     await page.getByRole('button', { name: 'ดูคะแนนสอบ' }).click();
@@ -470,11 +470,16 @@ test('Published result visibility follows Admin state and survives Student reloa
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(page.getByRole('heading', { name: resultPart.title })).toBeVisible();
   } finally {
-    if (hidden && adminContext && versionId) {
-      await adminContext.patch('/api/webb/admin/results', { headers: { origin: baseURL }, data: { examVersionId: versionId, isPublished: true } }).catch(() => undefined);
+    try {
+      if (previousPublication.length) await db.query(`
+        update webb_exam_results r set "isPublished" = original."isPublished"
+        from jsonb_to_recordset($1::jsonb) as original(id text, "isPublished" boolean)
+        where r.id = original.id and r."isPublished" is distinct from original."isPublished"
+      `, [JSON.stringify(previousPublication)]);
+    } finally {
+      await adminContext?.dispose();
+      await db.end();
     }
-    await adminContext?.dispose();
-    await db.end();
   }
 });
 

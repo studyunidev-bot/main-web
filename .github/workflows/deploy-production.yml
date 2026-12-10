@@ -1,0 +1,51 @@
+name: Promote tested release to production
+
+on:
+  workflow_dispatch:
+    inputs:
+      staging_run_id:
+        description: StudyUnith CI run ID that deployed to staging
+        type: string
+        required: true
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  eligible-release:
+    name: Verify main and staging deployment
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      revision: ${{ steps.verify.outputs.revision }}
+    steps:
+      - id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.staging_run_id }}
+        run: |
+          set -euo pipefail
+          [[ $RUN_ID =~ ^[0-9]+$ ]]
+          run_path="repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
+          revision=$(gh api "$run_path" --jq '
+            select(.path == ".github/workflows/ci.yml" and .event == "push" and
+              .head_branch == "main" and .conclusion == "success" and
+              .head_repository.full_name == .repository.full_name) | .head_sha')
+          [[ $revision =~ ^[0-9a-f]{40}$ ]]
+          staged=$(gh api "$run_path/jobs" --paginate --jq '
+            .jobs[] | select(.name == "Staging / Activate VPS release" and .conclusion == "success") | .id')
+          test -n "$staged" || { echo 'This run did not activate staging.' >&2; exit 1; }
+          reviewers=$(gh api "repos/$GITHUB_REPOSITORY/environments/vps-production" --jq '
+            .protection_rules[] | select(.type == "required_reviewers") | .reviewers[] | .id')
+          test -n "$reviewers" || { echo 'Configure required production reviewers first.' >&2; exit 1; }
+          printf 'revision=%s\n' "$revision" >> "$GITHUB_OUTPUT"
+  production:
+    name: Production
+    needs: eligible-release
+    uses: ./.github/workflows/vps-transfer.yml
+    with:
+      target: production
+      revision: ${{ needs.eligible-release.outputs.revision }}
+      run_id: ${{ inputs.staging_run_id }}

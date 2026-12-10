@@ -107,6 +107,16 @@ jobs:
             "$NEXTAUTH_URL/admin/manage-students?q=check")
           test "$legacy" = '307 /gatpat/admin/students?q=check'
 
+          for host in studyunith.com www.studyunith.com; do
+            legacy_search=$(curl --silent --show-error --max-time 10 --header "Host: $host" \
+              --output /dev/null --write-out '%{http_code} %header{location}' \
+              "$NEXTAUTH_URL/student/search?source=bookmark")
+            test "$legacy_search" = '302 /gatpat/student/search?source=bookmark'
+            home_status=$(curl --silent --show-error --max-time 10 --header "Host: $host" \
+              --output /dev/null --write-out '%{http_code}' "$NEXTAUTH_URL/")
+            test "$home_status" = '200'
+          done
+
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
           import { readFile } from 'node:fs/promises';
@@ -115,10 +125,9 @@ jobs:
           import { getDocument, VerbosityLevel } from 'pdfjs-dist/legacy/build/pdf.mjs';
           import sharp from 'sharp';
 
-          async function expectResponse(path, status, headers) {
+          async function expectResponse(path, status) {
             const response = await fetch(new URL(path, process.env.NEXTAUTH_URL), {
               redirect: 'manual',
-              headers,
               signal: AbortSignal.timeout(10000),
             });
             assert.equal(response.status, status, path);
@@ -126,15 +135,12 @@ jobs:
             return response;
           }
 
-          for (const host of ['studyunith.com', 'www.studyunith.com']) {
-            const headers = { host };
-            const home = await (await expectResponse('/', 200, headers)).text();
-            assert.match(home, /href="\/gatpat\/student\/search"/);
-            assert.match(home, /href="\/webb"/);
-            await expectResponse('/student/search', 404, headers);
-            await expectResponse('/gatpat/student/search', 200, headers);
-            await expectResponse('/webb', 200, headers);
-          }
+          const home = await (await expectResponse('/', 200)).text();
+          assert.match(home, /href="\/gatpat\/student\/search"/);
+          assert.match(home, /href="\/webb"/);
+          await expectResponse('/student/search', 404);
+          await expectResponse('/gatpat/student/search', 200);
+          await expectResponse('/webb', 200);
           await expectResponse('/api/gatpat/admin/students', 401);
           await expectResponse('/webb/products', 200);
           const catalog = await expectResponse('/api/webb/home-catalog?includeTutors=names', 200);

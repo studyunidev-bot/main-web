@@ -3,6 +3,10 @@ import { getExamPlan } from "../exam-documents";
 import type { DemoProduct } from "./admin-domain-types";
 
 export function getClientReadiness(product: DemoProduct, salesOpen: boolean) {
+  if (product.saleReadiness) {
+    if (product.saleReadiness.purchasable) return { tone: "green" as const, label: "พร้อมซื้อและสอบใน Client" };
+    return { tone: "amber" as const, label: product.saleReadiness.reasons[0] || "ยังสั่งซื้อไม่ได้" };
+  }
   if (product.saleBlockedByPart) {
     return { tone: "gray" as const, label: "พักขายใน Client · ปิดทุกพาร์ทในแพ็กเกจ" };
   }

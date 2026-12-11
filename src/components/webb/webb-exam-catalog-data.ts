@@ -1,4 +1,5 @@
 import type { AdminExamPartAnswer, AdminExamPartSettings } from "./admin/admin-exam-part-settings-contract";
+import type { OfferReadiness } from "./student/catalog-readiness";
 
 export type CatalogFlow = "set-first" | "subject-first";
 export type CatalogStatus = "open" | "draft";
@@ -14,6 +15,7 @@ export type CatalogOffer = {
   partIds?: string[];
   productOnSale?: boolean;
   saleBlockedByPart?: boolean;
+  saleReadiness?: Pick<OfferReadiness, "purchasable" | "reasons">;
 };
 
 export type CatalogPartSettings = Pick<AdminExamPartSettings, "categories" | "categoryScoring" | "hideMultipleAnswerLabels"> & {
@@ -544,7 +546,8 @@ export function familySets(family: CatalogFamily): CatalogSet[] {
 }
 
 export function isCatalogSetOnSale(offer?: CatalogOffer) {
-  return offer?.status === "open" && offer.productOnSale === true && !offer.saleBlockedByPart;
+  return offer?.saleReadiness?.purchasable ??
+    (offer?.status === "open" && offer.productOnSale === true && !offer.saleBlockedByPart);
 }
 
 export function catalogFamilySaleStatus(family: CatalogFamily) {

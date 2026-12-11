@@ -10,6 +10,7 @@ import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { projectAdminPartSummary } from "@/server/webb/admin-part-summary";
 import { resolveSetOfferPayPrice, selectPrimarySetOffer } from "@/server/webb/primary-set-offer";
+import { readWebbCatalog } from "@/server/webb/catalog-service";
 import { readDisabledExamPartIds, readOfferPartScope } from "@/server/webb/exam-part-availability";
 import { ALEVEL_DURATION_SETTING_KEY, examFamilyRelations, projectAdminExamSetTiming, SUBJECT_DURATION_SETTING_PREFIX, TGAT_DISPLAY_SETTING_KEY } from "@/server/webb/tgat-exam-settings";
 
@@ -250,6 +251,13 @@ async function readCatalog(filters: CatalogFilters = {}) {
     });
   };
 
+  const requestedOfferIds = new Set(products.filter((product) => !product.isTrial && product.isOnSale)
+    .flatMap((product) => product.offers.filter((offer) => offer.status === "ACTIVE").map((offer) => offer.id)));
+  const saleRows = requestedOfferIds.size
+    ? (await readWebbCatalog(webbPrisma, disabledParts, { adminOfferIds: requestedOfferIds })).data
+    : [];
+  const saleByBinding = new Map(saleRows.map((row) => [`${row.offer.id}:${row.examSet.id}`, row.readiness]));
+
   const entries = products.flatMap((product) =>
     product.offers.flatMap((offer) => offer.examSets.map((binding) => {
       const requiredParts = Array.isArray(offer.requiredParts)
@@ -269,6 +277,9 @@ async function readCatalog(filters: CatalogFilters = {}) {
       const contentStatus = version?.status === "PUBLISHED"
         ? "เผยแพร่"
         : version?.status === "IN_REVIEW" ? "รอตรวจ" : "Draft";
+      const sale = saleByBinding.get(`${offer.id}:${binding.examSetId}`);
+      const saleReadiness = sale ? { purchasable: sale.purchasable, reasons: sale.reasons }
+        : { purchasable: false, reasons: [requestedOfferIds.has(offer.id) ? "แพ็กเกจนี้ยังไม่อยู่ในรายการซื้อ" : "แพ็กเกจยังปิดขาย"] };
       return {
         product: {
           id: product.id,
@@ -279,6 +290,7 @@ async function readCatalog(filters: CatalogFilters = {}) {
           status: product.isOnSale && offer.status === "ACTIVE" ? "เปิดขาย" as const : "ปิดขาย" as const,
           productOnSale: product.isOnSale,
           saleBlockedByPart: readOfferPartScope(offer.requiredParts, binding.examSet.parts, disabledParts).allDisabled,
+          ...(!product.isTrial ? { saleReadiness } : {}),
           offerStatus: offer.status,
           version: version ? `Revision ${version.revision}` : binding.examSet.legacyVersionLabel ?? "Draft",
           trial: product.isTrial,

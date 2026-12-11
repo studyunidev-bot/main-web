@@ -33,6 +33,7 @@ const homePageSlots: { key: keyof Omit<WebBHomeSettings, "benefits">; label: str
 
 export default function AdminSettingsLiveScreen({ settingsTabs, showReset }: { settingsTabs: ReactNode; showReset: boolean }) {
   const [sales, setSales] = useState({ openSales: false });
+  const [salesRuntime, setSalesRuntime] = useState<{ serverEnabled: boolean; open: boolean }>();
   const [social, setSocial] = useState(emptyWebBSocialSettings);
   const [branding, setBranding] = useState(emptyWebBBrandingSettings);
   const [homePage, setHomePage] = useState<WebBHomeSettings>(defaultWebBHomeSettings);
@@ -45,9 +46,10 @@ export default function AdminSettingsLiveScreen({ settingsTabs, showReset }: { s
   async function reload() {
     setLoading(true); setError("");
     try {
-      const { data } = await fetchAdminSettingsApi();
+      const { data, salesRuntime } = await fetchAdminSettingsApi();
       const values = data as AdminWebbSettings;
-      setSales(values.sales ?? { openSales: false });
+      setSales(values.sales ?? { openSales: salesRuntime?.open ?? false });
+      setSalesRuntime(salesRuntime);
       setSocial({ ...emptyWebBSocialSettings, ...values.social });
       setBranding(webbBrandingSettingsSchema.safeParse(values.branding).data ?? emptyWebBBrandingSettings);
       setHomePage(parseWebBHomeSettings(values.homePage) ?? defaultWebBHomeSettings);
@@ -100,7 +102,9 @@ export default function AdminSettingsLiveScreen({ settingsTabs, showReset }: { s
           <b>Payso <small className="font-normal text-slate-500">· ล็อคไว้</small></b>
         </div>
         <label className="mt-3 flex items-center justify-between rounded-xl bg-slate-50 p-3 text-sm">
-          <span><b>เปิดขายชุดสอบ</b><small className="mt-1 block text-xs text-slate-500">บันทึกเป็นค่าระบบ WebB บน PostgreSQL</small></span>
+          <span><b>เปิดขายชุดสอบ</b><small className="mt-1 block text-xs text-slate-500">{salesRuntime?.serverEnabled === false
+            ? "เซิร์ฟเวอร์ยังปิดรับคำสั่งซื้อ"
+            : salesRuntime?.open ? "ระบบอนุญาตให้ซื้อชุดสอบที่พร้อมขาย" : "ระบบยังปิดการขายชุดสอบ"}</small></span>
           <WebBAdminInput type="checkbox" aria-label="เปิดขายชุดสอบ" checked={sales.openSales} disabled={loading || saving} onChange={(e) => setSales({ openSales: e.target.checked })} />
         </label>
         <div className="mt-4 flex flex-wrap gap-2">

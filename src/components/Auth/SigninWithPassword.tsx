@@ -93,12 +93,7 @@ export default function SigninWithPassword({
 
         <div className="flex min-w-0 items-center justify-center px-6 py-8 sm:px-12 sm:py-12 lg:px-16">
           <form onSubmit={handleSubmit} className="w-full max-w-sm" aria-labelledby="sign-in-title">
-            <div className="mb-7 flex items-center gap-2.5 sm:mb-9">
-              <span className="grid size-9 place-items-center rounded-xl bg-[#eee6f9] text-[#56368f]">
-                <LuGraduationCap aria-hidden="true" className="size-5" />
-              </span>
-              <span className="text-base font-semibold text-[#251838]">Study Unith</span>
-            </div>
+      
             <h1 id="sign-in-title" className="text-2xl font-semibold tracking-tight text-[#251838] sm:text-3xl">เข้าสู่ระบบหลังบ้าน</h1>
 
             <div className="mt-7 space-y-5">

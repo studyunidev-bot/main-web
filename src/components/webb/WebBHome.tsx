@@ -115,7 +115,6 @@ export default function WebBHome() {
     code: family.name,
     name: family.homeSubtitle,
     coverImage: family.homeCoverImage,
-    durationMinutes: family.durationMinutes,
     saleAvailable: family.saleAvailable,
     href: `/webb/${family.code.toLowerCase().replace(/[^a-z0-9]/g, "").includes("alevel") ? "a-level" : "tgat"}?family=${encodeURIComponent(family.code)}`,
   }));
@@ -243,7 +242,6 @@ export default function WebBHome() {
                   {subject.code}
                   <span>{subject.name}</span>
                 </h3>
-                {subject.durationMinutes != null && <p>เวลาสอบวิชาละ {subject.durationMinutes} นาที</p>}
                 {subject.saleAvailable ? (
                   <Link
                     className="wb-pill-button wb-pill-yellow"

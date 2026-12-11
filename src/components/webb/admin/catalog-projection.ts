@@ -117,6 +117,7 @@ export function projectAdminCatalogFamilies(
             parts: partLabels,
             partIds: requiredPartIds,
             ...(product.productOnSale !== undefined ? { productOnSale: product.productOnSale } : {}),
+            saleReadiness: product.saleReadiness,
           };
         });
       return {

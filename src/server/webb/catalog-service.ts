@@ -4,7 +4,7 @@ import { offerBundleSaleBlockers } from "@/server/webb/bundle-sale-gate";
 import { computeExamVersionManifestHash, parseExamVersionManifest, verifyExamVersionManifestHash } from "@/components/webb/student/exam-version-contract";
 import { buildExamVersionReviewItemIds, computePartAwareVersionContentHash, hasCompleteExamVersionReviewCoverage, projectPdfVersionPartReadiness, requiresIndependentExamReview, validatePdfVersionArtifactCoverage, validatePdfVersionPart } from "@/server/webb/version-part-settings";
 import { createDevelopmentExamArtifactStorage } from "@/server/webb/artifact-storage";
-import { isStudentRuntimePartReady, publicCatalogVisibilityBlockers, publicCatalogVisibilityStatus } from "@/server/webb/public-catalog-policy";
+import { isStudentRuntimePartReady, publicCatalogVisibilityBlockers, publicCatalogVisibilityStatus, resolveWebbGlobalSalesOpen } from "@/server/webb/public-catalog-policy";
 import { offerPartQuote, readDisabledExamPartIds, readOfferPartScope } from "@/server/webb/exam-part-availability";
 import { resolveSetOfferPayPrice, selectPrimarySetOffer } from "@/server/webb/primary-set-offer";
 import { webbPrisma } from "@/server/webb/prisma";
@@ -132,7 +132,11 @@ export async function versionReady(version: {
 
 type CatalogDb = Pick<Prisma.TransactionClient, "webbOffer" | "webbSystemSetting" | "webbResultRegrade">;
 
-export async function readWebbCatalog(db: CatalogDb = webbPrisma, disabledPartIds?: ReadonlySet<string>) {
+export async function readWebbCatalog(
+  db: CatalogDb = webbPrisma,
+  disabledPartIds?: ReadonlySet<string>,
+  options: { adminOfferIds?: ReadonlySet<string> } = {},
+) {
   const storedOffers = await db.webbOffer.findMany({
     where: { product: { isTrial: false } },
     include: {
@@ -169,9 +173,13 @@ export async function readWebbCatalog(db: CatalogDb = webbPrisma, disabledPartId
     },
     orderBy: [{ product: { name: "asc" } }, { name: "asc" }],
   });
-  const [disabled, durationSettings] = await Promise.all([
+  const salesEnabledOnServer = process.env.WEBB_GLOBAL_SALES_OPEN === "true";
+  const [disabled, durationSettings, salesSetting] = await Promise.all([
     disabledPartIds ?? readDisabledExamPartIds(db),
     readPaidDurationSettings(db, storedOffers.flatMap((offer) => offer.examSets.map(({ examSet }) => examSet))),
+    salesEnabledOnServer
+      ? db.webbSystemSetting.findUnique({ where: { settingKey: "sales" }, select: { value: true } })
+      : null,
   ]);
   const offers = storedOffers.filter((offer) => !/(^|[-_])(test|fixture|closeout|demo)([-_]|$)/i.test(offer.product.code));
   const regradedVersions = await readWebbActiveRegradeVersionIds(db, offers.flatMap(({ examSets }) =>
@@ -197,17 +205,18 @@ export async function readWebbCatalog(db: CatalogDb = webbPrisma, disabledPartId
       bindingsBySet.set(binding.examSetId, bindings);
     }
   }
-  const globalSalesOpen = process.env.WEBB_GLOBAL_SALES_OPEN === "true";
-  const projected = await Promise.all(offers.flatMap((offer) => offer.examSets.map(async (binding) => {
+  const globalSalesOpen = resolveWebbGlobalSalesOpen(salesEnabledOnServer, salesSetting?.value);
+  const diagnostic = options.adminOfferIds !== undefined;
+  const projectedOffers = diagnostic ? offers.filter((offer) => options.adminOfferIds?.has(offer.id)) : offers;
+  const projected = await Promise.all(projectedOffers.flatMap((offer) => offer.examSets.map(async (binding) => {
     const scope = readOfferPartScope(offer.requiredParts, binding.examSet.parts, disabled);
-    if (scope.allDisabled) return null;
+    if (scope.allDisabled && !diagnostic) return null;
     const requiredParts = scope.available;
     const primary = selectPrimarySetOffer(bindingsBySet.get(binding.examSetId) ?? [], binding.examSet.parts);
     const superseded = offer.examSets.length === 1 && primary.state === "selected" && primary.offerId !== offer.id;
     // Keep a previously bound product identifiable when its existing checkout is reopened.
-    if (superseded && (binding.versionBindingStatus !== "KNOWN" || !binding.examVersionId)) return null;
+    if (!diagnostic && superseded && (binding.versionBindingStatus !== "KNOWN" || !binding.examVersionId)) return null;
     const version = binding.examVersion;
-    const readyVersion = version ? await versionReady(version, requiredParts) : null;
     const familyVisibility = binding.examSet.family?.visibility ?? binding.examSet.subject?.family.visibility ?? null;
     const subjectVisibility = binding.examSet.subject?.visibility ?? null;
     const groupVisibility = binding.examSet.subject?.subjectGroup?.visibility ?? null;
@@ -220,9 +229,10 @@ export async function readWebbCatalog(db: CatalogDb = webbPrisma, disabledPartId
       groupVisibility,
     };
     const visibility = publicCatalogVisibilityStatus(publicCandidate);
-    if (!visibility) return null;
+    if (!visibility && !diagnostic) return null;
+    const readyVersion = version && !scope.allDisabled ? await versionReady(version, requiredParts) : null;
     const isPublishedVersion = Boolean(version && version.status === "PUBLISHED" && readyVersion);
-    const effectiveVisibility = isPublishedVersion && !superseded ? visibility : "COMING_SOON";
+    const effectiveVisibility = isPublishedVersion && !superseded && visibility ? visibility : "COMING_SOON";
     const content = readyVersion;
     const readinessParts = requiredParts.map((partId) => {
       const refs = content?.questionMap.filter((row) => row.partId === partId) ?? [];
@@ -269,6 +279,9 @@ export async function readWebbCatalog(db: CatalogDb = webbPrisma, disabledPartId
       price,
       requiredParts: readinessParts,
       additionalBlockers: [
+        ...(!visibility && binding.examSet.isActive ? ["หมวดวิชายังไม่เผยแพร่"] : []),
+        ...(binding.examSet.isActive ? [] : ["ชุดข้อสอบถูกปิดใช้งาน"]),
+        ...(scope.allDisabled ? ["ปิดทุกพาร์ทในแพ็กเกจ"] : []),
         ...(isPublishedVersion ? [] : ["ชุดข้อสอบยังไม่มีเวอร์ชันที่เผยแพร่"]),
         ...(superseded ? ["รายการนี้หยุดรับคำสั่งซื้อใหม่"] : []),
         ...(version && regradedVersions.has(version.id) ? [historicalRegradeClosedMessage] : []),

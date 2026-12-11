@@ -283,25 +283,8 @@
   display: grid;
   width: min(1200px, calc(100% - 64px));
   flex: 1;
-  grid-template-columns: minmax(0, 0.96fr) minmax(0, 1.04fr);
   align-items: center;
-  gap: clamp(40px, 5vw, 72px);
   margin: 20px auto 26px;
-}
-.wb-auth-art {
-  position: relative;
-  aspect-ratio: 595 / 776;
-  min-height: 0;
-  overflow: hidden;
-  border-radius: 32px;
-  background: #fff8e8;
-}
-.wb-auth-image {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
 }
 .wb-auth-form-wrap {
   display: grid;
@@ -8587,9 +8570,6 @@
     align-items: center;
     justify-content: center;
     margin: 5px auto 20px;
-  }
-  .wb-auth-art {
-    display: none;
   }
   .wb-auth-form-wrap {
     width: 100%;

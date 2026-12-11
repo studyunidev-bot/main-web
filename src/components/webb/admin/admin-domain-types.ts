@@ -1,6 +1,7 @@
 import type { MockExamRequestStatus } from "./request-model";
 import type { ExamArtifactRef } from "../student/exam-version-contract";
 import type { AdminExamPartSettings } from "./admin-exam-part-settings-contract";
+import type { OfferReadiness } from "../student/catalog-readiness";
 
 export type DemoProduct = {
   id: string;
@@ -17,6 +18,7 @@ export type DemoProduct = {
   offerPosition?: number;
   productOnSale?: boolean;
   saleBlockedByPart?: boolean;
+  saleReadiness?: Pick<OfferReadiness, "purchasable" | "reasons">;
   offerStatus?: "DRAFT" | "ACTIVE" | "INACTIVE" | "RETIRED";
   offerId?: string;
   examSetId?: string;

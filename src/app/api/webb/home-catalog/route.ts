@@ -25,6 +25,7 @@ export async function GET(request: Request) {
       orderBy: [{ position: "asc" }, { name: "asc" }],
       include: {
         directExamSets: {
+          where: { isActive: true },
           orderBy: [{ position: "asc" }, { name: "asc" }],
           include: {
             parts: { orderBy: [{ position: "asc" }, { title: "asc" }] },
@@ -43,6 +44,7 @@ export async function GET(request: Request) {
           include: {
             subjectGroup: { select: { id: true, code: true, name: true, position: true } },
             examSets: {
+              where: { isActive: true },
               orderBy: [{ position: "asc" }, { name: "asc" }],
               include: {
                 parts: { orderBy: [{ position: "asc" }, { title: "asc" }] },

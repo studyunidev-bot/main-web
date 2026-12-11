@@ -291,7 +291,7 @@ export function LivePublicCatalog({
   const selectedAmount = selectedEntries.reduce((sum, entry) => sum + entry.payPrice, 0);
 
   const tgatSets = useMemo(() => {
-    const raw = entries.filter((entry) => entry.isPrimary !== false && entry.familyCode?.toUpperCase() === "TGAT");
+    const raw = entries.filter((entry) => entry.visibility === "AVAILABLE" && entry.isPrimary !== false && entry.familyCode?.toUpperCase() === "TGAT");
     const bySet = new Map<string, LivePublicCatalogEntry>();
     for (const entry of raw) {
       const existing = bySet.get(entry.examSetId);

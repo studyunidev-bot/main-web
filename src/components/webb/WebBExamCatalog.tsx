@@ -736,7 +736,7 @@ export default function WebBExamCatalog({
       await refreshCatalogData();
       return false;
     }
-    setMessage(status === "open" ? "เปิดขายชุดที่เลือกแล้ว" : "พักการขายชุดที่เลือกแล้ว");
+    setMessage(status === "open" ? "บันทึกการเปิดขายแล้ว ตรวจสถานะสั่งซื้อจากหน้าภาพรวม" : "พักการขายชุดที่เลือกแล้ว");
     return true;
   }
 
@@ -833,7 +833,7 @@ export default function WebBExamCatalog({
     }
 
     toast.success(
-      `บันทึกการแก้ไขชุดสอบ "${data.name}" (${data.isOnSale ? "เปิดขายแล้ว" : "ยังไม่เปิดขาย"}) เรียบร้อยแล้ว`
+      `บันทึกการแก้ไขชุดสอบ "${data.name}" แล้ว${data.isOnSale ? " ตรวจสถานะสั่งซื้อจากหน้าภาพรวม" : ""}`
     );
     await refreshCatalogData();
   }
@@ -1421,7 +1421,7 @@ export default function WebBExamCatalog({
                         : primaryOffer?.saleBlockedByPart ? "พักขาย · ปิดทุกพาร์ทในแพ็กเกจ"
                         : isCatalogSetOnSale(primaryOffer)
                           ? "เปิดขาย"
-                          : "ยังไม่เปิดขาย",
+                          : primaryOffer?.saleReadiness?.reasons.join(" · ") || "ยังไม่เปิดขาย",
                     ],
                     [
                       "สิทธิ์ / คำร้อง",

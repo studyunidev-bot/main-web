@@ -116,6 +116,7 @@ export function buildCatalogFamiliesFromApi(
             partIds: p.requiredPartIds,
             productOnSale: p.productOnSale ?? (p.status === "เปิดขาย"),
             saleBlockedByPart: p.saleBlockedByPart,
+            saleReadiness: p.saleReadiness,
           };
         });
 

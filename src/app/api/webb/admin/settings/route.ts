@@ -6,6 +6,7 @@ import { webbPrisma } from "@/server/webb/prisma";
 import { webbHomeSettingsSchema as homePageSettingsSchema } from "@/components/webb/webb-home-settings-contract";
 import { webbBrandingSettingsSchema, webbSocialSettingsSchema } from "@/components/webb/webb-social-settings-contract";
 import { WEBB_HOME_IMAGE_KEYS } from "@/server/webb/public-images";
+import { resolveWebbGlobalSalesOpen } from "@/server/webb/public-catalog-policy";
 
 const mutation = z.discriminatedUnion("key", [
   z.object({ key: z.literal("sales"), value: z.object({ openSales: z.boolean() }).strict() }).strict(),
@@ -40,7 +41,9 @@ export async function GET() {
   try {
     const records = await webbPrisma.webbSystemSetting.findMany({ orderBy: { settingKey: "asc" } });
     const data = Object.fromEntries(records.map(({ settingKey, value }) => [settingKey, value]));
-    return Response.json({ ok: true, data }, { headers: { "Cache-Control": "private, no-store" } });
+    const serverEnabled = process.env.WEBB_GLOBAL_SALES_OPEN === "true";
+    const salesRuntime = { serverEnabled, open: resolveWebbGlobalSalesOpen(serverEnabled, data.sales) };
+    return Response.json({ ok: true, data, salesRuntime }, { headers: { "Cache-Control": "private, no-store" } });
   } catch {
     return Response.json({ ok: false, error: "WebB settings store unavailable; verify approved settings migration" }, { status: 503 });
   }

@@ -782,12 +782,14 @@ export default function WebBAdminProductsScreen({
                               {offerTable ? (
                                 <Badge
                                   tone={
-                                    product.status === "เปิดขาย"
+                                    (product.saleReadiness?.purchasable ?? (product.status === "เปิดขาย"))
                                       ? "green"
                                       : "gray"
                                   }
                                 >
-                                  {product.status}
+                                  {product.saleReadiness?.purchasable === false && product.status === "เปิดขาย"
+                                    ? "ยังสั่งซื้อไม่ได้"
+                                    : product.status}
                                 </Badge>
                               ) : (
                                 <button

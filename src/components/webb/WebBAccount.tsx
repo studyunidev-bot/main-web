@@ -3,7 +3,6 @@
 import { isStudentSignedIn, setStudentSignedIn } from "./student/mock-session";
 
 import Link from "next/link";
-import Image from "next/image";
 import { useEffect, useState, type FormEvent } from "react";
 import { WebBBrand } from "./PublicShell";
 import { DEMO_AUTH_KEY, isDemoStudentSuspended, readDemoAccount } from "./demo-store";
@@ -198,16 +197,6 @@ export default function WebBAccount() {
         </Link>
       </header>
       <main className="wb-auth-main">
-        <section className="wb-auth-art" aria-label="เตรียมพร้อมสอบได้มั่นใจ">
-          <Image
-            src="/images/webb/login-left.png"
-            width={595}
-            height={776}
-            className="wb-auth-image"
-            alt="เตรียมพร้อมสอบได้มั่นใจ สู่อนาคตที่ใช่"
-            priority
-          />
-        </section>
         <section className="wb-auth-form-wrap">
           <div className="wb-auth-card">
             <div className="wb-auth-form-brand">

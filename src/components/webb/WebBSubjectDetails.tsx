@@ -57,6 +57,7 @@ export default function WebBSubjectDetails({ kind }: { kind: SubjectKind }) {
       const currentFamily = result.data[0] ?? null;
       const requestedSet = currentFamily?.sets.find((set) => set.id === params.get("setId"))
         ?? currentFamily?.sets.find((set) => set.code === params.get("set") || set.name === params.get("set"))
+        ?? currentFamily?.sets.find((set) => set.saleAvailable)
         ?? currentFamily?.sets[0];
       setExamSetId(requestedSet?.id ?? "");
       setFamily(currentFamily);

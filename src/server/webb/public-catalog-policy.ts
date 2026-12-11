@@ -3,6 +3,12 @@ import { SUBJECT_CATALOG_FAMILY_CODES } from "@/components/webb/catalog-family-l
 
 const PUBLIC_TAXONOMY_VISIBILITY = new Set(["AVAILABLE", "COMING_SOON"]);
 
+export function resolveWebbGlobalSalesOpen(serverEnabled: boolean, setting: unknown): boolean {
+  if (!serverEnabled) return false;
+  if (setting == null) return true;
+  return typeof setting === "object" && !Array.isArray(setting) && "openSales" in setting && setting.openSales === true;
+}
+
 export const trialPublicSubjectWhere = {
   NOT: { subject: { is: {
     visibility: { in: ["HIDDEN", "RETIRED"] },
@@ -23,7 +29,7 @@ export function publicCatalogVisibilityStatus(candidate: PublicWebbCatalogCandid
   const visibility = [candidate.familyVisibility, candidate.subjectVisibility, candidate.groupVisibility]
     .filter((value): value is string => value !== null && value !== undefined);
   if (visibility.length === 0 || visibility.some((value) => !PUBLIC_TAXONOMY_VISIBILITY.has(value))) return null;
-  if (!candidate.examSetActive) return "COMING_SOON";
+  if (!candidate.examSetActive) return null;
   if (!candidate.productActive || candidate.offerStatus !== "ACTIVE") return "COMING_SOON";
   return visibility.includes("COMING_SOON") ? "COMING_SOON" : "AVAILABLE";
 }

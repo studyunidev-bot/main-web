@@ -197,3 +197,17 @@ jobs:
       target: staging
       revision: ${{ github.sha }}
       run_id: ${{ github.run_id }}
+
+  production:
+    name: Production
+    needs: staging
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/vps-transfer.yml
+    secrets: inherit
+    with:
+      target: production
+      revision: ${{ github.sha }}
+      run_id: ${{ github.run_id }}

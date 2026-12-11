@@ -28,15 +28,14 @@ jobs:
       group: studyunith-vps-${{ inputs.target }}
       cancel-in-progress: false
     steps:
-      - name: Check revision for staging
-        if: inputs.target == 'staging'
+      - name: Check that the release matches main
         env:
           GH_TOKEN: ${{ github.token }}
           REVISION: ${{ inputs.revision }}
         run: |
           latest=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
           test "$latest" = "$REVISION" || {
-            echo 'A newer commit is on main. Use its staging run.' >&2
+            echo 'A newer commit is on main. Deploy the release from its CI run.' >&2
             exit 1
           }
       - name: Download verified archive

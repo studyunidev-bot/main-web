@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, type ReactNode } from "react";
-import { WebBAdminRoleContext } from "../WebBAdminAccess";
+import { WebBAdminPermissionsContext, WebBAdminRoleContext, WebBAdminRoleKeyContext } from "../WebBAdminAccess";
 
 export type ExamTab =
   | "overview"
@@ -95,6 +95,8 @@ export function Section({
     embedded,
   } = useContext(AdminScreenContext);
   const role = useContext(WebBAdminRoleContext);
+  const roleKey = useContext(WebBAdminRoleKeyContext);
+  const livePermissions = useContext(WebBAdminPermissionsContext);
   const examTableSections = ["products"];
   const trialDetailSections =
     examTab === "content" ? ["content"] : ["products"];
@@ -132,10 +134,10 @@ export function Section({
     results: "results",
   };
   const resource = sectionResource[id];
-  const access = resource ? rolePermissions[role]?.[resource] : undefined;
-  const canView =
-    role === "Super Admin" ||
-    (resource ? access?.view === true : role === "Super Admin");
+  const isSuperAdmin = roleKey ? roleKey === "super-admin" : role === "Super Admin";
+  const permissions = roleKey ? livePermissions : rolePermissions[role];
+  const access = resource ? permissions?.[resource] : undefined;
+  const canView = isSuperAdmin || access?.view === true;
   const visible =
     canView &&
     (activeScreen === "all" ||
@@ -160,7 +162,7 @@ export function Section({
       (activeScreen === id && id !== "orders" && id !== "payments"));
   if (!visible) return null;
   const canEdit =
-    role === "Super Admin" ||
+    isSuperAdmin ||
     Boolean(access && (access.add || access.edit || access.approve));
   const hasHeading = Boolean(title.trim() || detail?.trim());
   const hasSectionHeader = hasHeading || Boolean(action);

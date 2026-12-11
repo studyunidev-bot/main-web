@@ -119,7 +119,9 @@ export default function WebBExamCatalog({
   const role = useContext(WebBAdminRoleContext);
   const roleKey = useContext(WebBAdminRoleKeyContext);
   const permissions = useContext(WebBAdminPermissionsContext);
-  const canEdit = role === "Super Admin" || role === "Content";
+  const canEdit = roleKey
+    ? roleKey === "super-admin" || permissions.exams?.edit === true
+    : role === "Super Admin" || role === "Content";
   const canEditManagedDuration = roleKey === "super-admin" || (permissions.exams?.edit === true && permissions.exams?.publish === true);
   const [families, setFamilies] = useState<CatalogFamily[]>([]);
   const [catalogLoadError, setCatalogLoadError] = useState("");

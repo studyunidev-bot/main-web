@@ -12,6 +12,7 @@ export type ExamSetFormModalProps = {
   family: CatalogFamily;
   subject?: CatalogSubject;
   initialSet?: CatalogSet | null;
+  canOpenSale?: boolean;
   onClose: () => void;
   onSubmit: (data: {
     name: string;
@@ -26,6 +27,7 @@ export default function ExamSetFormModal({
   family,
   subject,
   initialSet,
+  canOpenSale = true,
   onClose,
   onSubmit,
 }: ExamSetFormModalProps) {
@@ -33,7 +35,9 @@ export default function ExamSetFormModal({
   const [isOnSale, setIsOnSale] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const savedOnSale = initialSet?.offers.some((offer) => offer.status === "open") ?? false;
+  const tgat = (family.code || family.id).toUpperCase() === "TGAT";
+  const primaryOffer = initialSet ? getCatalogSetOffer(initialSet) : undefined;
+  const savedOnSale = tgat ? primaryOffer?.status === "open" : initialSet?.offers.some((offer) => offer.status === "open") ?? false;
 
   useEffect(() => {
     if (isOpen) {
@@ -51,7 +55,7 @@ export default function ExamSetFormModal({
 
   if (!isOpen) return null;
 
-  const readiness = initialSet && getCatalogSetOffer(initialSet)?.saleReadiness;
+  const readiness = primaryOffer?.saleReadiness;
   const hasUnsavedSaleChange = isOnSale !== savedOnSale;
   const isPurchasable = !hasUnsavedSaleChange && isOnSale && readiness?.purchasable === true;
   let saleLabel = "ยังไม่เปิดขาย";
@@ -65,6 +69,10 @@ export default function ExamSetFormModal({
   } else if (isOnSale) {
     saleLabel = "ตั้งให้เปิดขายแล้ว · ยังซื้อไม่ได้";
     saleDescription = readiness?.reasons.join(" · ") || "ยังยืนยันสถานะสั่งซื้อไม่ได้ กรุณาตรวจสอบจากหน้าภาพรวม";
+  } else if (tgat && !primaryOffer) {
+    saleDescription = "ตั้งค่าแพ็กเกจหลักและเผยแพร่ข้อสอบก่อนเปิดขาย";
+  } else if (!canOpenSale && !savedOnSale) {
+    saleDescription = "ต้องมีสิทธิ์เผยแพร่ข้อสอบเพื่อเปิดขายชุด TGAT";
   }
 
   const handleSubmit = async (e: FormEvent) => {
@@ -184,7 +192,7 @@ export default function ExamSetFormModal({
                     type="button"
                     role="switch"
                     aria-checked={isOnSale}
-                    disabled={isSubmitting}
+                    disabled={isSubmitting || (tgat && !primaryOffer) || (!canOpenSale && !savedOnSale)}
                     onClick={() => setIsOnSale(!isOnSale)}
                     className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-[#211d4f] focus:ring-offset-2 disabled:opacity-50 ${
                       isOnSale ? "bg-emerald-600" : "bg-slate-300"

@@ -45,7 +45,7 @@ export function mapLiveWebbOrders(payload: unknown): LiveOrder[] {
       createdAt: row.createdAt,
       paidAt: typeof row.paidAt === "string" && Number.isFinite(Date.parse(row.paidAt)) ? row.paidAt : null,
       paymentMethod: typeof row.paymentMethod === "string" ? row.paymentMethod : null,
-      simulatorEnabled: envelope.simulatorEnabled === true,
+      simulatorEnabled: typeof row.simulatorEnabled === "boolean" ? row.simulatorEnabled : envelope.simulatorEnabled === true,
       items, purchases };
   });
 }

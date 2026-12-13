@@ -5,7 +5,7 @@ import { buildWebbBundleSnapshot } from "@/server/webb/bundle-checkout-contract"
 import { readWebbCatalog } from "@/server/webb/catalog-service";
 import { webbPrisma } from "@/server/webb/prisma";
 import { webbBangkokDay } from "@/server/webb/dashboard-reporting";
-import { isWebbPaymentSimulatorEnabled, WEBB_DEMO_PAYMENT_METHOD, withWebbPaymentWindow } from "@/server/webb/payment-simulator-policy";
+import { isWebbPaymentSimulatorEnabled, readWebbPublicDemoExamSetId, WEBB_DEMO_PAYMENT_METHOD, withWebbPaymentWindow } from "@/server/webb/payment-simulator-policy";
 
 export const runtime = "nodejs";
 
@@ -15,6 +15,9 @@ export async function POST(request: Request) {
   if (!isSameOriginMutation(request)) return Response.json({ ok: false, error: "คำขอไม่ถูกต้อง" }, { status: 403 });
   const identity = await getWebbStudentIdentity(request);
   if (!identity) return Response.json({ ok: false, error: "Authentication required" }, { status: 401 });
+  if (readWebbPublicDemoExamSetId(process.env) !== null) {
+    return Response.json({ ok: false, error: "โหมด Demo รองรับเฉพาะการซื้อชุดสอบที่กำหนด" }, { status: 409 });
+  }
   const simulatorEnabled = isWebbPaymentSimulatorEnabled(process.env, identity.student.id);
   const idempotencyKey = request.headers.get("idempotency-key");
   if (!idempotencyKey || idempotencyKey.length > 200 || idempotencyKey.trim() !== idempotencyKey || /[\u0000-\u001f\u007f]/.test(idempotencyKey)) {

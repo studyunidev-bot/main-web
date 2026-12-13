@@ -18,7 +18,7 @@ const financeLifecycleLabels = {
   cancelledWithoutPaymentRecord: "ยกเลิกโดยไม่พบประวัติชำระ",
   refunded: "บิลสถานะคืนเงินแล้ว",
   refundPendingSettlement: "อนุมัติคืนเงิน รอดำเนินการ",
-  simulatedPaid: "ยอดชำระจำลองที่รวมอยู่ในบิลชำระแล้ว",
+  simulatedPaid: "ยอดชำระ Demo แสดงแยกจากรายได้",
 } satisfies Record<keyof AdminFinanceData["lifecycle"], string>;
 
 export default function AdminFinanceScreen({
@@ -272,7 +272,7 @@ export default function AdminFinanceScreen({
                                         : "gray"
                                   }
                                 >
-                                  {order.status}
+                                  {order.method?.includes("Demo") ? `${order.status} (Demo)` : order.status}
                                 </Badge>
                               </td>
                               <td className={td}>

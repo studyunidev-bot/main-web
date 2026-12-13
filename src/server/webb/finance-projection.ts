@@ -13,7 +13,8 @@ type FinanceLifecycleRow = { kind: FinanceLifecycleKey; count: number; amount: n
 export function financeLifecycleQuery(from?: string, to?: string) {
   return Prisma.sql`
     WITH orders AS (
-      SELECT o.status, o."chargedAmount", o."paymentMethod", d.status AS "refundStatus", d.amount AS "refundAmount",
+      SELECT o.status, o."chargedAmount", o."paymentMethod" = ${WEBB_DEMO_PAYMENT_METHOD} AS "simulated",
+        d.status AS "refundStatus", d.amount AS "refundAmount",
         o."paidAt" IS NOT NULL OR EXISTS (
           SELECT 1 FROM webb_purchases p WHERE p."orderId" = o.id
         ) AS "hasPaymentRecord"
@@ -26,11 +27,11 @@ export function financeLifecycleQuery(from?: string, to?: string) {
     SELECT state.kind, COUNT(*)::int AS count, SUM(state.amount)::float8 AS amount
     FROM orders
     CROSS JOIN LATERAL (VALUES
-      ('cancelledAfterPayment', status = 'CANCELLED' AND "hasPaymentRecord", "chargedAmount"),
-      ('cancelledWithoutPaymentRecord', status = 'CANCELLED' AND NOT "hasPaymentRecord", "chargedAmount"),
-      ('refunded', status = 'REFUNDED', "chargedAmount"),
-      ('refundPendingSettlement', status = 'PAID' AND "refundStatus" = 'AUTHORIZED_PENDING_SETTLEMENT', "refundAmount"),
-      ('simulatedPaid', status = 'PAID' AND "paymentMethod" = ${WEBB_DEMO_PAYMENT_METHOD}, "chargedAmount")
+      ('cancelledAfterPayment', NOT "simulated" AND status = 'CANCELLED' AND "hasPaymentRecord", "chargedAmount"),
+      ('cancelledWithoutPaymentRecord', NOT "simulated" AND status = 'CANCELLED' AND NOT "hasPaymentRecord", "chargedAmount"),
+      ('refunded', NOT "simulated" AND status = 'REFUNDED', "chargedAmount"),
+      ('refundPendingSettlement', NOT "simulated" AND status = 'PAID' AND "refundStatus" = 'AUTHORIZED_PENDING_SETTLEMENT', "refundAmount"),
+      ('simulatedPaid', "simulated" AND status = 'PAID', "chargedAmount")
     ) AS state(kind, included, amount)
     WHERE state.included GROUP BY state.kind
   `;

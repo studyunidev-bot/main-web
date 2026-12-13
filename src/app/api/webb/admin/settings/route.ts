@@ -7,6 +7,7 @@ import { webbHomeSettingsSchema as homePageSettingsSchema } from "@/components/w
 import { webbBrandingSettingsSchema, webbSocialSettingsSchema } from "@/components/webb/webb-social-settings-contract";
 import { WEBB_HOME_IMAGE_KEYS } from "@/server/webb/public-images";
 import { resolveWebbGlobalSalesOpen } from "@/server/webb/public-catalog-policy";
+import { readWebbPublicDemoExamSetId } from "@/server/webb/payment-simulator-policy";
 
 const mutation = z.discriminatedUnion("key", [
   z.object({ key: z.literal("sales"), value: z.object({ openSales: z.boolean() }).strict() }).strict(),
@@ -41,7 +42,7 @@ export async function GET() {
   try {
     const records = await webbPrisma.webbSystemSetting.findMany({ orderBy: { settingKey: "asc" } });
     const data = Object.fromEntries(records.map(({ settingKey, value }) => [settingKey, value]));
-    const serverEnabled = process.env.WEBB_GLOBAL_SALES_OPEN === "true";
+    const serverEnabled = process.env.WEBB_GLOBAL_SALES_OPEN === "true" || readWebbPublicDemoExamSetId(process.env) !== null;
     const salesRuntime = { serverEnabled, open: resolveWebbGlobalSalesOpen(serverEnabled, data.sales) };
     return Response.json({ ok: true, data, salesRuntime }, { headers: { "Cache-Control": "private, no-store" } });
   } catch {

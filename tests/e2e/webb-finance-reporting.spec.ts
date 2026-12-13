@@ -21,7 +21,7 @@ test("Finance uses one server pager and exports the full filtered ledger", async
   await page.goto("/webb/admin/finance");
   const { data, pagination } = await (await loaded).json();
   expect(pagination.total).toBeGreaterThan(50);
-  await expect(page.getByText("ยอดชำระจำลองที่รวมอยู่ในบิลชำระแล้ว", { exact: true })).toBeVisible();
+  await expect(page.getByText("ยอดชำระ Demo แสดงแยกจากรายได้", { exact: true })).toBeVisible();
   const ledger = page.getByRole("region", { name: "ตารางรายการรายงานการเงิน" });
   await expect(ledger).toContainText(`1–10 จาก ${pagination.total.toLocaleString("th-TH")}`);
   await expect(ledger.getByRole("row").nth(1)).toContainText(data[0].ref);

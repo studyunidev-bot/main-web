@@ -44,3 +44,20 @@ test('simulator uses the order creation time and expires exactly at the deadline
   assert.equal(paymentPolicy.webbPaymentOutcome(created, new Date(+deadline - 1), 'success'), 'success');
   assert.equal(paymentPolicy.webbPaymentOutcome(created, deadline, 'success'), 'timeout');
 });
+
+test('public Demo requires an explicit single-set scope and only accepts orders created as Demo', () => {
+  const production = { NODE_ENV: 'production', DATABASE_URL: 'postgresql://localhost/studyunith' };
+  assert.equal(paymentPolicy.readWebbPublicDemoExamSetId(production), null);
+  const configured = { ...production, WEBB_PUBLIC_DEMO_EXAM_SET_ID: ' set-a ' };
+  const scope = paymentPolicy.readWebbPublicDemoExamSetId(configured);
+  assert.equal(scope, 'set-a');
+  assert.equal(isWebbPaymentSimulatorEnabled(configured, 'student'), false);
+
+  const order = { paymentMethod: paymentPolicy.WEBB_DEMO_PAYMENT_METHOD, items: [{ examSetId: 'set-a' }], bundle: null };
+  assert.equal(paymentPolicy.isWebbPublicDemoOrder(order, scope), true);
+  assert.equal(paymentPolicy.isWebbPublicDemoOrder(order, null), false);
+  assert.equal(paymentPolicy.isWebbPublicDemoOrder({ ...order, items: [{ examSetId: 'set-b' }] }, scope), false);
+  assert.equal(paymentPolicy.isWebbPublicDemoOrder({ ...order, paymentMethod: 'PromptPay QR' }, scope), false);
+  assert.equal(paymentPolicy.isWebbPublicDemoOrder({ ...order, items: [...order.items, ...order.items] }, scope), false);
+  assert.equal(paymentPolicy.isWebbPublicDemoOrder({ ...order, bundle: {} }, scope), false);
+});

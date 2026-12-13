@@ -134,6 +134,8 @@ export default function WebBExamCatalog({
   const [salesAction, setSalesAction] = useState<
     "pause-selected" | "open-selected" | ""
   >("");
+  const [saleChanging, setSaleChanging] = useState(false);
+  const [saleError, setSaleError] = useState<{ setId: string; message: string } | null>(null);
   const [partModal, setPartModal] = useState<PartModalState | null>(null);
   const [familyContentDraft, setFamilyContentDraft] =
     useState<FamilyContentDraft | null>(null);
@@ -391,6 +393,7 @@ export default function WebBExamCatalog({
   }, [examPreviewProductId]);
 
   const selected = families.find((family) => family.id === selectedId);
+  const isTgatFamily = (selected?.code || selected?.id)?.toUpperCase() === "TGAT";
   const selectableSubjects = selected?.subjects.filter((subject) => subject.visibility !== "HIDDEN" && subject.visibility !== "RETIRED") ?? [];
   const focusedSubject =
     isSetPage && selected?.flow === "subject-first"
@@ -438,6 +441,7 @@ export default function WebBExamCatalog({
     return () => { active = false; };
   }, [publicationSetId, contentSaveRevision]);
   const primaryOffer = getCatalogSetOffer(selectedSet);
+  const selectedSaleError = saleError?.setId === selectedSet.id ? saleError.message : "";
   const managementProductId = primaryOffer?.productId ?? selectedSet.offers[0]?.productId;
   const solutionsProductId = managementProductId;
   useEffect(() => {
@@ -720,11 +724,11 @@ export default function WebBExamCatalog({
     await refreshCatalogData(true);
   }
 
-  async function persistOfferSalesStatus(offerId: string, status: CatalogStatus) {
+  async function persistOfferSalesStatus(offerId: string, status: CatalogStatus, setName?: string) {
     const response = await fetch(`/api/webb/admin/offers/${encodeURIComponent(offerId)}/status`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status: status === "open" ? "ACTIVE" : "INACTIVE" }),
+      body: JSON.stringify({ status: status === "open" ? "ACTIVE" : "INACTIVE", setName }),
     });
     const result = await response.json().catch(() => null);
     if (!response.ok || !result?.ok) throw new Error(result?.error || "เปลี่ยนสถานะการขายไม่สำเร็จ");
@@ -732,6 +736,10 @@ export default function WebBExamCatalog({
 
   async function updateSelectedSets(status: CatalogStatus): Promise<boolean> {
     if (!selected || !canEdit || selectedSetIds.length === 0) return false;
+    if (isTgatFamily && status === "open" && !canEditManagedDuration) {
+      setMessage("ต้องมีสิทธิ์เผยแพร่ข้อสอบเพื่อเปิดขายชุด TGAT");
+      return false;
+    }
     const selectedIds = new Set(selectedSetIds);
     const selectedSets = familySets(selected).filter((set) => selectedIds.has(set.id));
     const mappedOffers = selectedSets.map((set) => ({ set, offer: getCatalogSetOffer(set) }));
@@ -744,31 +752,61 @@ export default function WebBExamCatalog({
     }
     const offersToUpdate = mappedOffers.flatMap(({ offer }) => {
       if (!offer) return [];
+      if (isTgatFamily) return [offer];
       const isOnSale = offer.status === "open" && offer.productOnSale === true;
       return isOnSale === (status === "open") ? [] : [offer];
     });
+    let completed = 0;
     try {
-      for (const offer of offersToUpdate) await persistOfferSalesStatus(offer.id, status);
+      for (const offer of offersToUpdate) {
+        await persistOfferSalesStatus(offer.id, status);
+        completed += 1;
+      }
       await refreshCatalogData(true);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "เปลี่ยนสถานะการขายไม่สำเร็จ";
+      const reason = error instanceof Error ? error.message : "เปลี่ยนสถานะการขายไม่สำเร็จ";
+      const message = isTgatFamily && completed && completed < offersToUpdate.length
+        ? `อัปเดตแล้ว ${completed} ชุด · ${reason}`
+        : reason;
       setMessage(message);
       toast.error(message);
       await refreshCatalogData();
       return false;
     }
-    setMessage(status === "open" ? "บันทึกการตั้งค่าเปิดขายแล้ว ตรวจสถานะสั่งซื้อจากหน้าภาพรวม" : "พักการขายชุดที่เลือกแล้ว");
+    setMessage(status === "open"
+      ? isTgatFamily ? "เปิดขายชุดที่เลือกแล้ว" : "บันทึกการตั้งค่าเปิดขายแล้ว ตรวจสถานะสั่งซื้อจากหน้าภาพรวม"
+      : "พักการขายชุดที่เลือกแล้ว");
     return true;
   }
 
   async function applySalesAction() {
-    if (!selected || !canEdit) return;
-    const completed = salesAction === "pause-selected"
-      ? await updateSelectedSets("draft")
-      : salesAction === "open-selected" ? await updateSelectedSets("open") : false;
-    if (completed) {
-      setSelectedSetIds([]);
-      setSalesAction("");
+    if (!selected || !canEdit || saleChanging) return;
+    setSaleChanging(true);
+    try {
+      const completed = salesAction === "pause-selected"
+        ? await updateSelectedSets("draft")
+        : salesAction === "open-selected" ? await updateSelectedSets("open") : false;
+      if (completed) {
+        setSelectedSetIds([]);
+        setSalesAction("");
+      }
+    } finally {
+      setSaleChanging(false);
+    }
+  }
+
+  async function changeTgatSetSale(status: CatalogStatus) {
+    if (!primaryOffer || !canEdit || saleChanging || (status === "open" && !canEditManagedDuration)) return;
+    setSaleChanging(true);
+    setSaleError(null);
+    try {
+      await persistOfferSalesStatus(primaryOffer.id, status);
+      await refreshCatalogData(true);
+      toast.success(status === "open" ? "เปิดขายชุดสอบแล้ว" : "พักการขายชุดสอบแล้ว");
+    } catch (error) {
+      setSaleError({ setId: selectedSet.id, message: error instanceof Error ? error.message : "เปลี่ยนสถานะการขายไม่สำเร็จ" });
+    } finally {
+      setSaleChanging(false);
     }
   }
 
@@ -823,7 +861,7 @@ export default function WebBExamCatalog({
 
     const res = await createAdminExamSetApi({
       name: data.name,
-      isActive: data.isOnSale,
+      isActive: !isTgatFamily && data.isOnSale,
       ...parent,
     });
     if (!res.ok) throw new Error("สร้างชุดสอบไม่สำเร็จ");
@@ -838,6 +876,21 @@ export default function WebBExamCatalog({
   }) {
     if (!examSetFormModal.set || !canEdit) throw new Error("ไม่มีสิทธิ์แก้ไขชุดสอบ");
     const targetSet = examSetFormModal.set;
+    if (isTgatFamily) {
+      const offer = getCatalogSetOffer(targetSet);
+      const previouslyOpen = offer?.status === "open";
+      if (data.isOnSale !== previouslyOpen) {
+        if (!offer) throw new Error("กรุณาตั้งค่าแพ็กเกจหลักก่อนเปิดขาย");
+        if (data.isOnSale && !canEditManagedDuration) throw new Error("ต้องมีสิทธิ์เผยแพร่ข้อสอบเพื่อเปิดขายชุด TGAT");
+        await persistOfferSalesStatus(offer.id, data.isOnSale ? "open" : "draft", data.name);
+      } else if (data.name !== targetSet.name) {
+        const result = await updateAdminExamSetApi(targetSet.id, { name: data.name });
+        if (!result.ok) throw new Error("แก้ไขชื่อชุดสอบไม่สำเร็จ");
+      }
+      await refreshCatalogData(true);
+      toast.success(`บันทึกการแก้ไขชุดสอบ "${data.name}" แล้ว`);
+      return;
+    }
     const res = await updateAdminExamSetApi(targetSet.id, {
       name: data.name,
       isActive: data.isOnSale,
@@ -1394,6 +1447,37 @@ export default function WebBExamCatalog({
                     ? " · วิชาย่อยนี้มีชุดสอบแยกกัน"
                     : ""}
                 </p>
+                {isTgatFamily && selectedSet.id && (
+                  <section aria-label="สถานะการขายชุดสอบ" className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h3 className="text-sm font-semibold">
+                          {isCatalogSetOnSale(primaryOffer) ? "เปิดขายแล้ว" : "ยังไม่เปิดขาย"}
+                        </h3>
+                        {!selectedSaleError && !isCatalogSetOnSale(primaryOffer) && (
+                          <p className="mt-1 text-xs text-slate-600">
+                            {primaryOffer?.saleReadiness?.reasons.join(" · ") || "กรุณาตั้งค่าแพ็กเกจหลักของชุดสอบ"}
+                          </p>
+                        )}
+                      </div>
+                      {primaryOffer && canEdit && (
+                        <div className="flex flex-wrap gap-2">
+                          {!isCatalogSetOnSale(primaryOffer) && canEditManagedDuration && (
+                            <button type="button" className={primaryButton} disabled={saleChanging} onClick={() => void changeTgatSetSale("open")}>
+                              เปิดขาย
+                            </button>
+                          )}
+                          {primaryOffer.status === "open" && (
+                            <button type="button" className={secondaryButton} disabled={saleChanging} onClick={() => void changeTgatSetSale("draft")}>
+                              พักขาย
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                    {selectedSaleError && <p role="alert" className="mt-2 text-sm text-rose-700">{selectedSaleError}</p>}
+                  </section>
+                )}
                 {publicationSetId && (() => {
                   const status = overviewPublication?.data;
                   const failed = overviewPublication && !status;
@@ -1588,6 +1672,7 @@ export default function WebBExamCatalog({
             family={selected}
             subject={selectedSubject}
             initialSet={examSetFormModal.set}
+            canOpenSale={!isTgatFamily || canEditManagedDuration}
             onClose={() => setExamSetFormModal({ isOpen: false, mode: "create", set: null })}
             onSubmit={examSetFormModal.mode === "create" ? handleCreateExamSet : handleEditExamSet}
           />

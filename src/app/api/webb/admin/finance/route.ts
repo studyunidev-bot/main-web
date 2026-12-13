@@ -1,6 +1,7 @@
 import { authorizeWebbAdmin } from "@/server/webb/permissions";
 import { webbPrisma } from "@/server/webb/prisma";
 import { financeLifecycleQuery, projectFinanceByDay, projectFinanceLifecycle } from "@/server/webb/finance-projection";
+import { WEBB_DEMO_PAYMENT_METHOD } from "@/server/webb/payment-simulator-policy";
 import { z } from "zod";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
@@ -21,7 +22,10 @@ export async function GET(request: Request) {
 
   try {
     const { from, to } = parsed.data;
-    const where = from || to ? { day: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : undefined;
+    const where = {
+      paymentMethod: { not: WEBB_DEMO_PAYMENT_METHOD },
+      ...(from || to ? { day: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
+    };
     const [groups, dayGroups, lifecycleRows] = await webbPrisma.$transaction([
       webbPrisma.webbOrder.groupBy({
         by: ["status"], where,
@@ -48,7 +52,7 @@ export async function GET(request: Request) {
         states,
         byDay: projectFinanceByDay(dayGroups),
         lifecycle: projectFinanceLifecycle(lifecycleRows),
-        definition: "Order amounts by stored Bangkok order day and current status. Refund authorizations and simulated payments are identified separately. Totals do not measure provider settlement.",
+        definition: "Order amounts by stored Bangkok order day and current status. Demo orders are excluded from financial totals and successful Demo payments are reported separately. Totals do not measure provider settlement.",
       },
     }, { headers: { "Cache-Control": "private, no-store" } });
   } catch {

@@ -368,7 +368,7 @@ export default function WebBDashboardMetrics({
           <h3 className="text-base font-bold text-slate-900">
             ภาพรวมแพลตฟอร์มฝึกสอบ
           </h3>
-          {liveApi && <p className="text-xs text-slate-500">GMV คือยอดเรียกเก็บตามวันเปิดบิลของบิลสถานะชำระแล้ว รวมบิลจำลองถ้ามี</p>}
+          {liveApi && <p className="text-xs text-slate-500">GMV คือยอดเรียกเก็บตามวันเปิดบิลของบิลที่ชำระแล้ว ยอดชำระ Demo แสดงในประวัติคำสั่งซื้อ</p>}
         </div>
         <span className="text-xs font-semibold text-slate-500">ช่วงวันที่</span>
         <WebBThaiDatePicker

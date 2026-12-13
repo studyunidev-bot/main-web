@@ -196,20 +196,25 @@ test("Dashboard counts backdated orders on their stored business day", async ({ 
     expect(result.rows).toHaveLength(2);
     return Promise.all(result.rows.map(async ({ day }) => {
       const totals = await db.query(`
+        WITH reportable AS (
+          SELECT * FROM webb_orders WHERE day = $1 AND "paymentMethod" <> 'Payment Simulator (Demo)'
+        )
         SELECT COUNT(*)::int AS orders,
           COALESCE(SUM("chargedAmount") FILTER (WHERE status = 'PAID'), 0)::float8 AS gmv,
-          (SELECT COUNT(*)::int FROM webb_order_items i JOIN webb_orders o ON o.id = i."orderId"
-            WHERE o.day = $1 AND o.status = 'PAID') AS units,
+          (SELECT COUNT(*)::int FROM webb_order_items i JOIN reportable o ON o.id = i."orderId"
+            WHERE o.status = 'PAID') AS units,
           (SELECT COUNT(DISTINCT (i."productId", i."setId"))::int FROM webb_order_items i
-            JOIN webb_orders o ON o.id = i."orderId" WHERE o.day = $1 AND o.status = 'PAID') AS sku
-        FROM webb_orders WHERE day = $1
+            JOIN reportable o ON o.id = i."orderId" WHERE o.status = 'PAID') AS sku,
+          (SELECT COUNT(*)::int FROM webb_orders WHERE day = $1) AS "ledgerCount"
+        FROM reportable
       `, [day]);
       const statuses = await db.query(`
         SELECT status::text, COUNT(*)::int AS count, SUM("chargedAmount")::float8 AS "chargedAmount",
-          SUM("baseAmount")::float8 AS "baseAmount" FROM webb_orders WHERE day = $1
+          SUM("baseAmount")::float8 AS "baseAmount" FROM webb_orders WHERE day = $1 AND "paymentMethod" <> 'Payment Simulator (Demo)'
         GROUP BY status ORDER BY status::text
       `, [day]);
-      return { day, metrics: totals.rows[0], statuses: statuses.rows };
+      const { ledgerCount, ...metrics } = totals.rows[0];
+      return { day, metrics, ledgerCount, statuses: statuses.rows };
     }));
   });
   const [current, comparison] = days;
@@ -218,17 +223,17 @@ test("Dashboard counts backdated orders on their stored business day", async ({ 
   expect(response.status()).toBe(200);
   const { data } = await response.json();
   expect(data.report.current.metrics).toEqual(current.metrics);
-  expect(data.report.current.buckets).toEqual([{ day: current.day, ...current.metrics }]);
+  expect(data.report.current.buckets).toEqual(current.statuses.length ? [{ day: current.day, ...current.metrics }] : []);
   expect(data.report.comparison.metrics).toEqual(comparison.metrics);
-  expect(data.report.comparison.buckets).toEqual([{ day: comparison.day, ...comparison.metrics }]);
+  expect(data.report.comparison.buckets).toEqual(comparison.statuses.length ? [{ day: comparison.day, ...comparison.metrics }] : []);
   expect(data.trend.buckets).toEqual(current.statuses.map((row) => ({ day: current.day, ...row })));
   expect(data.period.breakdowns.ordersByStatus.sort((a: { status: string }, b: { status: string }) => a.status.localeCompare(b.status))).toEqual(current.statuses);
   const orders = await request.get(`/api/webb/admin/orders?from=${current.day}&to=${current.day}&limit=1`);
   expect(orders.status()).toBe(200);
-  expect((await orders.json()).pagination.total).toBe(current.metrics.orders);
+  expect((await orders.json()).pagination.total).toBe(current.ledgerCount);
   const csv = await request.get(`/api/webb/admin/orders/export?from=${current.day}&to=${current.day}`);
   expect(csv.status()).toBe(200);
-  expect((await csv.text()).trim().split("\r\n").length).toBe(current.metrics.orders + 1);
+  expect((await csv.text()).trim().split("\r\n").length).toBe(current.ledgerCount + 1);
 });
 
 test("Dashboard applicants finds and exports profiles outside the initial 500", async ({ page, baseURL, request }) => {

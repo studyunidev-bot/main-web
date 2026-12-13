@@ -4,7 +4,8 @@ import { readWebbCatalog } from "@/server/webb/catalog-service";
 import { inspectWebbOrderIdempotency, isSerializationConflict, normalizeWebbOrderItems, retryWebbOrderTransaction, webbOrderRefForIdempotency } from "@/server/webb/order-idempotency-core";
 import { webbPrisma } from "@/server/webb/prisma";
 import { webbBangkokDay } from "@/server/webb/dashboard-reporting";
-import { isWebbPaymentSimulatorEnabled, WEBB_DEMO_PAYMENT_METHOD, withWebbPaymentWindow } from "@/server/webb/payment-simulator-policy";
+import { isWebbPaymentSimulatorEnabled, isWebbPublicDemoOrder, readWebbPublicDemoExamSetId, WEBB_DEMO_PAYMENT_METHOD, withWebbPaymentWindow } from "@/server/webb/payment-simulator-policy";
+import { resolveWebbGlobalSalesOpen } from "@/server/webb/public-catalog-policy";
 
 export const runtime = "nodejs";
 
@@ -19,14 +20,21 @@ export async function GET(request: Request) {
   if (orderRef !== null && (!orderRef || orderRef !== orderRef.trim() || orderRef.length > 128)) {
     return Response.json({ ok: false, error: "เลขคำสั่งซื้อไม่ถูกต้อง" }, { status: 400 });
   }
-  const simulatorEnabled = isWebbPaymentSimulatorEnabled(process.env, identity.student.id);
+  const demoExamSetId = readWebbPublicDemoExamSetId(process.env);
+  const localSimulatorEnabled = demoExamSetId === null && isWebbPaymentSimulatorEnabled(process.env, identity.student.id);
   try {
-    const orders = await webbPrisma.webbOrder.findMany({
-      where: { studentId: identity.student.id, ...(orderRef === null ? {} : { orderRef }) },
-      include: { items: true, purchases: { select: { id: true, productId: true, examSetId: true, examVersionId: true, setName: true, manifestHash: true, versionBindingStatus: true, examStatus: true, revocation: { select: { id: true } } } }, bundle: true },
-      orderBy: { createdAt: "desc" },
-    });
-    return Response.json({ ok: true, data: orders.map((order) => withWebbPaymentWindow(order, simulatorEnabled)), simulatorEnabled, serverTime: new Date() }, { headers: { "Cache-Control": "private, no-store" } });
+    const [orders, salesSetting] = await Promise.all([
+      webbPrisma.webbOrder.findMany({
+        where: { studentId: identity.student.id, ...(orderRef === null ? {} : { orderRef }) },
+        include: { items: true, purchases: { select: { id: true, productId: true, examSetId: true, examVersionId: true, setName: true, manifestHash: true, versionBindingStatus: true, examStatus: true, revocation: { select: { id: true } } } }, bundle: true },
+        orderBy: { createdAt: "desc" },
+      }),
+      demoExamSetId ? webbPrisma.webbSystemSetting.findUnique({ where: { settingKey: "sales" }, select: { value: true } }) : null,
+    ]);
+    const demoOpen = demoExamSetId !== null && resolveWebbGlobalSalesOpen(true, salesSetting?.value);
+    const data = orders.map((order) => withWebbPaymentWindow(order, localSimulatorEnabled ||
+      (demoOpen && isWebbPublicDemoOrder(order, demoExamSetId))));
+    return Response.json({ ok: true, data, simulatorEnabled: localSimulatorEnabled || demoOpen, serverTime: new Date() }, { headers: { "Cache-Control": "private, no-store" } });
   } catch {
     return Response.json({ ok: false, error: "ไม่สามารถโหลดประวัติคำสั่งซื้อได้" }, { status: 503 });
   }
@@ -36,10 +44,14 @@ export async function POST(request: Request) {
   if (!isSameOriginMutation(request)) return Response.json({ ok: false, error: "คำขอไม่ถูกต้อง" }, { status: 403 });
   const identity = await getWebbStudentIdentity(request);
   if (!identity) return Response.json({ ok: false, error: "Authentication required" }, { status: 401 });
-  const simulatorEnabled = isWebbPaymentSimulatorEnabled(process.env, identity.student.id);
-  const orderResponse = (order: { createdAt: Date }, replayed: boolean) => Response.json({
-    ok: true, data: withWebbPaymentWindow(order, simulatorEnabled), replayed, simulatorEnabled, serverTime: new Date(),
-  }, { status: replayed ? 200 : 201, headers: { "Cache-Control": "private, no-store" } });
+  const demoExamSetId = readWebbPublicDemoExamSetId(process.env);
+  const localSimulatorEnabled = demoExamSetId === null && isWebbPaymentSimulatorEnabled(process.env, identity.student.id);
+  const orderResponse = <T extends Parameters<typeof isWebbPublicDemoOrder>[0] & { createdAt: Date }>(order: T, replayed: boolean) => {
+    const simulatorEnabled = localSimulatorEnabled || isWebbPublicDemoOrder(order, demoExamSetId);
+    return Response.json({
+      ok: true, data: withWebbPaymentWindow(order, simulatorEnabled), replayed, simulatorEnabled, serverTime: new Date(),
+    }, { status: replayed ? 200 : 201, headers: { "Cache-Control": "private, no-store" } });
+  };
   const idempotencyKey = request.headers.get("idempotency-key");
   if (!idempotencyKey || idempotencyKey.length > 200 || idempotencyKey.trim() !== idempotencyKey || /[\u0000-\u001f\u007f]/.test(idempotencyKey)) {
     return Response.json({ ok: false, error: "กรุณาระบุ Idempotency Key ที่ถูกต้อง" }, { status: 400 });
@@ -47,6 +59,9 @@ export async function POST(request: Request) {
   const parsed = schema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return Response.json({ ok: false, error: "กรุณาระบุ Offer และ Exam Set ที่ต้องการซื้อ" }, { status: 400 });
   const items = normalizeWebbOrderItems(parsed.data.items);
+  if (demoExamSetId !== null && (items.length !== 1 || items[0].examSetId !== demoExamSetId)) {
+    return Response.json({ ok: false, error: "ซื้อแบบ Demo ได้เฉพาะชุดที่กำหนด" }, { status: 409 });
+  }
   const quoteBySelection = new Map(parsed.data.items.map((item) => [JSON.stringify([item.offerId, item.examSetId]), item.quote]));
   const unique = new Set(items.map((item) => `${item.offerId}\0${item.examSetId}`));
   if (unique.size !== parsed.data.items.length) return Response.json({ ok: false, error: "รายการซื้อซ้ำในคำสั่งซื้อเดียว" }, { status: 400 });
@@ -106,7 +121,7 @@ export async function POST(request: Request) {
           baseAmount,
           chargedAmount,
           currencyCode: "THB",
-          paymentMethod: simulatorEnabled ? WEBB_DEMO_PAYMENT_METHOD : "ยังไม่ได้เลือกช่องทางชำระเงิน",
+          paymentMethod: localSimulatorEnabled || demoExamSetId !== null ? WEBB_DEMO_PAYMENT_METHOD : "ยังไม่ได้เลือกช่องทางชำระเงิน",
           status: "PENDING",
           createdAt: now,
           day: webbBangkokDay(now),

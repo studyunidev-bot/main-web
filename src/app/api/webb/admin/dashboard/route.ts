@@ -3,6 +3,7 @@ import { authorizeWebbAdmin } from "@/server/webb/permissions";
 import { webbPrisma } from "@/server/webb/prisma";
 import { dashboardDateRangeUtc, dashboardPeriodMetrics } from "@/server/webb/dashboard-reporting";
 import { currentAdminResults } from "@/server/webb/admin-results-reporting";
+import { WEBB_DEMO_PAYMENT_METHOD } from "@/server/webb/payment-simulator-policy";
 import { z } from "zod";
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
@@ -40,6 +41,7 @@ async function dashboardPeriodReport(from?: string, to?: string) {
       FROM "webb_orders" AS o
       WHERE (${from ?? null}::text IS NULL OR o.day >= ${from ?? null}::text)
         AND (${to ?? null}::text IS NULL OR o.day <= ${to ?? null}::text)
+        AND o."paymentMethod" <> ${WEBB_DEMO_PAYMENT_METHOD}
     ), paid_skus_by_day AS (
       SELECT orders.day, COUNT(DISTINCT (item."productId", item."setId"))::int AS "skuCount"
       FROM per_order AS orders
@@ -118,10 +120,13 @@ export async function GET(request: Request) {
       ...(fromInstant ? { gte: fromInstant } : {}),
       ...(toExclusive ? { lt: toExclusive } : {}),
     } } : undefined;
-    const orderDayFilter = from || to ? { day: {
-      ...(from ? { gte: from } : {}),
-      ...(to ? { lte: to } : {}),
-    } } : undefined;
+    const orderDayFilter = {
+      paymentMethod: { not: WEBB_DEMO_PAYMENT_METHOD },
+      ...(from || to ? { day: {
+        ...(from ? { gte: from } : {}),
+        ...(to ? { lte: to } : {}),
+      } } : {}),
+    };
     const [students, orders, paidOrders, pendingOrders, purchases, attempts, interruptedAttempts,
       resultMetrics, pendingTickets, onSaleProducts, orderStatuses,
       attemptStatuses, ticketStatuses, currentReport, comparisonReport] = await Promise.all([

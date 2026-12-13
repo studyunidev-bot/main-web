@@ -78,9 +78,10 @@ test('Cancelling a paid order hides its submitted result from the Student and pr
     expect(cancelled.ok(), await cancelled.text()).toBeTruthy();
     expect((await cancelled.json()).data.status).toBe('ยกเลิก');
     const afterCancellation = (await (await admin.get('/api/webb/admin/finance')).json()).data;
-    expect(afterCancellation.lifecycle.cancelledAfterPayment.count).toBe(beforeCancellation.lifecycle.cancelledAfterPayment.count + 1);
-    expect(afterCancellation.lifecycle.cancelledAfterPayment.amount).toBeCloseTo(beforeCancellation.lifecycle.cancelledAfterPayment.amount + order.chargedAmount);
-    expect(afterCancellation.states.PAID.chargedAmount).toBeCloseTo(beforeCancellation.states.PAID.chargedAmount - order.chargedAmount);
+    expect(afterCancellation.lifecycle.cancelledAfterPayment).toEqual(beforeCancellation.lifecycle.cancelledAfterPayment);
+    expect(afterCancellation.lifecycle.simulatedPaid.count).toBe(beforeCancellation.lifecycle.simulatedPaid.count - 1);
+    expect(afterCancellation.lifecycle.simulatedPaid.amount).toBeCloseTo(beforeCancellation.lifecycle.simulatedPaid.amount - order.chargedAmount);
+    expect(afterCancellation.states.PAID).toEqual(beforeCancellation.states.PAID);
 
     for (const path of ['/api/webb/exam/entitlements', '/api/webb/student/history', '/api/webb/student/results', resultPath]) {
       const after = await request.get(path);
@@ -197,18 +198,21 @@ test('Admin reports follow payment outcomes, refund authorization and retry deci
       expect((await pay(order.id, outcome)).data.status).toBe(status);
       expect((await pay(order.id, outcome)).replayed).toBe(true);
       const report = await finance();
-      expect(report.states[status].count).toBe((before.states[status]?.count ?? 0) + 1);
-      expect(report.states.PAID?.chargedAmount ?? 0).toBe(before.states.PAID?.chargedAmount ?? 0);
+      expect(report.states[status]).toEqual(before.states[status]);
+      expect(report.states.PAID).toEqual(before.states.PAID);
     }
-    expect((await finance()).lifecycle.cancelledWithoutPaymentRecord.count).toBe(before.lifecycle.cancelledWithoutPaymentRecord.count + 1);
+    expect((await finance()).lifecycle.cancelledWithoutPaymentRecord).toEqual(before.lifecycle.cancelledWithoutPaymentRecord);
     const order = await createOrder();
-    expect((await finance()).states.PENDING.count).toBe((before.states.PENDING?.count ?? 0) + 1);
+    expect((await finance()).states.PENDING).toEqual(before.states.PENDING);
     const { purchases: [purchase] } = await pay(order.id, 'success');
     const paid = await finance();
     expect(paid.lifecycle.simulatedPaid).toEqual({
       count: before.lifecycle.simulatedPaid.count + 1, amount: before.lifecycle.simulatedPaid.amount + order.chargedAmount,
     });
-    expect(paid.states.PAID.chargedAmount).toBeCloseTo((before.states.PAID?.chargedAmount ?? 0) + order.chargedAmount);
+    expect(paid.states.PAID).toEqual(before.states.PAID);
+    expect(await read(`/api/webb/admin/orders?q=${encodeURIComponent(order.orderRef)}`)).toMatchObject({
+      data: [{ ref: order.orderRef, method: 'Payment Simulator (Demo)' }],
+    });
 
     const createRequest = async (type: string, attemptId?: string) => {
       const response = await request.post('/api/webb/student/requests', {
@@ -224,11 +228,8 @@ test('Admin reports follow payment outcomes, refund authorization and retry deci
     });
     expect(approvedRefund.status(), await approvedRefund.text()).toBe(200);
     const authorized = await finance();
-    expect(authorized.lifecycle.refundPendingSettlement).toEqual({
-      count: before.lifecycle.refundPendingSettlement.count + 1,
-      amount: before.lifecycle.refundPendingSettlement.amount + order.chargedAmount,
-    });
-    expect(authorized.states.PAID.chargedAmount).toBe(paid.states.PAID.chargedAmount);
+    expect(authorized.lifecycle.refundPendingSettlement).toEqual(before.lifecycle.refundPendingSettlement);
+    expect(authorized.states.PAID).toEqual(paid.states.PAID);
     expect(authorized.lifecycle.refunded).toEqual(before.lifecycle.refunded);
 
     const start = async () => {
@@ -267,7 +268,7 @@ test('Admin reports follow payment outcomes, refund authorization and retry deci
       }
       if (action === 'REJECT') expect(await resultRows(firstResult.id)).toMatchObject([{ id: firstResult.id }]);
       else expect(await resultRows(firstResult.id)).toHaveLength(0);
-      expect((await finance()).states.PAID.chargedAmount).toBe(paid.states.PAID.chargedAmount);
+      expect((await finance()).states.PAID).toEqual(paid.states.PAID);
     }
     const second = await start();
     expect(await resultRows(firstResult.id)).toHaveLength(0);
@@ -285,7 +286,7 @@ test('Admin reports follow payment outcomes, refund authorization and retry deci
     expect(revoke.status(), await revoke.text()).toBe(200);
     expect(await resultRows(secondResult.id)).toHaveLength(0);
     expect(await resultRows(secondResult.id, 'history')).toMatchObject([{ id: secondResult.id, historyReason: 'REVOKED', rankPosition: null }]);
-    expect((await finance()).states.PAID.chargedAmount).toBe(paid.states.PAID.chargedAmount);
+    expect((await finance()).states.PAID).toEqual(paid.states.PAID);
     const learnerResult = await request.get(`/api/webb/student/results?result=${secondResult.id}`);
     expect((await learnerResult.json()).data).toHaveLength(0);
     const refundStatus = await admin.patch('/api/webb/admin/orders', {
@@ -294,7 +295,7 @@ test('Admin reports follow payment outcomes, refund authorization and retry deci
     expect(refundStatus.status(), await refundStatus.text()).toBe(200);
     const refunded = await finance();
     expect(refunded.states.PAID?.chargedAmount ?? 0).toBeCloseTo(before.states.PAID?.chargedAmount ?? 0);
-    expect(refunded.lifecycle.refunded.count).toBe(before.lifecycle.refunded.count + 1);
+    expect(refunded.lifecycle.refunded).toEqual(before.lifecycle.refunded);
     expect(refunded.lifecycle.refundPendingSettlement).toEqual(before.lifecycle.refundPendingSettlement);
     expect(await resultRows(secondResult.id, 'history')).toMatchObject([{ id: secondResult.id, historyReason: 'REFUNDED' }]);
 
@@ -317,11 +318,13 @@ test('Admin reports follow payment outcomes, refund authorization and retry deci
     const bundleOrder = (await checkout.json()).data;
     expect((await pay(bundleOrder.id, 'success')).purchases).toHaveLength(2);
     const afterBundle = (await dashboard()).report.current.metrics;
-    expect(afterBundle).toMatchObject({
-      gmv: beforeBundle.gmv + 500, units: beforeBundle.units + 1,
-      orders: beforeBundle.orders + 1, sku: beforeBundle.sku + 1,
+    expect(afterBundle).toEqual(beforeBundle);
+    const bundleFinance = await finance();
+    expect(bundleFinance.states.PAID?.chargedAmount ?? 0).toBe(afterBundle.gmv);
+    expect(bundleFinance.lifecycle.simulatedPaid).toMatchObject({
+      count: before.lifecycle.simulatedPaid.count + 1,
+      amount: before.lifecycle.simulatedPaid.amount + bundleOrder.chargedAmount,
     });
-    expect((await finance()).states.PAID.chargedAmount).toBe(afterBundle.gmv);
   } finally {
     try {
       if (studentId) {

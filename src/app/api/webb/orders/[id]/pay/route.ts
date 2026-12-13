@@ -6,7 +6,8 @@ import { isSerializationConflict, retryWebbOrderTransaction } from "@/server/web
 import { isOrderPartScopeCurrent, readDisabledExamPartIds, readOfferPartScope } from "@/server/webb/exam-part-availability";
 import { historicalRegradeClosedMessage, readWebbActiveRegradeVersionIds } from "@/server/webb/active-regrade";
 import { verifyWebbBundleSnapshot } from "@/server/webb/bundle-checkout-contract";
-import { isWebbPaymentSimulatorEnabled, WEBB_DEMO_PAYMENT_METHOD, webbPaymentOutcome, withWebbPaymentWindow } from "@/server/webb/payment-simulator-policy";
+import { isWebbPaymentSimulatorEnabled, isWebbPublicDemoOrder, readWebbPublicDemoExamSetId, WEBB_DEMO_PAYMENT_METHOD, webbPaymentOutcome, withWebbPaymentWindow } from "@/server/webb/payment-simulator-policy";
+import { resolveWebbGlobalSalesOpen } from "@/server/webb/public-catalog-policy";
 
 export const runtime = "nodejs";
 
@@ -17,7 +18,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   if (!isSameOriginMutation(request)) return Response.json({ ok: false, error: "คำขอไม่ถูกต้อง" }, { status: 403 });
   const identity = await getWebbStudentIdentity(request);
   if (!identity) return Response.json({ ok: false, error: "Authentication required" }, { status: 401 });
-  if (!isWebbPaymentSimulatorEnabled(process.env, identity.student.id)) return Response.json({ ok: false, error: "Payment Simulator is not enabled for this test account" }, { status: 403 });
+  const demoExamSetId = readWebbPublicDemoExamSetId(process.env);
+  if (demoExamSetId === null && !isWebbPaymentSimulatorEnabled(process.env, identity.student.id)) return Response.json({ ok: false, error: "Payment Simulator is not enabled for this test account" }, { status: 403 });
   const parsed = schema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return Response.json({ ok: false, error: "สถานะการชำระเงินไม่ถูกต้อง" }, { status: 400 });
   const { id: orderIdentifier } = await context.params;
@@ -28,6 +30,9 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         include: { items: { include: { examVersion: true } }, purchases: true, bundle: true },
       });
       if (!order) throw new Error("ORDER_NOT_FOUND");
+      if (demoExamSetId !== null && !isWebbPublicDemoOrder(order, demoExamSetId)) {
+        throw new Error("ORDER_NOT_PUBLIC_DEMO");
+      }
       const now = new Date();
       const outcome = order.status === "PENDING" || order.status === "EXPIRED" ?
         webbPaymentOutcome(order.createdAt, now, parsed.data.outcome) : parsed.data.outcome;
@@ -35,6 +40,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       if (order.status === nextStatus) return { order, replayed: true };
       if (order.status === "PAID") throw new Error("ORDER_ALREADY_PAID");
       if (order.status !== "PENDING") throw new Error("ORDER_NOT_PENDING");
+      if (demoExamSetId !== null) {
+        const sales = await tx.webbSystemSetting.findUnique({ where: { settingKey: "sales" }, select: { value: true } });
+        if (!resolveWebbGlobalSalesOpen(true, sales?.value)) throw new Error("PUBLIC_DEMO_SALES_PAUSED");
+      }
 
       if (nextStatus === "PAID") {
         if (!order.items.length || order.purchases.length) throw new Error("ORDER_ENTITLEMENT_STATE_INVALID");
@@ -135,6 +144,8 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return Response.json({ ok: true, data: withWebbPaymentWindow(result.order, true), purchases: result.order.purchases, replayed: result.replayed, simulatorEnabled: true, serverTime: new Date() }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     const knownErrors: Record<string, [number, string]> = {
+      ORDER_NOT_PUBLIC_DEMO: [403, "คำสั่งซื้อนี้ไม่รองรับการชำระเงินแบบ Demo"],
+      PUBLIC_DEMO_SALES_PAUSED: [409, "ระบบปิดรับการชำระเงินแบบ Demo ชั่วคราว"],
       ORDER_PART_SCOPE_CHANGED: [409, "รายละเอียดชุดสอบมีการเปลี่ยนแปลง กรุณาตรวจสอบรายการล่าสุดก่อนยืนยันซื้อ"],
       ORDER_NOT_FOUND: [404, "ไม่พบคำสั่งซื้อ"],
       ORDER_ALREADY_PAID: [409, "คำสั่งซื้อนี้ชำระเงินแล้ว"],

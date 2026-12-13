@@ -17,7 +17,7 @@ export function readWebbPaymentOrder(value: unknown, payload: unknown) {
     status: row.status,
     paidAt: typeof row.paidAt === "string" ? row.paidAt : undefined,
     paymentMethod: typeof row.paymentMethod === "string" ? row.paymentMethod : undefined,
-    simulatorEnabled: envelope.simulatorEnabled === true,
+    simulatorEnabled: typeof row.simulatorEnabled === "boolean" ? row.simulatorEnabled : envelope.simulatorEnabled === true,
     deadline: Number.isFinite(expiresAt) && Number.isFinite(serverTime) ? Date.now() + expiresAt - serverTime : null,
     itemCount: row.items.length,
     items: row.items.map(record),

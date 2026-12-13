@@ -97,10 +97,22 @@ export async function PATCH(request: Request, { params }: Context) {
           where: { id: examSetId },
           include: {
             ...examFamilyRelations,
-            offers: { select: { offer: { select: { status: true, product: { select: { isTrial: true } } } } } },
+            offers: { select: {
+              versionBindingStatus: true,
+              examVersion: { select: { status: true } },
+              offer: { select: {
+                status: true,
+                product: { select: { isTrial: true, isActive: true, isPublished: true, isOnSale: true } },
+              } },
+            } },
           },
         });
         if (!existing) throw new Error("WEBB_EXAM_SET_NOT_FOUND");
+        const wouldExposeTgatSale = isActive === true && !existing.isActive && existing.family?.code.toUpperCase() === "TGAT" &&
+          existing.offers.some(({ offer, examVersion, versionBindingStatus }) =>
+            offer.status === "ACTIVE" && versionBindingStatus === "KNOWN" && examVersion?.status === "PUBLISHED" &&
+            !offer.product.isTrial && offer.product.isActive && offer.product.isPublished && offer.product.isOnSale);
+        if (wouldExposeTgatSale) throw new Error("WEBB_TGAT_SET_REQUIRES_SALE_ACTION");
         const [warningSetting, durationSettings] = await Promise.all([
           tx.webbSystemSetting.findUnique({
             where: { settingKey: examSetTimeWarningSettingKey(examSetId) }, select: { value: true },
@@ -224,6 +236,9 @@ export async function PATCH(request: Request, { params }: Context) {
     return Response.json({ ok: true, data: updated });
   } catch (error) {
     if (error instanceof ExamDurationSettingsError) return Response.json({ ok: false, error: error.message }, { status: error.status });
+    if (error instanceof Error && error.message === "WEBB_TGAT_SET_REQUIRES_SALE_ACTION") {
+      return Response.json({ ok: false, error: "กรุณาเปิดขายชุด TGAT จากหน้าภาพรวมชุดสอบ" }, { status: 409 });
+    }
     if (error instanceof Error && error.message === "WEBB_EXAM_SET_NOT_FOUND") {
       return Response.json({ ok: false, error: "ไม่พบชุดสอบ" }, { status: 404 });
     }

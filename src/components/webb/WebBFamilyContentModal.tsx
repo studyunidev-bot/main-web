@@ -6,6 +6,7 @@ import { LuX } from "react-icons/lu";
 import { WEBB_MOCK_IMAGE } from "./data";
 import WebBAdminInput from "./WebBAdminInput";
 import WebBModalPortal from "./WebBModalPortal";
+import type { CatalogFamily } from "./webb-exam-catalog-data";
 import { inputClass, primaryButton, secondaryButton } from "./admin/catalog-styles";
 import {
   compressCoverImage,
@@ -18,11 +19,14 @@ type WebBFamilyContentModalModel = {
   saveFamilyContent: (event: FormEvent<HTMLFormElement>) => void;
   familyContentSaving: boolean;
   canEditManagedDuration: boolean;
+  familyVisibility?: CatalogFamily["visibility"];
+  publishTgatFamily: () => Promise<void>;
 };
 
 export default function WebBFamilyContentModal({ model }: { model: WebBFamilyContentModalModel }) {
-  const { familyContentDraft, setFamilyContentDraft, saveFamilyContent, familyContentSaving, canEditManagedDuration } = model;
+  const { familyContentDraft, setFamilyContentDraft, saveFamilyContent, familyContentSaving, canEditManagedDuration, familyVisibility, publishTgatFamily } = model;
   const canEditDuration = !familyContentDraft?.hasSeparateDuration || canEditManagedDuration;
+  const canPublishFamily = canEditManagedDuration && (familyVisibility === "DRAFT" || familyVisibility === "COMING_SOON");
   return <>
 {familyContentDraft && (
         <WebBModalPortal>
@@ -46,7 +50,7 @@ export default function WebBFamilyContentModal({ model }: { model: WebBFamilyCon
                   <p className="mt-1 text-xs text-slate-500">
                     {familyContentDraft.isAlevel
                       ? "ข้อมูลและเวลาสอบต่อวิชาที่บันทึกจะแสดงบนหน้าบ้าน"
-                      : familyContentDraft.hasSeparateDuration
+                      : familyContentDraft.isTgat || familyContentDraft.hasSeparateDuration
                         ? "ข้อมูลที่บันทึกจะแสดงบนหน้าบ้าน"
                         : "ข้อมูลตัวอย่างจะบันทึกในเบราว์เซอร์นี้และแสดงบนหน้าบ้าน"}
                   </p>
@@ -62,6 +66,19 @@ export default function WebBFamilyContentModal({ model }: { model: WebBFamilyCon
                 </button>
               </header>
               <form onSubmit={saveFamilyContent} className="space-y-4 p-5">
+                {familyContentDraft.isTgat && familyVisibility && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                    <p className="text-sm text-slate-700" role="status">
+                      สถานะหมวด TGAT · {familyVisibility === "AVAILABLE" ? "เผยแพร่แล้ว" : "ยังไม่เผยแพร่สำหรับการสั่งซื้อ"}
+                    </p>
+                    {canPublishFamily && (
+                      <button type="button" className={secondaryButton} disabled={familyContentSaving}
+                        onClick={() => void publishTgatFamily()}>
+                        เผยแพร่หมวด TGAT
+                      </button>
+                    )}
+                  </div>
+                )}
                 <label className="block text-sm font-semibold text-slate-700">
                   ชื่อหมวดวิชา
                   <WebBAdminInput

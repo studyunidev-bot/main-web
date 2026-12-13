@@ -167,6 +167,8 @@ export function buildCatalogFamiliesFromApi(
         id: famId,
         dbId: famNode.id,
         code: famNode.code,
+        position: famNode.position,
+        visibility: famNode.visibility,
         name: famNode.name,
         description: famNode.description || "",
         homeSubtitle: famNode.homeSubtitle || "",

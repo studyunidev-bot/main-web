@@ -18,6 +18,7 @@ const subjectCount = { _count: { select: { examSets: true } } } as const;
 const taxonomyFields = { code: taxonomyCode, name: taxonomyName, description: z.string().trim().max(1000).default(""), position: z.number().int().min(0).default(0), visibility };
 const familyInput = z.object({
   ...taxonomyFields,
+  visibility: visibility.optional(),
   homeSubtitle: z.string().trim().max(240).default(""),
   purchaseDisplay: purchaseDisplaySettingsSchema.optional(),
   alevelDurationMinutes: paidDurationInput.optional(),
@@ -28,6 +29,7 @@ const groupInput = z.object({ ...taxonomyFields, familyId: z.string().min(1) }).
 const subjectInput = z.object({ ...taxonomyFields, familyId: z.string().min(1), subjectGroupId: z.string().min(1).nullable().default(null) }).strict();
 const mutationSchema = z.discriminatedUnion("entity", [
   z.object({ entity: z.literal("family"), id: z.string().optional(), data: familyInput }).strict(),
+  z.object({ entity: z.literal("familyPublication"), id: taxonomyId, data: z.object({}).strict() }).strict(),
   z.object({ entity: z.literal("group"), id: z.string().optional(), data: groupInput }).strict(),
   z.object({ entity: z.literal("subject"), id: z.string().optional(), data: subjectInput }).strict(),
   z.object({ entity: z.literal("subjectName"), id: taxonomyId, data: z.object({
@@ -97,12 +99,31 @@ async function writeTaxonomy(value: unknown, update: boolean, actor: string, can
   const parsed = mutationSchema.safeParse(value);
   if (!parsed.success) throw new TypeError("Invalid taxonomy payload");
   const { entity, data } = parsed.data;
-  if (!update && (entity === "subjectName" || entity === "subjectVisibility")) throw new TypeError("Subject updates require PATCH");
+  if (!update && (entity === "subjectName" || entity === "subjectVisibility" || entity === "familyPublication")) throw new TypeError("Updates require PATCH");
+  if (!update && entity === "family" && !data.visibility) throw new TypeError("Family visibility is required");
   if (entity === "officialExamBlueprints" && update) throw new TypeError("Official taxonomy blueprints can only be added with POST");
   if (entity !== "officialExamBlueprints" && update && !parsed.data.id) throw new TypeError("Entity id is required for update");
   if (entity !== "officialExamBlueprints" && !update && parsed.data.id) throw new TypeError("Entity id cannot be supplied when creating");
   const id = entity === "officialExamBlueprints" ? undefined : parsed.data.id;
   return webbPrisma.$transaction(async (tx) => {
+    if (entity === "familyPublication") {
+      const family = await tx.webbExamFamily.findFirst({
+        where: { id: parsed.data.id, code: { equals: "TGAT", mode: "insensitive" } },
+        select: { id: true, visibility: true },
+      });
+      if (!family) throw new Error("WEBB_TGAT_FAMILY_NOT_FOUND");
+      if (family.visibility === "AVAILABLE") return family;
+      if (family.visibility !== "DRAFT" && family.visibility !== "COMING_SOON") {
+        throw new Error("WEBB_TGAT_FAMILY_NOT_PUBLISHABLE");
+      }
+      const saved = await tx.webbExamFamily.update({
+        where: { id: family.id }, data: { visibility: "AVAILABLE" }, select: { id: true, visibility: true },
+      });
+      await tx.webbAuditLog.create({ data: {
+        time: new Date().toISOString(), actor, action: "Published WebB TGAT catalog family", target: family.id,
+      } });
+      return saved;
+    }
     if (entity === "subjectName" || entity === "subjectVisibility") {
       const subject = await tx.webbSubject.findUnique({
         where: { id: id!, family: subjectCatalogFamily },
@@ -228,10 +249,15 @@ async function writeTaxonomy(value: unknown, update: boolean, actor: string, can
     if (entity === "family") {
       const { purchaseDisplay, alevelDurationMinutes, ...familyData } = data;
       const payload = { ...familyData, description: data.description || null };
-      const previous = update ? await tx.webbExamFamily.findUnique({ where: { id: id! }, select: { code: true } }) : null;
+      const previous = update ? await tx.webbExamFamily.findUnique({
+        where: { id: id! }, select: { code: true, visibility: true },
+      }) : null;
       const isTgat = payload.code.toUpperCase() === "TGAT";
       if (previous && (previous.code.toUpperCase() === "TGAT") !== isTgat && !canPublish) {
         throw new ExamDurationSettingsError(403, "ไม่มีสิทธิ์เปลี่ยนประเภทที่ใช้เวลาสอบกลาง TGAT");
+      }
+      if (isTgat && payload.visibility && payload.visibility !== (previous?.visibility ?? "DRAFT") && !canPublish) {
+        throw new Error("WEBB_TGAT_FAMILY_PUBLISH_FORBIDDEN");
       }
       saved = update
         ? await tx.webbExamFamily.update({ where: { id: id! }, data: payload })
@@ -281,14 +307,20 @@ async function mutate(request: Request, update: boolean) {
   if (!access.ok) return Response.json({ ok: false, error: access.error }, { status: access.status });
   const body = await request.json().catch(() => null);
   try {
-    const requiresPublishCheck = body?.entity === "family" || (body?.entity === "subjectName" &&
+    const requiresPublishCheck = body?.entity === "family" || body?.entity === "familyPublication" || (body?.entity === "subjectName" &&
       (body.data?.durationMinutes !== undefined || body.data?.questionCount !== undefined));
     const canPublish = requiresPublishCheck && (await authorizeWebbAdmin("exam.publish")).ok;
+    if (body?.entity === "familyPublication" && !canPublish) {
+      return Response.json({ ok: false, error: "ไม่มีสิทธิ์เผยแพร่หมวด TGAT" }, { status: 403 });
+    }
     const data = await writeTaxonomy(body, update, access.userId, canPublish);
     return Response.json({ ok: true, data }, { status: update ? 200 : 201 });
   } catch (error) {
     if (error instanceof ExamDurationSettingsError) return Response.json({ ok: false, error: error.message }, { status: error.status });
     if (error instanceof TypeError) return Response.json({ ok: false, error: error.message }, { status: 400 });
+    if (error instanceof Error && error.message === "WEBB_TGAT_FAMILY_NOT_FOUND") return Response.json({ ok: false, error: "ไม่พบหมวด TGAT" }, { status: 404 });
+    if (error instanceof Error && error.message === "WEBB_TGAT_FAMILY_NOT_PUBLISHABLE") return Response.json({ ok: false, error: "เผยแพร่ได้เฉพาะหมวดฉบับร่างหรือเร็ว ๆ นี้ กรุณาโหลดสถานะล่าสุด" }, { status: 409 });
+    if (error instanceof Error && error.message === "WEBB_TGAT_FAMILY_PUBLISH_FORBIDDEN") return Response.json({ ok: false, error: "ไม่มีสิทธิ์เปลี่ยนสถานะเผยแพร่หมวด TGAT" }, { status: 403 });
     if (error instanceof Error && error.message === "WEBB_TAXONOMY_SUBJECT_NOT_FOUND") return Response.json({ ok: false, error: "ไม่พบวิชาย่อย" }, { status: 404 });
     if (error instanceof Error && error.message === "WEBB_TAXONOMY_SUBJECT_CODE_EXISTS") return Response.json({ ok: false, error: "รหัสวิชานี้ซ้ำกับวิชาในประเภทสอบเดียวกัน" }, { status: 409 });
     if (error instanceof Error && error.message === "WEBB_TAXONOMY_SUBJECT_VISIBILITY_CHANGED") return Response.json({ ok: false, error: "สถานะวิชาเปลี่ยนแล้ว กรุณาโหลดข้อมูลล่าสุด" }, { status: 409 });

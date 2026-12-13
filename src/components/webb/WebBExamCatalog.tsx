@@ -74,6 +74,7 @@ import {
   deleteAdminExamSetApi,
   fetchAdminSolutionsApi,
   saveAdminFamilyContentApi,
+  publishAdminTgatFamilyApi,
   saveAdminTaxonomyApi,
   saveAdminExamPartSettingsApi,
   saveAdminExamPartCategoriesApi,
@@ -640,7 +641,8 @@ export default function WebBExamCatalog({
           name,
           description: familyContentDraft.detailDescription.trim(),
           position: targetFamily?.position ?? 1,
-          visibility: (hasSeparateDuration ? targetFamily?.visibility : undefined) ?? (targetFamily?.status === "open" ? "AVAILABLE" : "DRAFT"),
+          visibility: familyContentDraft.isTgat ? undefined
+            : (hasSeparateDuration ? targetFamily?.visibility : undefined) ?? (targetFamily?.status === "open" ? "AVAILABLE" : "DRAFT"),
           homeSubtitle: familyContentDraft.homeSubtitle.trim(),
           homeCoverImage: familyContentDraft.homeCoverImage || null,
           ...(alevelDurationChanged ? { alevelDurationMinutes: Number(displayDuration) } : {}),
@@ -657,6 +659,23 @@ export default function WebBExamCatalog({
     save(next, "บันทึกข้อมูลหน้าบ้านของหมวดวิชาแล้ว");
     setFamilyContentDraft(null);
     if (isWebbLiveMode() && (familyContentDraft.isTgat || alevelDurationChanged)) void refreshCatalogData();
+  }
+
+  async function publishTgatFamily() {
+    if (!familyContentDraft?.isTgat || !canEditManagedDuration || familyContentSaving || !isWebbLiveMode()) return;
+    const { dbId } = familyContentDraft;
+    setFamilyContentSaving(true);
+    setFamilyContentDraft((current) => current?.dbId === dbId ? { ...current, error: undefined } : current);
+    try {
+      await publishAdminTgatFamilyApi(dbId);
+      await refreshCatalogData(true);
+      toast.success("เผยแพร่หมวด TGAT แล้ว");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "เผยแพร่หมวด TGAT ไม่สำเร็จ";
+      setFamilyContentDraft((current) => current?.dbId === dbId ? { ...current, error: message } : current);
+    } finally {
+      setFamilyContentSaving(false);
+    }
   }
 
   function updateSet(change: (set: CatalogSet) => CatalogSet, notice: string) {
@@ -1679,6 +1698,8 @@ export default function WebBExamCatalog({
           saveFamilyContent,
           familyContentSaving,
           canEditManagedDuration,
+          familyVisibility: families.find((family) => family.id === familyContentDraft?.id)?.visibility,
+          publishTgatFamily,
         }}
       />
     </main>

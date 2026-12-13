@@ -209,7 +209,7 @@ export async function saveAdminFamilyContentApi(input: {
   name: string;
   description: string;
   position: number;
-  visibility: AdminTaxonomyNode["visibility"];
+  visibility?: AdminTaxonomyNode["visibility"];
   homeSubtitle: string;
   homeCoverImage: string | null;
   purchaseDisplay?: { durationMinutes?: number; questionCount: number };
@@ -224,6 +224,13 @@ export async function saveAdminFamilyContentApi(input: {
       ...(input.purchaseDisplay ? { purchaseDisplay: input.purchaseDisplay } : {}),
       ...(input.alevelDurationMinutes !== undefined ? { alevelDurationMinutes: input.alevelDurationMinutes } : {}),
     } }),
+  });
+}
+
+export async function publishAdminTgatFamilyApi(id: string) {
+  return webbAdminRequest<{ ok: true; data: { id: string; visibility: "AVAILABLE" } }>("/api/webb/admin/taxonomy", {
+    method: "PATCH", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ entity: "familyPublication", id, data: {} }),
   });
 }
 

@@ -4,7 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { LuCircleAlert, LuFolderPlus, LuPencil, LuX } from "react-icons/lu";
 import WebBModalPortal from "./WebBModalPortal";
 import { inputClass, primaryButton, secondaryButton } from "./admin/catalog-styles";
-import type { CatalogFamily, CatalogSet, CatalogSubject } from "./webb-exam-catalog-data";
+import { getCatalogSetOffer, type CatalogFamily, type CatalogSet, type CatalogSubject } from "./webb-exam-catalog-data";
 
 export type ExamSetFormModalProps = {
   isOpen: boolean;
@@ -33,14 +33,13 @@ export default function ExamSetFormModal({
   const [isOnSale, setIsOnSale] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const savedOnSale = initialSet?.offers.some((offer) => offer.status === "open") ?? false;
 
   useEffect(() => {
     if (isOpen) {
       if (mode === "edit" && initialSet) {
         setName(initialSet.name);
-        // Synchronize with sales status from set offers
-        const hasOpenOffer = initialSet.offers.some((offer) => offer.status === "open");
-        setIsOnSale(hasOpenOffer);
+        setIsOnSale(savedOnSale);
       } else {
         setName("");
         setIsOnSale(false);
@@ -48,9 +47,25 @@ export default function ExamSetFormModal({
       setError(null);
       setIsSubmitting(false);
     }
-  }, [isOpen, mode, initialSet]);
+  }, [isOpen, mode, initialSet, savedOnSale]);
 
   if (!isOpen) return null;
+
+  const readiness = initialSet && getCatalogSetOffer(initialSet)?.saleReadiness;
+  const hasUnsavedSaleChange = isOnSale !== savedOnSale;
+  const isPurchasable = !hasUnsavedSaleChange && isOnSale && readiness?.purchasable === true;
+  let saleLabel = "ยังไม่เปิดขาย";
+  let saleDescription = "นักเรียนยังสั่งซื้อชุดนี้ไม่ได้";
+  if (hasUnsavedSaleChange) {
+    saleLabel = "รอบันทึก";
+    saleDescription = "บันทึกการแก้ไขเพื่ออัปเดตการตั้งค่าของชุดสอบ";
+  } else if (isPurchasable) {
+    saleLabel = "เปิดขายแล้ว";
+    saleDescription = "นักเรียนสามารถสั่งซื้อชุดนี้ได้";
+  } else if (isOnSale) {
+    saleLabel = "ตั้งให้เปิดขายแล้ว · ยังซื้อไม่ได้";
+    saleDescription = readiness?.reasons.join(" · ") || "ยังยืนยันสถานะสั่งซื้อไม่ได้ กรุณาตรวจสอบจากหน้าภาพรวม";
+  }
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -152,20 +167,18 @@ export default function ExamSetFormModal({
                     สถานะการเปิดขายชุดสอบ
                   </span>
                   <p className="text-xs text-slate-500">
-                    {isOnSale
-                      ? "เปิดขายแล้ว — นักเรียนสามารถสั่งซื้อและเข้าสอบชุดนี้ได้"
-                      : "ยังไม่เปิดขาย — พักการขายหรือซ่อนชุดนี้ไว้ก่อน"}
+                    {saleDescription}
                   </p>
                 </div>
                 <div className="flex items-center gap-2.5">
                   <span
-                    className={`rounded-full px-2.5 py-1 text-xs font-bold ${
-                      isOnSale
+                    className={`rounded-full px-2.5 py-1 text-center text-xs font-bold ${
+                      isPurchasable
                         ? "bg-emerald-100 text-emerald-800"
                         : "bg-slate-200 text-slate-600"
                     }`}
                   >
-                    {isOnSale ? "เปิดขายแล้ว" : "ยังไม่เปิดขาย"}
+                    {saleLabel}
                   </span>
                   <button
                     type="button"
@@ -177,7 +190,7 @@ export default function ExamSetFormModal({
                       isOnSale ? "bg-emerald-600" : "bg-slate-300"
                     }`}
                     title={isOnSale ? "กดเพื่อปิดการขายชุดนี้" : "กดเพื่อเปิดขายชุดนี้"}
-                    aria-label={isOnSale ? "เปิดขายชุดสอบนี้แล้ว" : "ยังไม่เปิดขายชุดสอบนี้"}
+                    aria-label="ตั้งค่าเปิดขายชุดสอบ"
                   >
                     <span
                       aria-hidden="true"

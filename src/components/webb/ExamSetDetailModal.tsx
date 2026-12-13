@@ -797,9 +797,9 @@ export default function ExamSetDetailModal({
                     {!isSetPage && (
                       <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 p-4">
                         <div>
-                          <b className="text-sm">สถานะหมวด {selected.name}</b>
+                          <b className="text-sm">สถานะการขายชุดสอบในหมวด {selected.name}</b>
                           <p className="mt-1 text-xs text-slate-500">
-                            เปิดหมวดได้เมื่อมีชุดสอบที่เปิดขายอย่างน้อยหนึ่งชุด
+                            คำสั่งนี้ใช้ตั้งค่าเปิดหรือพักการขายชุดที่เลือก ดูสถานะสั่งซื้อจริงได้จากหน้าภาพรวมของชุดสอบ
                           </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">

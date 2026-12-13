@@ -738,7 +738,7 @@ export default function WebBExamCatalog({
       await refreshCatalogData();
       return false;
     }
-    setMessage(status === "open" ? "บันทึกการเปิดขายแล้ว ตรวจสถานะสั่งซื้อจากหน้าภาพรวม" : "พักการขายชุดที่เลือกแล้ว");
+    setMessage(status === "open" ? "บันทึกการตั้งค่าเปิดขายแล้ว ตรวจสถานะสั่งซื้อจากหน้าภาพรวม" : "พักการขายชุดที่เลือกแล้ว");
     return true;
   }
 
@@ -834,10 +834,10 @@ export default function WebBExamCatalog({
       }
     }
 
+    await refreshCatalogData(true);
     toast.success(
       `บันทึกการแก้ไขชุดสอบ "${data.name}" แล้ว${data.isOnSale ? " ตรวจสถานะสั่งซื้อจากหน้าภาพรวม" : ""}`
     );
-    await refreshCatalogData();
   }
 
   async function handleDeactivateExamSet(setIdToDeactivate: string) {

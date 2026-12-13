@@ -133,7 +133,7 @@ export default function AdminOrdersScreen({
                         <th className={`${th} w-48 whitespace-nowrap`}>เลขที่ / วันที่</th>
                         <th className={`${th} min-w-[220px]`}>ผู้เรียน / สินค้า</th>
                         <th className={`${th} whitespace-nowrap`}>ราคาสินค้า</th>
-                        <th className={`${th} whitespace-nowrap`}>ยอดเรียกเก็บรวม Payso</th>
+                        <th className={`${th} whitespace-nowrap`}>ยอดชำระ</th>
                         <th className={`${th} whitespace-nowrap`}>สถานะ</th>
                         <th className={`${th} min-w-[280px] whitespace-nowrap`}>จัดการ</th>
                       </tr>
@@ -159,7 +159,12 @@ export default function AdminOrdersScreen({
                             </small>
                           </td>
                           <td className={`${td} align-top whitespace-nowrap`}>{formatBaht(order.base)}</td>
-                          <td className={`${td} align-top whitespace-nowrap`}>{formatBaht(order.charged)}</td>
+                          <td className={`${td} align-top whitespace-nowrap`}>
+                            {formatBaht(order.charged)}
+                            {order.method?.includes("Demo") && (
+                              <small className="mt-1 block text-xs text-slate-500">{order.method}</small>
+                            )}
+                          </td>
                           <td className={`${td} align-top whitespace-nowrap`}>
                             <Badge
                               tone={

@@ -71,6 +71,7 @@ export function AdminDetailModal({
   onClose: () => void;
 }) {
   if (!detail) return null;
+  const isDemoOrder = detail.type === "order" && detail.value.method?.includes("Demo");
   return (
     <WebBModalPortal>
       <div
@@ -140,12 +141,14 @@ export function AdminDetailModal({
                 ["ผู้เรียน", detail.value.student],
                 ["สินค้า", detail.value.product],
                 ["ราคาสินค้า", formatBaht(detail.value.base)],
-                ["ยอดเรียกเก็บรวม Payso", formatBaht(detail.value.charged)],
-                ["ส่วนเพิ่มในยอดชำระ", formatBaht(detail.value.charged - detail.value.base)],
-                ["ค่าบริการ Payso ก่อน VAT", formatBaht(paysoFeeBreakdown(detail.value).feeBeforeVat)],
-                ["VAT 7% ของค่าบริการ", formatBaht(paysoFeeBreakdown(detail.value).vat)],
-                ["ยอดรับสุทธิ", formatBaht(detail.value.charged - paysoFeeBreakdown(detail.value).totalDeduction)],
-                ["ช่องทางชำระ", "PromptPay QR"],
+                [isDemoOrder ? "ยอดชำระจำลอง" : "ยอดเรียกเก็บรวม Payso", formatBaht(detail.value.charged)],
+                ...(!isDemoOrder ? [
+                  ["ส่วนเพิ่มในยอดชำระ", formatBaht(detail.value.charged - detail.value.base)],
+                  ["ค่าบริการ Payso ก่อน VAT", formatBaht(paysoFeeBreakdown(detail.value).feeBeforeVat)],
+                  ["VAT 7% ของค่าบริการ", formatBaht(paysoFeeBreakdown(detail.value).vat)],
+                  ["ยอดรับสุทธิ", formatBaht(detail.value.charged - paysoFeeBreakdown(detail.value).totalDeduction)],
+                ] : []),
+                ["ช่องทางชำระ", detail.value.method || "—"],
                 ["วันที่", formatThaiDate(detail.value.day)],
                 ["สถานะ", detail.value.status],
               ].map(([label, value]) => (

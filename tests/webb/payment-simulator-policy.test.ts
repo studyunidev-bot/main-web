@@ -45,19 +45,14 @@ test('simulator uses the order creation time and expires exactly at the deadline
   assert.equal(paymentPolicy.webbPaymentOutcome(created, deadline, 'success'), 'timeout');
 });
 
-test('public Demo requires an explicit single-set scope and only accepts orders created as Demo', () => {
+test('store-wide Demo is the default in Local and Production and can be turned off', () => {
   const production = { NODE_ENV: 'production', DATABASE_URL: 'postgresql://localhost/studyunith' };
-  assert.equal(paymentPolicy.readWebbPublicDemoExamSetId(production), null);
-  const configured = { ...production, WEBB_PUBLIC_DEMO_EXAM_SET_ID: ' set-a ' };
-  const scope = paymentPolicy.readWebbPublicDemoExamSetId(configured);
-  assert.equal(scope, 'set-a');
+  assert.equal(paymentPolicy.isWebbPublicPaymentDemoEnabled(e2eEnvironment), true);
+  assert.equal(paymentPolicy.isWebbPublicPaymentDemoEnabled(production), true);
+  assert.equal(paymentPolicy.isWebbPublicPaymentDemoEnabled({ ...production, WEBB_PUBLIC_PAYMENT_DEMO_ENABLED: 'false', WEBB_PUBLIC_DEMO_EXAM_SET_ID: 'set-a' }), false);
+  const configured = { ...production, WEBB_PUBLIC_PAYMENT_DEMO_ENABLED: 'true' };
+  assert.equal(paymentPolicy.isWebbPublicPaymentDemoEnabled(configured), true);
   assert.equal(isWebbPaymentSimulatorEnabled(configured, 'student'), false);
-
-  const order = { paymentMethod: paymentPolicy.WEBB_DEMO_PAYMENT_METHOD, items: [{ examSetId: 'set-a' }], bundle: null };
-  assert.equal(paymentPolicy.isWebbPublicDemoOrder(order, scope), true);
-  assert.equal(paymentPolicy.isWebbPublicDemoOrder(order, null), false);
-  assert.equal(paymentPolicy.isWebbPublicDemoOrder({ ...order, items: [{ examSetId: 'set-b' }] }, scope), false);
-  assert.equal(paymentPolicy.isWebbPublicDemoOrder({ ...order, paymentMethod: 'PromptPay QR' }, scope), false);
-  assert.equal(paymentPolicy.isWebbPublicDemoOrder({ ...order, items: [...order.items, ...order.items] }, scope), false);
-  assert.equal(paymentPolicy.isWebbPublicDemoOrder({ ...order, bundle: {} }, scope), false);
+  assert.equal(paymentPolicy.isWebbSimulatedOrder({ paymentMethod: paymentPolicy.WEBB_DEMO_PAYMENT_METHOD }), true);
+  assert.equal(paymentPolicy.isWebbSimulatedOrder({ paymentMethod: 'PromptPay QR' }), false);
 });

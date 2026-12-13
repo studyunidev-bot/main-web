@@ -3,7 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { toast } from "react-toastify";
 import { safeRandomUUID } from "@/lib/safe-uuid";
-import { fetchAdminSettingsApi, saveAdminSettingsApi, type AdminWebbSettings } from "./webb-admin-api";
+import { fetchAdminSettingsApi, saveAdminSettingsApi, type AdminWebbSettings, type WebbSalesRuntime } from "./webb-admin-api";
 import { Button, Panel } from "../WebBAdminPrimitives";
 import WebBAdminInput from "../WebBAdminInput";
 import WebBAdminTextarea from "../WebBAdminTextarea";
@@ -33,7 +33,7 @@ const homePageSlots: { key: keyof Omit<WebBHomeSettings, "benefits">; label: str
 
 export default function AdminSettingsLiveScreen({ settingsTabs, showReset }: { settingsTabs: ReactNode; showReset: boolean }) {
   const [sales, setSales] = useState({ openSales: false });
-  const [salesRuntime, setSalesRuntime] = useState<{ serverEnabled: boolean; open: boolean }>();
+  const [salesRuntime, setSalesRuntime] = useState<WebbSalesRuntime>();
   const [social, setSocial] = useState(emptyWebBSocialSettings);
   const [branding, setBranding] = useState(emptyWebBBrandingSettings);
   const [homePage, setHomePage] = useState<WebBHomeSettings>(defaultWebBHomeSettings);
@@ -42,6 +42,7 @@ export default function AdminSettingsLiveScreen({ settingsTabs, showReset }: { s
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const paymentDemoEnabled = salesRuntime?.paymentDemoEnabled === true;
 
   async function reload() {
     setLoading(true); setError("");
@@ -99,19 +100,25 @@ export default function AdminSettingsLiveScreen({ settingsTabs, showReset }: { s
         <h3 className="font-bold">การขายและชำระเงิน</h3>
         <div className="mt-4 flex items-center justify-between rounded-xl border border-slate-200 p-3 text-sm">
           <span className="text-slate-500">ผู้ให้บริการชำระเงิน</span>
-          <b>Payso <small className="font-normal text-slate-500">· ล็อคไว้</small></b>
+          {paymentDemoEnabled ? <b>ชำระเงินจำลอง (Demo)</b> : <b>Payso <small className="font-normal text-slate-500">· ล็อคไว้</small></b>}
         </div>
-        <label className="mt-3 flex items-center justify-between rounded-xl bg-slate-50 p-3 text-sm">
-          <span><b>เปิดขายชุดสอบ</b><small className="mt-1 block text-xs text-slate-500">{salesRuntime?.serverEnabled === false
-            ? "เซิร์ฟเวอร์ยังปิดรับคำสั่งซื้อ"
-            : salesRuntime?.open ? "ระบบอนุญาตให้ซื้อชุดสอบที่พร้อมขาย" : "ระบบยังปิดการขายชุดสอบ"}</small></span>
-          <WebBAdminInput type="checkbox" aria-label="เปิดขายชุดสอบ" checked={sales.openSales} disabled={loading || saving} onChange={(e) => setSales({ openSales: e.target.checked })} />
-        </label>
-        <div className="mt-4 flex flex-wrap gap-2">
-          <Button disabled={loading || saving} onClick={() => void save("sales")}>{saving ? "กำลังบันทึก…" : "บันทึกการตั้งค่า"}</Button>
-          <Button variant="outline" disabled title="ยังไม่มี Live API สำหรับทดสอบ Webhook">ทดสอบ Webhook</Button>
-          <Button variant="outline" disabled title="สถานะผู้ให้บริการกำหนดโดย Environment">ตรวจสถานะ Payso</Button>
-        </div>
+        {paymentDemoEnabled ? (
+          <p className="mt-3 rounded-xl bg-slate-50 p-3 text-sm">เปิดหรือพักการขายแต่ละชุดได้ที่คลังข้อสอบ ระบบจะจำลองผลชำระเงินโดยไม่มีการตัดเงินจริง</p>
+        ) : (
+          <>
+            <label className="mt-3 flex items-center justify-between rounded-xl bg-slate-50 p-3 text-sm">
+              <span><b>เปิดขายชุดสอบ</b><small className="mt-1 block text-xs text-slate-500">{salesRuntime?.serverEnabled === false
+                ? "เซิร์ฟเวอร์ยังปิดรับคำสั่งซื้อ"
+                : salesRuntime?.open ? "ระบบอนุญาตให้ซื้อชุดสอบที่พร้อมขาย" : "ระบบยังปิดการขายชุดสอบ"}</small></span>
+              <WebBAdminInput type="checkbox" aria-label="เปิดขายชุดสอบ" checked={sales.openSales} disabled={loading || saving} onChange={(e) => setSales({ openSales: e.target.checked })} />
+            </label>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Button disabled={loading || saving} onClick={() => void save("sales")}>{saving ? "กำลังบันทึก…" : "บันทึกการตั้งค่า"}</Button>
+              <Button variant="outline" disabled title="ยังไม่มี Live API สำหรับทดสอบ Webhook">ทดสอบ Webhook</Button>
+              <Button variant="outline" disabled title="สถานะผู้ให้บริการกำหนดโดย Environment">ตรวจสถานะ Payso</Button>
+            </div>
+          </>
+        )}
       </Panel>
       <Panel>
         <div className="flex flex-wrap items-start justify-between gap-3">

@@ -7,7 +7,7 @@ import { webbHomeSettingsSchema as homePageSettingsSchema } from "@/components/w
 import { webbBrandingSettingsSchema, webbSocialSettingsSchema } from "@/components/webb/webb-social-settings-contract";
 import { WEBB_HOME_IMAGE_KEYS } from "@/server/webb/public-images";
 import { resolveWebbGlobalSalesOpen } from "@/server/webb/public-catalog-policy";
-import { readWebbPublicDemoExamSetId } from "@/server/webb/payment-simulator-policy";
+import { isWebbPublicPaymentDemoEnabled } from "@/server/webb/payment-simulator-policy";
 
 const mutation = z.discriminatedUnion("key", [
   z.object({ key: z.literal("sales"), value: z.object({ openSales: z.boolean() }).strict() }).strict(),
@@ -42,8 +42,9 @@ export async function GET() {
   try {
     const records = await webbPrisma.webbSystemSetting.findMany({ orderBy: { settingKey: "asc" } });
     const data = Object.fromEntries(records.map(({ settingKey, value }) => [settingKey, value]));
-    const serverEnabled = process.env.WEBB_GLOBAL_SALES_OPEN === "true" || readWebbPublicDemoExamSetId(process.env) !== null;
-    const salesRuntime = { serverEnabled, open: resolveWebbGlobalSalesOpen(serverEnabled, data.sales) };
+    const paymentDemoEnabled = isWebbPublicPaymentDemoEnabled(process.env);
+    const serverEnabled = paymentDemoEnabled || process.env.WEBB_GLOBAL_SALES_OPEN === "true";
+    const salesRuntime = { paymentDemoEnabled, serverEnabled, open: paymentDemoEnabled || resolveWebbGlobalSalesOpen(serverEnabled, data.sales) };
     return Response.json({ ok: true, data, salesRuntime }, { headers: { "Cache-Control": "private, no-store" } });
   } catch {
     return Response.json({ ok: false, error: "WebB settings store unavailable; verify approved settings migration" }, { status: 503 });
@@ -56,6 +57,9 @@ export async function PATCH(request: Request) {
   if (!access.ok) return Response.json({ ok: false, error: access.error }, { status: access.status });
   const parsed = mutation.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return Response.json({ ok: false, error: "Invalid settings payload", details: parsed.error.flatten() }, { status: 400 });
+  if (parsed.data.key === "sales" && isWebbPublicPaymentDemoEnabled(process.env)) {
+    return Response.json({ ok: false, error: "โหมด Demo ใช้สถานะเปิดขายรายชุดจากคลังข้อสอบ" }, { status: 409 });
+  }
   const invalidImageField = await findUnreadableImage(parsed.data);
   if (invalidImageField) return Response.json({ ok: false, error: "เปิดไฟล์รูปภาพ WebP ไม่สำเร็จ กรุณาเลือกรูปใหม่", field: invalidImageField }, { status: 400 });
   try {

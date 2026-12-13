@@ -10,7 +10,7 @@ import { resolveSetOfferPayPrice, selectPrimarySetOffer } from "@/server/webb/pr
 import { webbPrisma } from "@/server/webb/prisma";
 import { historicalRegradeClosedMessage, readWebbActiveRegradeVersionIds } from "@/server/webb/active-regrade";
 import { readPaidDurationSettings, resolvePaidDurationMinutes } from "@/server/webb/tgat-exam-settings";
-import { readWebbPublicDemoExamSetId } from "@/server/webb/payment-simulator-policy";
+import { isWebbPublicPaymentDemoEnabled } from "@/server/webb/payment-simulator-policy";
 import type { Prisma } from "@prisma/client";
 
 type JsonRecord = Record<string, unknown>;
@@ -174,12 +174,12 @@ export async function readWebbCatalog(
     },
     orderBy: [{ product: { name: "asc" } }, { name: "asc" }],
   });
-  const demoExamSetId = readWebbPublicDemoExamSetId(process.env);
-  const salesEnabledOnServer = process.env.WEBB_GLOBAL_SALES_OPEN === "true" || demoExamSetId !== null;
+  const paymentDemoEnabled = isWebbPublicPaymentDemoEnabled(process.env);
+  const salesEnabledOnServer = process.env.WEBB_GLOBAL_SALES_OPEN === "true";
   const [disabled, durationSettings, salesSetting] = await Promise.all([
     disabledPartIds ?? readDisabledExamPartIds(db),
     readPaidDurationSettings(db, storedOffers.flatMap((offer) => offer.examSets.map(({ examSet }) => examSet))),
-    salesEnabledOnServer
+    !paymentDemoEnabled && salesEnabledOnServer
       ? db.webbSystemSetting.findUnique({ where: { settingKey: "sales" }, select: { value: true } })
       : null,
   ]);
@@ -207,7 +207,7 @@ export async function readWebbCatalog(
       bindingsBySet.set(binding.examSetId, bindings);
     }
   }
-  const globalSalesOpen = resolveWebbGlobalSalesOpen(salesEnabledOnServer, salesSetting?.value);
+  const globalSalesOpen = paymentDemoEnabled || resolveWebbGlobalSalesOpen(salesEnabledOnServer, salesSetting?.value);
   const diagnostic = options.adminOfferIds !== undefined;
   const projectedOffers = diagnostic ? offers.filter((offer) => options.adminOfferIds?.has(offer.id)) : offers;
   const projected = await Promise.all(projectedOffers.flatMap((offer) => offer.examSets.map(async (binding) => {
@@ -215,8 +215,6 @@ export async function readWebbCatalog(
     if (scope.allDisabled && !diagnostic) return null;
     const requiredParts = scope.available;
     const primary = selectPrimarySetOffer(bindingsBySet.get(binding.examSetId) ?? [], binding.examSet.parts);
-    const demoScopeMismatch = demoExamSetId !== null && (binding.examSetId !== demoExamSetId ||
-      binding.examSet.family?.code.toUpperCase() !== "TGAT" || primary.state !== "selected" || primary.offerId !== offer.id);
     const superseded = offer.examSets.length === 1 && primary.state === "selected" && primary.offerId !== offer.id;
     // Keep a previously bound product identifiable when its existing checkout is reopened.
     if (!diagnostic && superseded && (binding.versionBindingStatus !== "KNOWN" || !binding.examVersionId)) return null;
@@ -286,7 +284,6 @@ export async function readWebbCatalog(
         ...(!visibility && binding.examSet.isActive ? ["หมวดวิชายังไม่เผยแพร่"] : []),
         ...(binding.examSet.isActive ? [] : ["ชุดข้อสอบถูกปิดใช้งาน"]),
         ...(scope.allDisabled ? ["ปิดทุกพาร์ทในแพ็กเกจ"] : []),
-        ...(demoScopeMismatch ? ["ชุดนี้ไม่อยู่ในรายการซื้อสำหรับ Demo"] : []),
         ...(isPublishedVersion ? [] : ["ชุดข้อสอบยังไม่มีเวอร์ชันที่เผยแพร่"]),
         ...(superseded ? ["รายการนี้หยุดรับคำสั่งซื้อใหม่"] : []),
         ...(version && regradedVersions.has(version.id) ? [historicalRegradeClosedMessage] : []),

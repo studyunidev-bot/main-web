@@ -5,7 +5,7 @@ import { buildWebbBundleSnapshot } from "@/server/webb/bundle-checkout-contract"
 import { readWebbCatalog } from "@/server/webb/catalog-service";
 import { webbPrisma } from "@/server/webb/prisma";
 import { webbBangkokDay } from "@/server/webb/dashboard-reporting";
-import { isWebbPaymentSimulatorEnabled, readWebbPublicDemoExamSetId, WEBB_DEMO_PAYMENT_METHOD, withWebbPaymentWindow } from "@/server/webb/payment-simulator-policy";
+import { isWebbPaymentSimulatorEnabled, isWebbPublicPaymentDemoEnabled, isWebbSimulatedOrder, WEBB_DEMO_PAYMENT_METHOD, withWebbPaymentWindow } from "@/server/webb/payment-simulator-policy";
 
 export const runtime = "nodejs";
 
@@ -15,10 +15,8 @@ export async function POST(request: Request) {
   if (!isSameOriginMutation(request)) return Response.json({ ok: false, error: "คำขอไม่ถูกต้อง" }, { status: 403 });
   const identity = await getWebbStudentIdentity(request);
   if (!identity) return Response.json({ ok: false, error: "Authentication required" }, { status: 401 });
-  if (readWebbPublicDemoExamSetId(process.env) !== null) {
-    return Response.json({ ok: false, error: "โหมด Demo รองรับเฉพาะการซื้อชุดสอบที่กำหนด" }, { status: 409 });
-  }
-  const simulatorEnabled = isWebbPaymentSimulatorEnabled(process.env, identity.student.id);
+  const publicDemoEnabled = isWebbPublicPaymentDemoEnabled(process.env);
+  const localSimulatorEnabled = !publicDemoEnabled && isWebbPaymentSimulatorEnabled(process.env, identity.student.id);
   const idempotencyKey = request.headers.get("idempotency-key");
   if (!idempotencyKey || idempotencyKey.length > 200 || idempotencyKey.trim() !== idempotencyKey || /[\u0000-\u001f\u007f]/.test(idempotencyKey)) {
     return Response.json({ ok: false, error: "กรุณาระบุ Idempotency Key ที่ถูกต้อง" }, { status: 400 });
@@ -79,7 +77,7 @@ export async function POST(request: Request) {
           baseAmount: snapshot.baseAmount,
           chargedAmount: snapshot.chargedAmount,
           currencyCode: snapshot.currencyCode,
-          paymentMethod: simulatorEnabled ? WEBB_DEMO_PAYMENT_METHOD : "ยังไม่ได้เลือกช่องทางชำระเงิน",
+          paymentMethod: publicDemoEnabled || localSimulatorEnabled ? WEBB_DEMO_PAYMENT_METHOD : "ยังไม่ได้เลือกช่องทางชำระเงิน",
           status: "PENDING",
           createdAt: now,
           day: webbBangkokDay(now),
@@ -93,6 +91,7 @@ export async function POST(request: Request) {
       });
       return { order: created, replayed: false };
     }, { isolationLevel: "Serializable" });
+    const simulatorEnabled = localSimulatorEnabled || (publicDemoEnabled && isWebbSimulatedOrder(result.order));
     return Response.json({ ok: true, data: withWebbPaymentWindow(result.order, simulatorEnabled), replayed: result.replayed, simulatorEnabled, serverTime: new Date() }, {
       status: result.replayed ? 200 : 201,
       headers: { "Cache-Control": "private, no-store" },

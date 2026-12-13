@@ -34,17 +34,11 @@
 
 เตรียม `/etc/studyunith/production/app.env` สิทธิ์ `0600` สำหรับ systemd กำหนด `DATABASE_URL` ของฐานรวม, `NEXTAUTH_URL=https://www.studyunith.com`, `NEXT_PUBLIC_SITE_URL=https://www.studyunith.com`, `GATPATA_LEGACY_HOSTS=studyunith.com,www.studyunith.com` และ secret ของ `NEXTAUTH_SECRET`, `PORTAL_SESSION_SECRET`, `WEBB_STUDENT_SESSION_SECRET` ชี้ `GATPATA_UPLOAD_DIR`, `GATPATA_IMPORT_DIR`, `WEBB_UAT_ARTIFACTS_DIR`, `WEBB_UAT_SOLUTION_ARTIFACTS_DIR` และ `WEBB_SOLUTION_VIDEO_DIR` ไปยังที่เก็บถาวรของ Production PDF ใช้ตัวแปร `WEBB_UAT_*_DIR` ตามชื่อที่ runtime รองรับ ตั้ง `WEBB_GLOBAL_SALES_OPEN=false`, `WEBB_PAYMENT_SIMULATOR_ENABLED=false` และ `WEBB_UAT_MODE=false`
 
-### เปิด Demo TGAT สำหรับนำเสนอ Payso
+### ชำระเงิน Demo สำหรับนำเสนอ Payso
 
-หลัง deploy รุ่นที่รองรับ Demo แล้ว ให้เพิ่มบรรทัดต่อไปนี้ใน `/etc/studyunith/production/app.env` และรีสตาร์ต `studyunith-production.service`
+WebB ใช้การชำระเงินจำลองโดยค่าเริ่มต้นทั้ง Local และ Production ผู้เรียนทุกบัญชีที่เข้าสู่ระบบซื้อสินค้าและแพ็กเกจที่พร้อมขายได้ตามสถานะในคลังข้อสอบ โหมด Demo ใช้สถานะรายชุดโดยตรงและข้ามค่าปิดการขายรวมเดิม คำสั่งซื้อและสิทธิ์สอบบันทึกในฐานข้อมูลเดิม รายการจำลองมีป้าย Demo และแยกจากยอดรายรับจริง
 
-```ini
-WEBB_PUBLIC_DEMO_EXAM_SET_ID=1c8787b9-8cab-49e6-b88a-5f3f299dc4af
-```
-
-รหัสนี้คือ TGAT ชุด A ผู้เรียนทุกบัญชีที่เข้าสู่ระบบจะใช้การชำระจำลองของชุดนี้ได้ ใช้ค่าการขายจริงและ Local Simulator ตามเดิม ผู้ดูแลที่มีสิทธิ์เผยแพร่เปิดหรือพักขายจากหน้าภาพรวมชุด A และตรวจการเปิดรับคำสั่งซื้อทั้งระบบที่หน้า **ตั้งค่าระบบ → การขายและชำระเงิน** หากค่า **เปิดขายชุดสอบ** เคยปิดอยู่ ให้เปิดที่หน้านี้เพื่อเริ่ม Demo
-
-หยุดรับคำสั่งซื้อ Demo ได้ทันทีจาก **ตั้งค่าระบบ → การขายและชำระเงิน** เมื่อจบการนำเสนอ ให้นำ `WEBB_PUBLIC_DEMO_EXAM_SET_ID` ออกจากไฟล์ตั้งค่าและรีสตาร์ตบริการ คำสั่งซื้อและสิทธิ์ที่บันทึกไว้จะยังอยู่เพื่อให้ตรวจและรีเซ็ตแยกก่อนเริ่มขายจริง
+เมื่อจบการนำเสนอ หากต้องการปิด Demo ให้ตั้ง `WEBB_PUBLIC_PAYMENT_DEMO_ENABLED=false` ใน `/etc/studyunith/production/app.env` แล้วรีสตาร์ต `studyunith-production.service` การเชื่อม Payso ต้องทำแยกต่างหาก คำสั่งซื้อและสิทธิ์ที่บันทึกไว้ยังอยู่เพื่อให้เจ้าของระบบจัดการก่อนเริ่มขายจริง
 
 ค่า `GATPATA_LEGACY_HOSTS` ใน artifact นี้ใช้ค่าเริ่มต้นสองโดเมนข้างต้น หากเปลี่ยนรายชื่อโดเมน ให้สร้าง artifact ใหม่ด้วยค่าที่ต้องการและทดสอบ redirect อีกครั้ง
 

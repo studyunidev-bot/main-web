@@ -5,18 +5,12 @@ export type WebbPaymentOutcome = "success" | "failed" | "cancelled" | "timeout";
 export const WEBB_DEMO_PAYMENT_METHOD = "Payment Simulator (Demo)";
 const PAYMENT_WINDOW_MS = 60 * 60 * 1_000;
 
-export function readWebbPublicDemoExamSetId(environment: SimulatorEnvironment) {
-  const value = environment.WEBB_PUBLIC_DEMO_EXAM_SET_ID?.trim();
-  return value && /^[a-zA-Z0-9_-]{1,128}$/.test(value) ? value : null;
+export function isWebbPublicPaymentDemoEnabled(environment: SimulatorEnvironment) {
+  return (environment.WEBB_PUBLIC_PAYMENT_DEMO_ENABLED ?? "true") === "true";
 }
 
-export function isWebbPublicDemoOrder(order: {
-  paymentMethod: string;
-  items: readonly { examSetId: string | null }[];
-  bundle?: unknown;
-}, demoExamSetId: string | null) {
-  return demoExamSetId !== null && order.paymentMethod === WEBB_DEMO_PAYMENT_METHOD &&
-    !order.bundle && order.items.length === 1 && order.items[0].examSetId === demoExamSetId;
+export function isWebbSimulatedOrder(order: { paymentMethod: string }) {
+  return order.paymentMethod === WEBB_DEMO_PAYMENT_METHOD;
 }
 
 export function webbPaymentDeadline(createdAt: Date) {

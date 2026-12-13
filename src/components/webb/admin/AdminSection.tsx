@@ -121,6 +121,7 @@ export function Section({
   const sectionResource: Partial<Record<string, PermissionResource>> = {
     overview: "overview",
     dashboard: "overview",
+    settings: "overview",
     students: "students",
     entitlements: "students",
     approvals: "students",

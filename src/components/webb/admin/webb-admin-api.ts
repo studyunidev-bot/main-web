@@ -255,8 +255,10 @@ export type AdminWebbSettings = {
   homePage?: WebBHomeSettings;
 };
 
+export type WebbSalesRuntime = { paymentDemoEnabled?: boolean; serverEnabled: boolean; open: boolean };
+
 export async function fetchAdminSettingsApi() {
-  return webbAdminRequest<{ ok: true; data: AdminWebbSettings; salesRuntime?: { serverEnabled: boolean; open: boolean } }>("/api/webb/admin/settings");
+  return webbAdminRequest<{ ok: true; data: AdminWebbSettings; salesRuntime?: WebbSalesRuntime }>("/api/webb/admin/settings");
 }
 
 export async function saveAdminSettingsApi<Key extends keyof AdminWebbSettings>(key: Key, value: NonNullable<AdminWebbSettings[Key]>) {

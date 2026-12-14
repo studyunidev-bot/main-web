@@ -4,21 +4,72 @@ import { expectedWebbE2eDatabaseName } from './support/database-target';
 import * as dotenv from 'dotenv';
 import * as fs from 'node:fs';
 import { getTrialDisplayTitle } from '../../src/components/webb/trial-display-title';
+import { sortWebbTrialOfferings, type WebbTrialOffering } from '../../src/components/webb/webb-client-api';
+import { trialRoomOfferings } from '../../src/components/webb/student/trial-catalog-plan';
 
 test('trial rules show the same question total as the exam room', async ({ page, request }) => {
   const { data: offerings } = await (await request.get('/api/webb/exam/trial/catalog')).json() as {
-    data: Array<{ productId: string; set: string; questionCount: number; examPdfUrl: string; parts: Array<{ examPdfUrl: string }> }>;
+    data: WebbTrialOffering[];
   };
-  const pdfOfferings = offerings.filter((item) => item.examPdfUrl || item.parts.some((part) => part.examPdfUrl));
-  const first = pdfOfferings.find((item) => pdfOfferings.filter((other) => other.productId === item.productId && other.questionCount > 0).length >= 2);
-  test.skip(!first, 'Requires a trial product with multiple PDF sets with questions');
-  const questionTotal = pdfOfferings.filter((item) => item.productId === first!.productId)
-    .reduce((total, item) => total + item.questionCount, 0);
+  const available = trialRoomOfferings(sortWebbTrialOfferings(offerings));
+  const first = available[0];
+  test.skip(available.length < 2, 'Requires multiple trials with questions');
+  const questionTotal = available.reduce((total, item) => total + item.questionCount, 0);
   await page.goto(`/webb/rules?${new URLSearchParams({ product: first!.productId, set: first!.set, type: 'trial' })}`);
   await expect(page.locator('.wb-rules-facts article').filter({ hasText: 'จำนวนข้อสอบ' }).locator('b')).toHaveText(`${questionTotal} ข้อ`);
   await page.getByRole('button', { name: 'เริ่มทำข้อสอบ', exact: true }).click();
   await page.getByRole('button', { name: 'รับทราบเริ่มทำข้อสอบ' }).click();
   await expect(page.locator('.wb-answer-panel-header > span')).toHaveText(`0/${questionTotal}`);
+});
+
+test('the regular trial entry reaches an independently created third PDF trial', async ({ page, request }) => {
+  const result = await request.get('/api/webb/exam/trial/catalog');
+  expect(result.ok()).toBeTruthy();
+  const available = trialRoomOfferings(sortWebbTrialOfferings((await result.json()).data as WebbTrialOffering[]));
+  const firstThree = available.slice(0, 3);
+  test.skip(firstThree.length !== 3 || !firstThree.every(({ parts }) => parts.length === 1 && parts[0].examPdfUrl)
+    || firstThree[0].productId !== firstThree[1].productId || firstThree[1].productId === firstThree[2].productId,
+  'Requires two consecutive PDF trials sharing a product followed by an independent PDF trial');
+  const starts: Array<{ product: string; set: string }> = [];
+  const pdfUrls: string[] = [];
+  page.on('request', (req) => {
+    const path = new URL(req.url()).pathname;
+    if (path === '/api/webb/exam/trial/attempts' && req.method() === 'POST') starts.push(req.postDataJSON());
+    if (path === '/api/webb/exam/trial/artifacts') pdfUrls.push(req.url());
+  });
+
+  await page.goto('/webb/rules?type=trial&back=home');
+  await page.getByRole('button', { name: 'เริ่มทำข้อสอบ', exact: true }).click();
+  await page.getByRole('button', { name: 'รับทราบเริ่มทำข้อสอบ' }).click();
+  const assertTrial = async (index: number) => {
+    const row = firstThree[index];
+    await expect(page.locator(`[data-exam-section-index="${index}"] canvas`).first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('.wb-answer-instruction b')).toHaveText(getTrialDisplayTitle(row.title, row.set));
+    await expect.poll(() => new URL(page.url()).searchParams.get('product')).toBe(row.productId);
+    await expect.poll(() => new URL(page.url()).searchParams.get('set')).toBe(row.set);
+  };
+  await assertTrial(0);
+  const firstAttempt = new URL(page.url()).searchParams.get('trialAttempt');
+  const firstChoice = page.getByRole('button', { name: /ข้อ \d+ ตัวเลือก 1$/ }).first();
+  await firstChoice.click();
+  await page.getByRole('button', { name: 'ถัดไป', exact: true }).click();
+  await assertTrial(1);
+  const secondAttempt = new URL(page.url()).searchParams.get('trialAttempt');
+  await page.getByRole('button', { name: 'ถัดไป', exact: true }).click();
+  await assertTrial(2);
+  const thirdAttempt = new URL(page.url()).searchParams.get('trialAttempt');
+  expect(new Set([firstAttempt, secondAttempt, thirdAttempt]).size).toBe(3);
+  expect(starts.map(({ product, set }) => ({ product, set }))).toEqual(
+    firstThree.map(({ productId, set }) => ({ product: productId, set })),
+  );
+  await page.getByRole('button', { name: 'ย้อนกลับ', exact: true }).click();
+  await assertTrial(1);
+  expect(new URL(page.url()).searchParams.get('trialAttempt')).toBe(secondAttempt);
+  await page.getByRole('button', { name: 'ย้อนกลับ', exact: true }).click();
+  await assertTrial(0);
+  await expect(firstChoice).toHaveAttribute('aria-pressed', 'true');
+  expect(new URL(page.url()).searchParams.get('trialAttempt')).toBe(firstAttempt);
+  expect(new Set(pdfUrls).size).toBe(pdfUrls.length);
 });
 
 test('trial PDF navigation loads each set once without missing-attempt errors', async ({ page, request, baseURL }) => {
@@ -253,7 +304,7 @@ test('an expired next trial waits for an explicit restart and preserves the old 
     expect(saved.ok()).toBeTruthy();
     const before = await db.query('select "answersJson" from "webb_trial_attempts" where id = $1', [old.attempt.id]);
     expect(Object.keys(before.rows[0].answersJson)).toHaveLength(1);
-    await db.query('update "webb_trial_attempts" set "deadlineAt" = now() - interval \'1 second\' where id = $1', [old.attempt.id]);
+    await db.query(`update "webb_trial_attempts" set "deadlineAt" = (now() at time zone 'UTC') - interval '1 second' where id = $1`, [old.attempt.id]);
     const next = page.waitForResponse((res) => res.url().endsWith('/api/webb/exam/trial/attempts') && res.request().method() === 'POST' && res.request().postDataJSON().set === sets[1].set);
     await page.getByRole('button', { name: 'ถัดไป', exact: true }).click();
     const reopened = await next;

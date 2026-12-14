@@ -17,6 +17,10 @@ import WebBAdminTable, {
 } from "./WebBAdminTable";
 import WebBTGAT3AnswerKeyManager from "./WebBTGAT3AnswerKeyManager";
 import { Section } from "./admin/AdminSection";
+import AdminExamVersionPanel from "./admin/AdminExamVersionPanel";
+import AdminTrialExamDraftFields, { type TrialDraftEditor } from "./admin/AdminTrialExamDraftFields";
+import AdminTrialExamEditorPanel, { AdminTrialExamNameField } from "./admin/AdminTrialExamEditorPanel";
+import { TrialExamEditorContext } from "./admin/TrialExamEditorContext";
 import { adminExamResponseModes, describeCategoryScoringIssue, validateAdminExamPartSettings, type AdminExamPartAnswer, type AdminExamPartSettings } from "./admin/admin-exam-part-settings-contract";
 import { toAuthoredPdfAnswer, toAuthoredPdfAnswers } from "./admin/authored-pdf-answer";
 import { getExamVersion, publishExamVersionRecord, refreshExamVersionList, refreshExamVersions, type ExamVersionWarning } from "./admin/exam-version-store";
@@ -37,6 +41,7 @@ import {
   getExamResponseDetails,
   type ExamPlan,
 } from "./exam-documents";
+import { DEFAULT_TRIAL_EXAM_DURATION_MINUTES } from "@/server/webb/trial-duration-setting";
 import { type TGAT3AnswerRule } from "./tgat3-scoring";
 import { isProductBoundToExamSet } from "./admin/admin-catalog-selection";
 
@@ -127,49 +132,67 @@ type WebBAdminContentScreenModel = {
   activeRole: string;
 };
 
-export default function WebBAdminContentScreen({
-  model,
-}: {
-  model: WebBAdminContentScreenModel;
-}) {
+const initialTrialPartSettings: DemoExamSectionSetting = {
+  id: "", title: "", questionCount: 0, questionStart: 1,
+  durationMinutes: DEFAULT_TRIAL_EXAM_DURATION_MINUTES,
+  choiceCount: 4, scoreMaximum: 100, responseMode: "single",
+};
+
+export default function WebBAdminContentScreen({ model }: { model: WebBAdminContentScreenModel }) {
+  const trialEditor = useContext(TrialExamEditorContext);
+  if (model.activeScreen === "trial-exams" && trialEditor?.creation) {
+    return (
+      <AdminTrialExamDraftFields {...trialEditor.creation} editor={WebBAdminContentEditor} model={model}
+        onCancel={() => trialEditor.setCreation(null)} />
+    );
+  }
+  return <WebBAdminContentEditor model={model} />;
+}
+
+function WebBAdminContentEditor({ model, draft }: { model: WebBAdminContentScreenModel; draft?: TrialDraftEditor }) {
+  const [draftSettings, setDraftSettings] = useState<DemoExamSectionSetting | null>(null);
+  const [draftPdf, setDraftPdf] = useState<File | null>(null);
+  const [draftAnswerKey, setDraftAnswerKey] = useState<string[]>([]);
+  const [draftScoring, setDraftScoring] = useState<DemoAnswerScoringRule[]>([]);
+  const [draftReviewed, setDraftReviewed] = useState<Record<string, boolean>>({});
   const {
     activeScreen,
     embedded,
-    selectedExamProduct,
-    selectedExamSet,
-    sectionSettingsDraft,
-    settingsParts,
-    settingsPartId,
+    selectedExamProduct: savedProduct,
+    selectedExamSet: savedSet,
+    sectionSettingsDraft: savedPartSettings,
+    settingsParts: savedParts,
+    settingsPartId: savedPartId,
     setSelectedLiveSettingsPartId,
     saveSectionSettings,
-    setSectionSettingsDraft: updateSectionSettingsDraft,
+    setSectionSettingsDraft: setSavedPartSettings,
     hasActiveAttempt,
     getManagedExamPlan,
     selectedDocumentPartId,
     setSelectedDocumentPartId,
-    setPendingExamFile,
-    pendingExamFile,
+    setPendingExamFile: setSavedPendingPdf,
+    pendingExamFile: savedPendingPdf,
     saveExamDocument,
     examDocuments,
     setExamDocuments,
     setExamSets,
     setProducts,
     logAction,
-    answerKeyProductId,
+    answerKeyProductId: savedAnswerProductId,
     selectedTgatPartIndex,
     tgatQuestionRanges,
-    isTgat3Product,
+    isTgat3Product: savedIsTgat3Product,
     tgat3Rules,
     answerKeyQuestionNumberOffset,
-    answerKeyPlan,
-    answerEntryLocked,
+    answerKeyPlan: savedAnswerPlan,
+    answerEntryLocked: savedAnswerEntryLocked,
     setTgat3Rules,
-    setAnswerKey: updateAnswerKey,
-    setAnswerScoringRules: updateAnswerScoringRules,
-    setReviewedAnswers,
-    answerKey,
-    reviewedAnswers,
-    answerScoringRules,
+    setAnswerKey: setSavedAnswerKey,
+    setAnswerScoringRules: setSavedScoring,
+    setReviewedAnswers: setSavedReviewed,
+    answerKey: savedAnswerKey,
+    reviewedAnswers: savedReviewed,
+    answerScoringRules: savedScoring,
     answerKeySetName,
     admins,
     canAddVersion,
@@ -178,7 +201,39 @@ export default function WebBAdminContentScreen({
     canReviewVersion,
     activeRole,
   } = model;
+  const selectedExamProduct = draft ? null : savedProduct;
+  const selectedExamSet = draft ? null : savedSet;
+  const sectionSettingsDraft = draft ? draftSettings ?? initialTrialPartSettings : savedPartSettings;
+  const settingsParts = draft ? [] : savedParts;
+  const settingsPartId = draft ? "" : savedPartId;
+  const pendingExamFile = draft ? draftPdf : savedPendingPdf;
+  const setPendingExamFile = draft ? setDraftPdf : setSavedPendingPdf;
+  const updateSectionSettingsDraft = draft ? setDraftSettings : setSavedPartSettings;
+  const updateAnswerKey = draft ? setDraftAnswerKey : setSavedAnswerKey;
+  const updateAnswerScoringRules = draft ? setDraftScoring : setSavedScoring;
+  const setReviewedAnswers = draft ? setDraftReviewed : setSavedReviewed;
+  const answerKey = draft ? draftAnswerKey : savedAnswerKey;
+  const reviewedAnswers = draft ? draftReviewed : savedReviewed;
+  const answerScoringRules = draft ? draftScoring : savedScoring;
+  const permissions = useContext(WebBAdminPermissionsContext);
+  const roleKey = useContext(WebBAdminRoleKeyContext);
+  const canSaveDraftContent = roleKey === "super-admin" || permissions.exams?.publish === true;
+  const answerEntryLocked = draft ? draft.saving || !canSaveDraftContent : savedAnswerEntryLocked;
+  const isTgat3Product = !draft && savedIsTgat3Product;
+  const answerKeyProductId = draft ? "" : savedAnswerProductId;
+  const draftPart = draftSettings ?? initialTrialPartSettings;
+  const answerKeyPlan: ExamPlan = draft ? {
+    sourceSet: draft.name, hasSuppliedExam: false,
+    questionCount: draftPart.questionCount, durationMinutes: draftPart.durationMinutes,
+    sections: [{
+      id: "", title: "", questionStart: draftPart.questionStart ?? 1, answerIndexStart: 0,
+      questionCount: draftPart.questionCount, durationMinutes: draftPart.durationMinutes,
+      choiceCount: draftPart.choiceCount, examPdf: "", solutionPdf: "",
+    }],
+  } : savedAnswerPlan;
+
   const [selectedVersionId, setSelectedVersionId] = useState("");
+  const [showTrialVersionEditor, setShowTrialVersionEditor] = useState(false);
   const [livePartDefinitions, setLivePartDefinitions] = useState<Awaited<ReturnType<typeof fetchAdminExamPartsApi>>>([]);
   const [liveVersions, setLiveVersions] = useState<Awaited<ReturnType<typeof refreshExamVersions>>>([]);
   const [liveVersionsLoading, setLiveVersionsLoading] = useState(false);
@@ -193,8 +248,6 @@ export default function WebBAdminContentScreen({
   const waitingForPartSettings = isLiveWebbAdmin() && Boolean(selectedExamSet?.id && settingsPartId)
     && sectionSettingsDraft?.id !== settingsPartId;
   const [savingAnswers, setSavingAnswers] = useState(false);
-  const permissions = useContext(WebBAdminPermissionsContext);
-  const roleKey = useContext(WebBAdminRoleKeyContext);
   const trialProduct = activeScreen === "trial-exams" ? selectedExamProduct : null;
   const trialOfferId = trialProduct?.offerId;
   const trialTitle = trialProduct ? getTrialDisplayTitle(trialProduct.name, trialProduct.examSetName) : "";
@@ -624,16 +677,7 @@ export default function WebBAdminContentScreen({
     }
   };
 
-  const saveExamPart = async () => {
-    if (isLiveWebbAdmin()) {
-      const productMatchesSet = isProductBoundToExamSet(selectedExamProduct, selectedExamSet);
-      const partBelongsToSet = Boolean(
-        selectedExamSet?.parts?.some((part) => part.id === settingsPartId),
-      );
-      if (!productMatchesSet || !partBelongsToSet) {
-        throw new Error("เลือก Product, Exam Set และ Part ที่สัมพันธ์กันก่อนบันทึกเฉลย");
-      }
-    }
+  function getAnswersToSave() {
     const answersToSave = isTgat3Product ? collectTgat3Answers() : answerKey.map((value, index) => ({
       value: String(value),
       score: typeof answerScoringRules[index]?.maxScore === "number" ? answerScoringRules[index].maxScore : 1,
@@ -650,6 +694,52 @@ export default function WebBAdminContentScreen({
         throw new Error("ชื่อหมวดคะแนนต้องไม่ซ้ำกัน");
       }
     }
+    return answersToSave;
+  }
+
+  async function saveNewTrial() {
+    if (!draft || draft.saving) return;
+    let settings: AdminExamPartSettings | null = null;
+    if (draftSettings || draftPdf || draftAnswerKey.length > 0) {
+      try {
+        const { id, title, ...fields } = draftPart;
+        const answers = getAnswersToSave();
+        if (answers.length > fields.questionCount) {
+          toast.warn("จำนวนเฉลยมากกว่าจำนวนข้อที่ตั้งไว้");
+          return;
+        }
+        settings = validateAdminExamPartSettings({ ...fields, answers });
+        if (!settings) {
+          toast.warn("ตรวจจำนวนข้อ เลขเริ่มต้น จำนวนตัวเลือก และคะแนนเต็มก่อนบันทึก");
+          return;
+        }
+      } catch (error) {
+        toast.error(error instanceof Error ? error.message : "บันทึกเฉลยไม่สำเร็จ");
+        return;
+      }
+    }
+
+    const content = settings;
+    await draft.onSave(async (saved) => {
+      if (!content) return;
+      const firstPart = saved.parts[0];
+      if (!firstPart) throw new Error("ไม่พบพาร์ทของชุดทดลองที่บันทึก");
+      await saveAndActivateAdminExamContentApi(saved.examSetId, firstPart.id, content, draftPdf);
+      window.dispatchEvent(new Event("webb-content-saved"));
+    });
+  }
+
+  const saveExamPart = async () => {
+    if (isLiveWebbAdmin()) {
+      const productMatchesSet = isProductBoundToExamSet(selectedExamProduct, selectedExamSet);
+      const partBelongsToSet = Boolean(
+        selectedExamSet?.parts?.some((part) => part.id === settingsPartId),
+      );
+      if (!productMatchesSet || !partBelongsToSet) {
+        throw new Error("เลือก Product, Exam Set และ Part ที่สัมพันธ์กันก่อนบันทึกเฉลย");
+      }
+    }
+    const answersToSave = getAnswersToSave();
     if (isLiveWebbAdmin() && selectedExamSet?.id && settingsPartId) {
       const saved = await saveAndActivateLivePart({ answers: answersToSave, pdf: pendingExamFile });
       showSaveResult(saved);
@@ -809,30 +899,140 @@ export default function WebBAdminContentScreen({
   );
   const usesSetDuration = activeScreen === "trial-exams" ||
     (selectedExamSet?.name === "A" && selectedExamProduct?.id?.toLowerCase().startsWith("tgat"));
-  const trialNameField = trialProduct && (
-    <label className="grid min-w-0 gap-1 text-xs font-semibold">
-      ชื่อชุดทดลอง
-      <WebBAdminInput
-        className="min-w-0 font-normal"
-        value={trialName}
-        maxLength={120}
-        readOnly={!editableTrialOfferId || savingAnswers}
-        aria-invalid={trialRename?.name === "" || undefined}
-        onChange={(event) => {
-          if (editableTrialOfferId) setTrialNameDraft({ offerId: editableTrialOfferId, value: event.target.value });
-        }}
-        onKeyDown={(event) => {
-          if (!editableTrialOfferId || savingAnswers) return;
-          if (event.key === "Escape") setTrialNameDraft(null);
-          if (event.key === "Enter") {
-            event.preventDefault();
-            void handleSaveAnswers();
-          }
-        }}
+  const previewButton = sectionSettingsDraft && (
+    <button
+      type="button"
+      disabled={Boolean(draft)}
+      onClick={openTrialPreview}
+      aria-label="Preview ข้อสอบ"
+      title={draft ? "บันทึกชุดทดลองก่อนเปิด Preview" : "พรีวิวข้อสอบชุดนี้ตามโครงสร้างและ PDF จริง"}
+      className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+    >
+      <LuEye aria-hidden="true" className="size-4" />
+      Preview ข้อสอบ
+    </button>
+  );
+  const partPicker = isLiveWebbAdmin() && settingsParts.length > 1 && (
+    <label className="mt-3 grid max-w-xl gap-1 text-xs font-semibold">
+      พาร์ท / วิชาที่กำลังตั้งค่า
+      <AdminSelect
+        value={settingsPartId}
+        onChange={(value) => { setPendingExamFile(null); setPdfInputKey((key) => key + 1); setSelectedLiveSettingsPartId(value); }}
+        ariaLabel="เลือกพาร์ทหรือวิชาที่จะตั้งค่า"
+        options={settingsParts.map((part) => ({ value: part.id, label: activeScreen === "trial-exams" ? part.title : `${part.code} · ${part.title}` }))}
       />
     </label>
   );
-  const trialSettingsColumns = "lg:grid-cols-[minmax(0,1.5fr)_repeat(4,minmax(0,1fr))] lg:items-end";
+  const partSettingsFields = sectionSettingsDraft && (
+    <>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:contents">
+        <label className="grid gap-1 text-xs font-semibold">
+          จำนวนข้อ
+          <WebBAdminInput
+            disabled={Boolean(draft && answerEntryLocked)}
+            type="number"
+            min="1"
+            value={sectionSettingsDraft.questionCount}
+            onChange={(event) =>
+              setSectionSettingsDraft({
+                ...sectionSettingsDraft,
+                questionCount: Number(event.target.value),
+              })
+            }
+            className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal"
+          />
+        </label>
+        <label className="grid gap-1 text-xs font-semibold">
+          เริ่มเลขข้อสอบที่
+          <WebBAdminInput
+            disabled={Boolean(draft && answerEntryLocked)}
+            type="number"
+            min="1"
+            value={sectionSettingsDraft.questionStart}
+            onChange={(event) => setSectionSettingsDraft({
+              ...sectionSettingsDraft,
+              questionStart: Number(event.target.value),
+            })}
+            className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal"
+          />
+        </label>
+        {!usesSetDuration && <label className="grid gap-1 text-xs font-semibold">
+          เวลาสอบ (นาที)
+          <WebBAdminInput
+            disabled={Boolean(draft && answerEntryLocked)}
+            type="number"
+            min="1"
+            value={sectionSettingsDraft.durationMinutes}
+            onChange={(event) =>
+              setSectionSettingsDraft({
+                ...sectionSettingsDraft,
+                durationMinutes: Number(event.target.value),
+              })
+            }
+            className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal"
+          />
+        </label>}
+      </div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:contents">
+        <label className="grid gap-1 text-xs font-semibold">
+          จำนวนตัวเลือก
+          <small className="font-normal text-slate-500">
+            ค่าเริ่มต้น{" "}
+            4{" "}
+            ตัวเลือก · เพิ่มได้สูงสุด 10
+          </small>
+          <AdminSelect
+            disabled={Boolean(draft && answerEntryLocked)}
+            value={String(sectionSettingsDraft.choiceCount)}
+            onChange={(value) =>
+              setSectionSettingsDraft({
+                ...sectionSettingsDraft,
+                choiceCount: Number(value),
+              })
+            }
+            ariaLabel="จำนวนตัวเลือกของพาร์ท"
+            options={Array.from(
+              {
+                length:
+                  11 -
+                  4,
+              },
+              (_, index) => {
+                const count =
+                  4 + index;
+                return {
+                  value: String(count),
+                  label: `${count} ตัวเลือก`,
+                };
+              },
+            )}
+          />
+        </label>
+        <label className="grid gap-1 text-xs font-semibold">
+          คะแนนเต็ม
+          <WebBAdminInput
+            disabled={Boolean(draft && answerEntryLocked)}
+            type="number"
+            min="1"
+            value={sectionSettingsDraft.scoreMaximum}
+            onChange={(event) =>
+              setSectionSettingsDraft({
+                ...sectionSettingsDraft,
+                scoreMaximum: Number(event.target.value),
+              })
+            }
+            className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal"
+          />
+        </label>
+      </div>
+    </>
+  );
+
+  const changeTrialName = editableTrialOfferId && !savingAnswers
+    ? (value: string) => setTrialNameDraft({ offerId: editableTrialOfferId, value })
+    : undefined;
+  const resetTrialName = changeTrialName ? () => setTrialNameDraft(null) : undefined;
+
   return (
     <Section
       id="content"
@@ -865,6 +1065,24 @@ export default function WebBAdminContentScreen({
             {versionWarnings.length > 0 ? "ยังไม่มีเวอร์ชันที่ผ่านการตรวจสอบในชุดข้อสอบนี้" : "ยังไม่มี Exam Versions ในชุดข้อสอบนี้"}
           </p>
         )}
+        {(draft || (trialProduct && selectedExamSet && selectedSetPlan && editableTrialOfferId)) && (
+          <div>
+            <Button type="button" variant="outline" disabled={Boolean(draft)} onClick={() => setShowTrialVersionEditor((open) => !open)}>
+              {showTrialVersionEditor ? "ปิดตัวแก้ไขโจทย์ Structured" : "จัดการโจทย์ Structured"}
+            </Button>
+            {showTrialVersionEditor && trialProduct && selectedExamSet && selectedSetPlan && (trialProduct.offerStatus === "ACTIVE" ? (
+              <p className="mt-2 text-sm text-slate-600">ปิดใช้งานหน้าบ้านก่อนแก้โจทย์ Structured ในฉบับร่าง</p>
+            ) : (
+              <AdminExamVersionPanel key={selectedExamSet.id}
+                product={trialProduct} set={selectedExamSet} plan={selectedSetPlan} documents={examDocuments}
+                answerKey={answerKey} scoring={answerScoringRules} tgat3Rules={tgat3Rules}
+                admins={admins} activeRole={activeRole} canAdd={canAddVersion} canEdit={canEditVersion}
+                canReview={canReviewVersion} canPublish={canPublishVersion} selectedVersionId={selectedVersionId}
+                onSelectVersion={setSelectedVersionId} onPublish={publishSelectedVersion}
+              />
+            ))}
+          </div>
+        )}
         {selectedExamProduct && !embedded && activeScreen !== "trial-exams" && (
           <WebBAdminClientReference
             productId={selectedExamProduct.id}
@@ -875,167 +1093,49 @@ export default function WebBAdminContentScreen({
             liveSet={selectedExamSet}
           />
         )}
-        {!embedded && (sectionSettingsDraft || trialNameField) && (
+        {!embedded && (trialProduct || draft ? (
+          <AdminTrialExamEditorPanel
+            description="บันทึกชื่อชุดทดลอง การตั้งค่า เฉลย และไฟล์ PDF ที่เลือกพร้อมกัน"
+            name={draft ? draft.name : trialName}
+            onNameChange={draft ? draft.onNameChange : changeTrialName}
+            onNameReset={resetTrialName}
+            nameInvalid={trialRename?.name === ""}
+            nameRequired={Boolean(draft)}
+            saving={draft?.saving ?? savingAnswers}
+            lockFields={draft?.saving}
+            saveDisabled={draft ? !draft.name.trim() : saveBlocked}
+            onSave={draft ? () => void saveNewTrial() : () => void handleSaveAnswers()}
+            actions={<>
+              {draft && <Button type="button" variant="outline" onClick={draft.onCancel}>กลับรายการ</Button>}
+              {previewButton}
+            </>}
+            beforeName={draft ? undefined : partPicker}
+            settings={partSettingsFields}
+          >
+            {draft?.error && <p role="alert" className="mt-2 text-sm text-red-700">{draft.error}</p>}
+          </AdminTrialExamEditorPanel>
+        ) : sectionSettingsDraft && (
           <Panel>
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="font-bold">
-                  {activeScreen === "trial-exams"
-                    ? "คลังข้อสอบและเฉลยคำตอบ"
-                    : `ตั้งค่าโครงสร้าง ${sectionSettingsDraft?.title}`}
-                </h3>
+                <h3 className="font-bold">{activeScreen === "trial-exams" ? "คลังข้อสอบและเฉลยคำตอบ" : `ตั้งค่าโครงสร้าง ${sectionSettingsDraft.title}`}</h3>
                 <p className="mt-1 text-xs text-slate-500">
                   {usesCombinedSave
-                    ? trialProduct
-                      ? "บันทึกชื่อชุดทดลอง การตั้งค่า เฉลย และไฟล์ PDF ที่เลือกพร้อมกัน"
-                      : "บันทึกการตั้งค่า เฉลย และไฟล์ PDF ที่เลือกของพาร์ทนี้พร้อมกัน"
+                    ? "บันทึกการตั้งค่า เฉลย และไฟล์ PDF ที่เลือกของพาร์ทนี้พร้อมกัน"
                     : "ใช้ปุ่มด้านบนบันทึกโครงสร้าง · PDF และเฉลยบันทึกในส่วนของตัวเอง"}
                 </p>
-                {/* <p className="mt-1 text-xs text-slate-500">
-                  {activeScreen === "trial-exams"
-                    ? "จัดการไฟล์ข้อสอบ เวอร์ชัน และเฉลยคำตอบที่ใช้ตรวจคะแนนก่อนเผยแพร่"
-                    : "ใช้กำหนดจำนวนข้อ เวลา รูปแบบตอบ และคะแนนในชุด A"}
-                </p> */}
               </div>
-              {(sectionSettingsDraft || trialNameField) && <div className="flex items-center gap-2">
-                {sectionSettingsDraft && <button
-                  type="button"
-                  onClick={openTrialPreview}
-                  aria-label="Preview ข้อสอบ"
-                  title="พรีวิวข้อสอบชุดนี้ตามโครงสร้างและ PDF จริง"
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 transition-colors cursor-pointer"
-                >
-                  <LuEye aria-hidden="true" className="size-4" />
-                  Preview ข้อสอบ
-                </button>}
+              <div className="flex items-center gap-2">
+                {previewButton}
                 {usesCombinedSave ? contentSaveButton : (
                   <Button disabled={waitingForPartSettings || savingAnswers} onClick={saveExistingPartSettings}>บันทึกการตั้งค่า</Button>
                 )}
-              </div>}
+              </div>
             </div>
-            {isLiveWebbAdmin() && settingsParts.length > 1 && (
-              embedded ? (
-                <div className="mt-3 flex items-center gap-2 text-xs">
-                  <span className="font-semibold text-slate-500">พาร์ท / วิชาที่กำลังตั้งค่า:</span>
-                  <span className="rounded-md bg-indigo-50 px-2.5 py-1 font-bold text-indigo-700">
-                    {(() => {
-                      const p = settingsParts.find((part) => part.id === settingsPartId || part.code === settingsPartId);
-                      return p ? `${p.code} · ${p.title}` : (sectionSettingsDraft?.title || settingsPartId);
-                    })()}
-                  </span>
-                </div>
-              ) : (
-                <label className="mt-3 grid max-w-xl gap-1 text-xs font-semibold">
-                  พาร์ท / วิชาที่กำลังตั้งค่า
-                  <AdminSelect
-                    value={settingsPartId}
-                    onChange={(value) => { setPendingExamFile(null); setPdfInputKey((key) => key + 1); setSelectedLiveSettingsPartId(value); }}
-                    ariaLabel="เลือกพาร์ทหรือวิชาที่จะตั้งค่า"
-                    options={settingsParts.map((part) => ({ value: part.id, label: activeScreen === "trial-exams" ? part.title : `${part.code} · ${part.title}` }))}
-                  />
-                </label>
-              )
-            )}
-            <div className={`mt-4 grid grid-cols-1 gap-3 ${trialNameField ? trialSettingsColumns : "lg:grid-cols-5"}`}>
-              {trialNameField}
-              {sectionSettingsDraft && <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:contents">
-                <label className="grid gap-1 text-xs font-semibold">
-                  จำนวนข้อ
-                  <WebBAdminInput
-                    type="number"
-                    min="1"
-                    value={sectionSettingsDraft.questionCount}
-                    onChange={(event) =>
-                      setSectionSettingsDraft({
-                        ...sectionSettingsDraft,
-                        questionCount: Number(event.target.value),
-                      })
-                    }
-                    className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal"
-                  />
-                </label>
-                <label className="grid gap-1 text-xs font-semibold">
-                  เริ่มเลขข้อสอบที่
-                  <WebBAdminInput
-                    type="number"
-                    min="1"
-                    value={sectionSettingsDraft.questionStart}
-                    onChange={(event) => setSectionSettingsDraft({
-                      ...sectionSettingsDraft,
-                      questionStart: Number(event.target.value),
-                    })}
-                    className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal"
-                  />
-                </label>
-                {!usesSetDuration && <label className="grid gap-1 text-xs font-semibold">
-                  เวลาสอบ (นาที)
-                  <WebBAdminInput
-                    type="number"
-                    min="1"
-                    value={sectionSettingsDraft.durationMinutes}
-                    onChange={(event) =>
-                      setSectionSettingsDraft({
-                        ...sectionSettingsDraft,
-                        durationMinutes: Number(event.target.value),
-                      })
-                    }
-                    className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal"
-                  />
-                </label>}
-              </div>}
-              {sectionSettingsDraft && <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:contents">
-                <label className="grid gap-1 text-xs font-semibold">
-                  จำนวนตัวเลือก
-                  <small className="font-normal text-slate-500">
-                    ค่าเริ่มต้น{" "}
-                    4{" "}
-                    ตัวเลือก · เพิ่มได้สูงสุด 10
-                  </small>
-                  <AdminSelect
-                    value={String(sectionSettingsDraft.choiceCount)}
-                    onChange={(value) =>
-                      setSectionSettingsDraft({
-                        ...sectionSettingsDraft,
-                        choiceCount: Number(value),
-                      })
-                    }
-                    ariaLabel="จำนวนตัวเลือกของพาร์ท"
-                    options={Array.from(
-                      {
-                        length:
-                          11 -
-                          4,
-                      },
-                      (_, index) => {
-                        const count =
-                          4 + index;
-                        return {
-                          value: String(count),
-                          label: `${count} ตัวเลือก`,
-                        };
-                      },
-                    )}
-                  />
-                </label>
-                <label className="grid gap-1 text-xs font-semibold">
-                  คะแนนเต็ม
-                  <WebBAdminInput
-                    type="number"
-                    min="1"
-                    value={sectionSettingsDraft.scoreMaximum}
-                    onChange={(event) =>
-                      setSectionSettingsDraft({
-                        ...sectionSettingsDraft,
-                        scoreMaximum: Number(event.target.value),
-                      })
-                    }
-                    className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal"
-                  />
-                </label>
-              </div>}
-            </div>
+            {partPicker}
+            <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-5">{partSettingsFields}</div>
           </Panel>
-        )}
+        ))}
         {!embedded &&
           selectedExamProduct &&
           hasActiveAttempt(selectedExamProduct.name) && (
@@ -1099,8 +1199,12 @@ export default function WebBAdminContentScreen({
                       </label>
                     )
                   )}
-                  <div className={`mt-4 grid grid-cols-1 gap-3 ${trialNameField ? trialSettingsColumns : "lg:grid-cols-4"}`}>
-                    {trialNameField}
+                  <div className={`mt-4 grid grid-cols-1 gap-3 ${trialProduct ? "lg:grid-cols-[minmax(0,1.5fr)_repeat(4,minmax(0,1fr))] lg:items-end" : "lg:grid-cols-4"}`}>
+                    {trialProduct && <AdminTrialExamNameField
+                      value={trialName} onChange={changeTrialName} onReset={resetTrialName}
+                      onCommit={changeTrialName ? () => void handleSaveAnswers() : undefined}
+                      invalid={trialRename?.name === ""}
+                    />}
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:contents">
                       <label className="grid gap-1 text-xs font-semibold">
                         จำนวนข้อ
@@ -1402,7 +1506,7 @@ export default function WebBAdminContentScreen({
                     key={pdfInputKey}
                     type="file"
                     accept="application/pdf,.pdf"
-                    disabled={savingAnswers}
+                    disabled={savingAnswers || Boolean(draft && answerEntryLocked)}
                     onChange={(event) => {
                       const file = event.target.files?.[0];
                       if (!file) return;

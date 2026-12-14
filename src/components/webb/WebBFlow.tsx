@@ -17,7 +17,7 @@ import { fetchWebbTrialCatalogApi, isLiveWebbApi, sortWebbTrialOfferings, type W
 import { toast } from "react-toastify";
 import { liveExamApi } from "./student/live-exam-api";
 import { parseLiveExamRuntime } from "./student/live-exam-runtime-contract";
-import { trialOfferingHasPdf, trialPdfRoomOfferings } from "./student/trial-catalog-plan";
+import { trialOfferingKey, trialRoomOfferings } from "./student/trial-catalog-plan";
 import { getTrialDisplayTitle } from "./trial-display-title";
 import { formatExamTypeLabel } from "./exam-type-label";
 type FlowMode = "status" | "rules" | "success" | "error";
@@ -86,10 +86,11 @@ function RulesScreen({
     void fetchWebbTrialCatalogApi().then((items) => {
       if (!active) return;
       const offerings = sortWebbTrialOfferings(items);
-      const byProduct = offerings.filter((item) => item.productId === (trialProductCode || productId));
-      const activeList = byProduct.length ? byProduct : offerings;
-      const selected = activeList.find((item) => item.set === examSet) ?? activeList[0] ?? null;
-      setTrialOfferings(activeList);
+      const requestedKey = trialProductCode ? trialOfferingKey(trialProductCode, examSet) : null;
+      const available = trialRoomOfferings(offerings, requestedKey);
+      const selected = available.find((item) => trialOfferingKey(item.productId, item.set) === requestedKey)
+        ?? available.find((item) => item.productId === trialProductCode) ?? available[0] ?? null;
+      setTrialOfferings(available);
       setTrialOffering(selected);
       setTrialCatalogLoading(false);
       if (!selected) setTrialCatalogError("ไม่พบชุดทดลองสอบที่เปิดใช้งานและมี Part พร้อมทดลองจากระบบ");
@@ -99,7 +100,7 @@ function RulesScreen({
       setTrialCatalogError(error instanceof Error ? error.message : "โหลดชุดทดลองสอบไม่สำเร็จ");
     });
     return () => { active = false; };
-  }, [examType, trialProductCode, productId, examSet]);
+  }, [examType, trialProductCode, examSet]);
 
   useEffect(() => {
     if (examType !== "purchased" || !isLiveWebbApi()) {
@@ -133,20 +134,13 @@ function RulesScreen({
   }, [examType, purchaseId]);
 
   const live = isLiveWebbApi();
-  const trialHasPdf = Boolean(trialOffering && trialOfferingHasPdf(trialOffering));
-  const trialRoomOfferings = trialOffering && (trialHasPdf
-    ? trialPdfRoomOfferings(
-        trialOfferings.filter((offering) => offering.productId === trialOffering.productId),
-        trialOffering.set,
-      )
-    : [trialOffering]);
   const canUseExam = examType === "trial"
     ? Boolean(trialOffering)
     : live
       ? Boolean(purchasedPlan)
       : (examPlan.hasSuppliedExam && isDemoContentPublished(product.id));
   const questionCount = examType === "trial"
-    ? trialRoomOfferings?.reduce((total, offering) => total + offering.questionCount, 0)
+    ? trialOfferings.reduce((total, offering) => total + offering.questionCount, 0)
     : live ? purchasedPlan?.questionCount : examPlan.questionCount;
   const durationMinutes = examType === "trial" ? trialOffering?.durationMinutes : live ? purchasedPlan?.durationMinutes : examPlan.durationMinutes;
   const purchasedSetName = live ? purchasedPlan?.setName : examSet;
@@ -161,9 +155,8 @@ function RulesScreen({
     typeof part.scoreMaximum === "number" && part.scoreMaximum > 0 && (part.questionCount ?? 0) > 0 ? [part.scoreMaximum] : [],
   ) ?? [])];
   const scoreValue = partMaximums.length ? partMaximums.join(" / ") : null;
-  const trialExamTypeParts = trialHasPdf
-    ? trialRoomOfferings?.flatMap((offering) => offering.parts.filter((part) => (part.questionCount ?? 0) > 0))
-    : trialOffering?.parts;
+  const trialExamTypeParts = trialOfferings.flatMap((offering) =>
+    offering.parts.filter((part) => (part.questionCount ?? 0) > 0));
   const parts = examType === "trial" ? trialExamTypeParts : live ? purchasedPlan?.parts : examPlan.sections;
   const examTypeLabel = formatExamTypeLabel(parts);
 
@@ -367,7 +360,8 @@ function RulesScreen({
         {!hasPurchasedEntitlement && examType === "purchased" && <p className="wb-exam-access-note">ยังไม่มีสิทธิ์ในชุดนี้ <Link href="/webb/products">เลือกซื้อข้อสอบ</Link></p>}
         {hasPurchasedEntitlement && examType === "purchased" && purchasedPlanError && <p className="wb-exam-access-note" role="alert">{purchasedPlanError}</p>}
         {examType === "trial" && trialCatalogError && <p className="wb-exam-access-note" role="alert">{trialCatalogError}</p>}
-        {examType === "trial" && !trialCatalogError && trialOffering && !trialHasPdf && trialOffering.questionCount === 0 && (
+        {examType === "trial" && !trialCatalogError && trialOffering?.questionCount === 0 &&
+          !trialOffering.parts.some((part) => part.examPdfUrl) && (
           <p className="wb-exam-access-note" role="status">ชุดทดลองนี้ยังไม่มีไฟล์ข้อสอบ PDF หรือคำถามที่บันทึกไว้ หน้าสอบจะแสดงสถานะส่วนที่ยังไม่มี</p>
         )}
         {isLiveWebbApi() && purchasedAttemptUsed && <p className="wb-exam-access-note">สิทธิ์สอบนี้ถูกใช้แล้ว สอบได้ครั้งเดียวและไม่สามารถกลับมาทำต่อได้</p>}
@@ -526,7 +520,7 @@ function RulesScreen({
 
 export default function WebBFlow({
   mode,
-  productId = "tgat-full",
+  productId,
   productTitle,
   trialProductId,
   examSet = "A",
@@ -551,12 +545,12 @@ export default function WebBFlow({
 }) {
   if (mode === "status") return <WebBMyPurchases />;
 
-  const product = getProduct(productId);
+  const product = getProduct(productId ?? "tgat-full");
 
   if (mode === "rules")
     return (
       <RulesScreen
-        productId={examType === "trial" ? (trialProductId || productId) : product.id}
+        productId={examType === "trial" ? (trialProductId || productId || product.id) : product.id}
         rawProductId={productId}
         productTitle={productTitle}
         trialProductCode={trialProductId || productId}

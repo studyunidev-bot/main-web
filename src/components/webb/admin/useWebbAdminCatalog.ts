@@ -7,11 +7,14 @@ import {
   createAdminCatalogEntryApi,
   createAdminTrialExamApi,
   deleteAdminCatalogEntryApi,
+  deleteAdminTrialExamApi,
   fetchAdminCatalogApi,
   isLiveWebbAdmin,
   setAdminTrialExamStatusApi,
   trialExamRenamedEvent,
   type RenamedTrialExam,
+  type AdminTrialExamCreateInput,
+  type AdminTrialExamStatusChange,
   updateAdminCatalogEntryApi,
 } from "./webb-admin-api";
 
@@ -126,20 +129,21 @@ export function useWebbAdminCatalog({
 
   const deleteProduct = useCallback(async (product: DemoProduct) => {
     if (!live || !product.offerId || !product.examSetId) throw new Error("รายการนี้ไม่มีตัวอ้างอิง Catalog สำหรับลบจากระบบจริง");
-    await deleteAdminCatalogEntryApi({ productId: product.id, offerId: product.offerId, examSetId: product.examSetId });
+    if (product.trial) await deleteAdminTrialExamApi(product.offerId, product.examSetId);
+    else await deleteAdminCatalogEntryApi({ productId: product.id, offerId: product.offerId, examSetId: product.examSetId });
     await reloadCatalog();
   }, [live, reloadCatalog]);
 
-  const createTrialOffering = useCallback(async (input: { productId: string; sourceSetId: string; name: string }) => {
+  const createTrialOffering = useCallback(async (input: AdminTrialExamCreateInput) => {
     if (!live) throw new Error("สร้างชุดทดลองได้เมื่อเชื่อมต่อ WebB API เท่านั้น");
     const result = await createAdminTrialExamApi(input);
     await reloadCatalog();
     return result.data;
   }, [live, reloadCatalog]);
 
-  const setTrialOfferingStatus = useCallback(async (product: DemoProduct, status: "ACTIVE" | "INACTIVE") => {
+  const setTrialOfferingStatus = useCallback(async (product: DemoProduct, status: AdminTrialExamStatusChange) => {
     if (!live || !product.offerId) throw new Error("ชุดทดลองนี้ไม่มี Offer ID จากระบบจริง");
-    await setAdminTrialExamStatusApi(product.offerId, status);
+    await setAdminTrialExamStatusApi(product.offerId, status, product.examSetId);
     await reloadCatalog();
   }, [live, reloadCatalog]);
 

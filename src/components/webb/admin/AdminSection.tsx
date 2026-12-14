@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, type ReactNode } from "react";
+import { TrialExamEditorContext } from "./TrialExamEditorContext";
 import { WebBAdminPermissionsContext, WebBAdminRoleContext, WebBAdminRoleKeyContext } from "../WebBAdminAccess";
 
 export type ExamTab =
@@ -94,6 +95,7 @@ export function Section({
     rolePermissions,
     embedded,
   } = useContext(AdminScreenContext);
+  const creatingTrial = useContext(TrialExamEditorContext)?.creation != null;
   const role = useContext(WebBAdminRoleContext);
   const roleKey = useContext(WebBAdminRoleKeyContext);
   const livePermissions = useContext(WebBAdminPermissionsContext);
@@ -143,7 +145,7 @@ export function Section({
     canView &&
     (activeScreen === "all" ||
       (activeScreen === "trial-exams" &&
-        (examView === "table"
+        (creatingTrial ? id === "content" : examView === "table"
           ? examTableSections.includes(id)
           : trialDetailSections.includes(id))) ||
       (activeScreen === "real-exams" &&

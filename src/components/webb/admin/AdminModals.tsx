@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
-import { LuUser, LuX } from "react-icons/lu";
+import { LuLoaderCircle, LuUser, LuX } from "react-icons/lu";
 import AdminSelect from "@/components/ui/AdminSelect";
 import { formatBaht, formatThaiDate } from "../data";
 import type { DemoPurchase } from "../demo-store";
@@ -18,6 +18,8 @@ import type {
 } from "./admin-domain-types";
 import type { DemoOrder, DemoStudent } from "./admin-types";
 import { paysoFeeBreakdown } from "./order-model";
+import { MAX_SOLUTION_VIDEO_BYTES } from "../solution-video-upload-contract";
+import type { ConvertedSolutionVideo } from "./convert-solution-video";
 
 const adminSecondaryButtonClass =
   "rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50";
@@ -400,6 +402,44 @@ export function AdminEntitlementGrantModal({
   );
 }
 
+function SolutionVideoConversionDialog({ progress }: { progress: number }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    dialog?.showModal();
+    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warnBeforeLeaving);
+    return () => {
+      window.removeEventListener("beforeunload", warnBeforeLeaving);
+      dialog?.close();
+    };
+  }, []);
+
+  return (
+    <dialog
+      ref={dialogRef}
+      aria-labelledby="solution-video-conversion-title"
+      aria-describedby="solution-video-conversion-hint"
+      onCancel={(event) => event.preventDefault()}
+      className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-sm rounded-2xl bg-white p-6 text-slate-900 shadow-2xl backdrop:bg-slate-950/65"
+    >
+      <div className="flex items-center gap-3">
+        <LuLoaderCircle aria-hidden="true" className="size-5 shrink-0 text-indigo-600 motion-safe:animate-spin" />
+        <h2 id="solution-video-conversion-title" className="font-bold">กำลังแปลงวิดีโอบนเครื่อง</h2>
+      </div>
+      <div className="mt-4 flex items-center gap-3">
+        <progress aria-label="ความคืบหน้าการแปลงวิดีโอ" max={100} value={progress} className="h-2 w-full min-w-0 accent-indigo-600" />
+        <span aria-hidden="true" className="min-w-10 text-right text-sm tabular-nums">{progress}%</span>
+      </div>
+      <p id="solution-video-conversion-hint" className="mt-3 text-sm text-slate-600">เปิดแท็บนี้ไว้จนกว่าจะแปลงเสร็จ</p>
+    </dialog>
+  );
+}
+
 export function AdminSolutionModals({
   activeScreen,
   solutionDraft,
@@ -419,19 +459,92 @@ export function AdminSolutionModals({
 }) {
   const [savingVideo, setSavingVideo] = useState(false);
   const savingVideoRef = useRef(false);
+  const [conversionProgress, setConversionProgress] = useState<number | null>(null);
+  const [conversionError, setConversionError] = useState("");
+  const conversionController = useRef<AbortController | null>(null);
+  const convertedVideo = useRef<ConvertedSolutionVideo | null>(null);
+  const [originalVideo, setOriginalVideo] = useState<File | null>(null);
+  const editorOpen = Boolean(solutionDraft);
+  const formLocked = savingVideo || conversionProgress !== null;
 
   useEffect(() => {
-    if (!savingVideo) return;
-    const keepUploadOpen = (event: KeyboardEvent) => {
-      if (event.key === "Escape") event.stopPropagation();
+    if (!editorOpen) return;
+    return () => {
+      const active = conversionController.current;
+      conversionController.current = null;
+      active?.abort();
+      void convertedVideo.current?.release();
+      convertedVideo.current = null;
+      setConversionProgress(null);
+      setConversionError("");
+      setOriginalVideo(null);
     };
-    window.addEventListener("keydown", keepUploadOpen, true);
-    return () => window.removeEventListener("keydown", keepUploadOpen, true);
-  }, [savingVideo]);
+  }, [editorOpen]);
+
+  function selectVideo(file: File) {
+    void convertedVideo.current?.release();
+    convertedVideo.current = null;
+    setOriginalVideo(null);
+    setConversionError("");
+    setSolutionDraft((current) => current && {
+      ...current, kind: "Video", videoFile: file, videoName: file.name, videoUploadProgress: undefined,
+    });
+  }
+
+  async function convertSelectedVideo() {
+    const source = solutionDraft?.videoFile;
+    if (!source || conversionController.current || savingVideoRef.current) return;
+    const controller = new AbortController();
+    conversionController.current = controller;
+    setConversionProgress(0);
+    setConversionError("");
+    try {
+      const { convertSolutionVideo } = await import("./convert-solution-video");
+      const result = await convertSolutionVideo(source, controller.signal, (progress) => {
+        if (conversionController.current === controller) setConversionProgress(progress);
+      });
+      if (conversionController.current !== controller || controller.signal.aborted) {
+        await result.release();
+        return;
+      }
+      convertedVideo.current = result;
+      setOriginalVideo(source);
+      setSolutionDraft((current) => current?.videoMode === "upload" && current.videoFile === source ? {
+        ...current, videoFile: result.file, videoName: result.file.name, videoUploadProgress: undefined,
+      } : current);
+    } catch (cause) {
+      if (conversionController.current !== controller || controller.signal.aborted) return;
+      const message = cause instanceof DOMException && cause.name === "QuotaExceededError"
+        ? "พื้นที่จัดเก็บของเบราว์เซอร์ไม่พอสำหรับไฟล์ที่แปลง"
+        : cause instanceof Error ? cause.message : "แปลงไฟล์วิดีโอไม่สำเร็จ";
+      setConversionError(message);
+    } finally {
+      if (conversionController.current === controller) {
+        conversionController.current = null;
+        setConversionProgress(null);
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (!formLocked) return;
+    const keepEditorOpen = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    window.addEventListener("keydown", keepEditorOpen, true);
+    return () => window.removeEventListener("keydown", keepEditorOpen, true);
+  }, [formLocked]);
+
+  function closeSolutionDraft() {
+    if (savingVideoRef.current || conversionController.current) return;
+    setSolutionDraft(null);
+  }
 
   async function submitSolution(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (savingVideoRef.current) return;
+    if (savingVideoRef.current || conversionController.current) return;
     if (solutionDraft?.videoMode !== "upload" || !solutionDraft.videoFile) {
       await saveSolutionDraft(event);
       return;
@@ -452,7 +565,7 @@ export function AdminSolutionModals({
           <div
             className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-950/75 p-3 backdrop-blur-sm"
             onMouseDown={(event) => {
-              if (event.target === event.currentTarget && !savingVideoRef.current) setSolutionDraft(null);
+              if (event.target === event.currentTarget) closeSolutionDraft();
             }}
           >
             <section
@@ -469,8 +582,8 @@ export function AdminSolutionModals({
                 </h2>
                 <button
                   type="button"
-                  onClick={() => setSolutionDraft(null)}
-                  disabled={savingVideo}
+                  onClick={closeSolutionDraft}
+                  disabled={formLocked}
                   className="rounded-lg px-3 py-2 text-sm font-semibold disabled:opacity-50"
                   aria-label="ปิดหน้าต่าง"
                 >
@@ -478,7 +591,7 @@ export function AdminSolutionModals({
                 </button>
               </div>
               <form onSubmit={submitSolution} className="mt-4">
-                <fieldset disabled={savingVideo} className="m-0 min-w-0 space-y-4 border-0 p-0 disabled:pointer-events-none">
+                <fieldset disabled={formLocked} className="m-0 min-w-0 space-y-4 border-0 p-0 disabled:pointer-events-none">
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="block text-sm font-semibold">
                     ชื่อสื่อ / หัวข้อเฉลย
@@ -519,16 +632,36 @@ export function AdminSolutionModals({
                         className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2.5" />
                     </label>
                   ) : (
-                    <label key="video-upload" className="mt-3 block text-sm font-semibold">
-                      อัปโหลดวิดีโอ MP4 หรือ WebM (ไม่เกิน 2 GB)
-                      <WebBAdminInput type="file" accept="video/mp4,video/webm,.mp4,.webm"
-                        onChange={(event) => {
-                          const file = event.target.files?.[0];
-                          if (file) setSolutionDraft({ ...solutionDraft, kind: "Video", videoFile: file, videoName: file.name });
-                        }}
-                        className="mt-1 block w-full rounded-xl border border-slate-200 p-2 text-sm" />
+                    <div key="video-upload" className="mt-3 space-y-2">
+                      <label className="block text-sm font-semibold">
+                        อัปโหลดวิดีโอ MP4 หรือ WebM (ไม่เกิน 2 GB)
+                        <WebBAdminInput type="file" accept="video/mp4,video/webm,.mp4,.webm"
+                          onChange={(event) => {
+                            const file = event.target.files?.[0];
+                            if (file) selectVideo(file);
+                            event.target.value = "";
+                          }}
+                          className="mt-1 block w-full rounded-xl border border-slate-200 p-2 text-sm" />
+                      </label>
                       {solutionDraft.videoObjectId && !solutionDraft.videoFile && <span className="mt-1 block text-xs text-slate-600">ไฟล์ปัจจุบัน: {solutionDraft.videoName || "วิดีโอที่อัปโหลด"}</span>}
-                    </label>
+                      {solutionDraft.videoFile && <p className="break-all text-xs text-slate-600">
+                        {solutionDraft.videoFile.name} · {(solutionDraft.videoFile.size / 1_000_000).toFixed(1)} MB
+                      </p>}
+                      {conversionProgress === null && solutionDraft.videoFile && (
+                        <div className="flex flex-wrap items-center gap-2">
+                          {originalVideo ? <Button type="button" variant="outline" onClick={() => selectVideo(originalVideo)}>
+                            ใช้ไฟล์ต้นฉบับ
+                          </Button> : <Button type="button" variant="outline" onClick={() => void convertSelectedVideo()}>
+                            แปลงก่อนอัปโหลด
+                          </Button>}
+                          {originalVideo ? <p role="status" className="text-xs text-slate-600">แปลงเสร็จแล้ว กดบันทึกเพื่ออัปโหลด</p>
+                            : solutionDraft.videoFile.size > MAX_SOLUTION_VIDEO_BYTES && (
+                              <p className="text-xs text-slate-600">ไฟล์นี้เกิน 2 GB กรุณาแปลงก่อนอัปโหลด</p>
+                            )}
+                        </div>
+                      )}
+                      {conversionError && <p role="alert" className="text-sm text-red-700">{conversionError}</p>}
+                    </div>
                   )}
                 </fieldset>
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -738,15 +871,16 @@ export function AdminSolutionModals({
                 <div className="flex justify-end gap-2">
                   <Button
                     variant="outline"
-                    onClick={() => setSolutionDraft(null)}
+                    onClick={closeSolutionDraft}
                   >
                     ยกเลิก
                   </Button>
-                  <Button type="submit" disabled={savingVideo}>บันทึก</Button>
+                  <Button type="submit" disabled={formLocked}>บันทึก</Button>
                 </div>
                 </fieldset>
               </form>
             </section>
+            {conversionProgress !== null && <SolutionVideoConversionDialog progress={conversionProgress} />}
           </div>
         </WebBModalPortal>
       )}

@@ -33,6 +33,8 @@ function sameMembers(left: readonly string[], right: readonly string[]) {
 
 function fail(message: string): never { throw new Error(message); }
 
+export class TrialDraftIncompleteError extends Error {}
+
 /** All database mutations share a serializable transaction. */
 export async function saveAndActivateExamSet(input: SaveInput, actorId: string, transaction?: Prisma.TransactionClient) {
   const settings = validateAdminExamPartSettings(input.settings);
@@ -117,6 +119,11 @@ export async function saveAndActivateExamSet(input: SaveInput, actorId: string, 
     }));
     const draftsByPart = new Map(savedDrafts.map((draft) => [draft.partId, draft]));
 
+    // The first empty Trial Version has no applied content to preserve. Its
+    // parts can be authored in separate saves before the first complete snapshot.
+    const initialTrialDraft = trialOnly && current?.status === "DRAFT" && current.revision === 1 &&
+      current.artifacts.length === 0 && current.parts.every((part) => part.metadataSnapshot === null);
+    const useSavedPartDrafts = !trialOnly || initialTrialDraft;
     const requiredPartIds = saveParts.map((part) => part.id);
     if (!trialOnly && current && currentManifest?.parts?.some((part) => part.contentMode !== "pdf")) {
       fail("ชุดสอบนี้มี Structured Part หรือ Part ไม่ครบ จึงยังใช้ Save แบบทั้งชุดไม่ได้");
@@ -152,7 +159,7 @@ export async function saveAndActivateExamSet(input: SaveInput, actorId: string, 
     const selected = new Map<string, Candidate>();
     for (const part of saveParts) {
       if (partContentModes.get(part.id) !== "PDF") continue;
-      const savedPdfForPart = part.id === input.partId || !trialOnly ? draftsByPart.get(part.id)?.pdf : null;
+      const savedPdfForPart = part.id === input.partId || useSavedPartDrafts ? draftsByPart.get(part.id)?.pdf : null;
       if (savedPdfForPart) {
         selected.set(part.id, { ref: savedPdfForPart.ref, byteLength: BigInt(savedPdfForPart.byteLength) });
         continue;
@@ -170,7 +177,7 @@ export async function saveAndActivateExamSet(input: SaveInput, actorId: string, 
       return { partId: part.id, artifactId: candidate.ref.id, verified: true };
     }));
     const partSettings = await Promise.all(saveParts.map(async (part) => {
-      const draft = part.id === input.partId || !trialOnly ? draftsByPart.get(part.id)?.settings : undefined;
+      const draft = part.id === input.partId || useSavedPartDrafts ? draftsByPart.get(part.id)?.settings : undefined;
       const publishedSnapshot = part.id !== input.partId
         ? current?.parts.find((item) => item.partId === part.id)?.metadataSnapshot
         : undefined;
@@ -179,6 +186,7 @@ export async function saveAndActivateExamSet(input: SaveInput, actorId: string, 
         : null;
       const saved = validateAdminExamPartSettings(draft?.value ?? publishedSnapshot ?? active?.value) ?? (part.id === input.partId && !draft ? settings : null);
       if (part.id === input.partId && draft && JSON.stringify(saved) !== JSON.stringify(settings)) fail("ข้อมูลพาร์ทเปลี่ยนไประหว่างบันทึก กรุณาโหลดหน้าใหม่");
+      if (!saved && initialTrialDraft) throw new TrialDraftIncompleteError(`${part.title}: ยังไม่มีการตั้งค่าพาร์ทที่สมบูรณ์`);
       if (!saved) fail(`${part.title}: ยังไม่มีการตั้งค่าพาร์ทที่สมบูรณ์`);
       const categoryIssue = describeCategoryScoringIssue(saved!);
       if (categoryIssue) fail(`${part.title}: ${categoryIssue}`);
@@ -254,13 +262,13 @@ export async function saveAndActivateExamSet(input: SaveInput, actorId: string, 
     const promotePartSettings = async () => {
       for (const savedPart of partSettings) {
         const draft = draftsByPart.get(savedPart.part.id);
-        if (savedPart.part.id !== input.partId && (trialOnly || !draft?.settings)) continue;
+        if (savedPart.part.id !== input.partId && (!useSavedPartDrafts || !draft?.settings)) continue;
         const key = adminExamPartSettingsKey(input.examSetId, savedPart.part.id);
         await tx.webbSystemSetting.upsert({ where: { settingKey: key },
           create: { settingKey: key, value: savedPart.settings, updatedById: actorId },
           update: { value: savedPart.settings, updatedById: actorId } });
       }
-      const promotedKeys = savedDrafts.filter((draft) => !trialOnly || draft.partId === input.partId).flatMap((draft) => draft.keys);
+      const promotedKeys = savedDrafts.filter((draft) => useSavedPartDrafts || draft.partId === input.partId).flatMap((draft) => draft.keys);
       await tx.webbSystemSetting.deleteMany({ where: { settingKey: { in: promotedKeys } } });
     };
     const sameContentModes = versionParts.every((part) =>

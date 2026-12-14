@@ -310,17 +310,42 @@ export async function createAdminCatalogEntryApi(entry: unknown) {
   });
 }
 
-export async function createAdminTrialExamApi(input: { productId: string; sourceSetId: string; name: string }) {
-  return webbAdminRequest<{ ok: true; data: { productId: string; offerId: string; examSetId: string; name: string } }>("/api/webb/admin/trial-exams", {
+type AdminTrialExamSource =
+  | { kind: "template"; setId: string }
+  | { kind: "family" | "subject"; id: string; parts: { code: string; title: string }[] };
+export type AdminTrialExamCreateInput =
+  | { productId: string; sourceSetId: string; name: string }
+  | { requestId: string; name: string; source?: AdminTrialExamSource };
+export type AdminTrialExamStatusChange = "ACTIVE" | "INACTIVE" | "RETIRED" | "RESTORE";
+
+export type AdminCreatedTrialExam = {
+  productId: string; offerId: string; examSetId: string; name: string;
+  parts: { id: string; code: string; title: string }[];
+};
+
+export async function createAdminTrialExamApi(input: AdminTrialExamCreateInput) {
+  return webbAdminRequest<{ ok: true; data: AdminCreatedTrialExam }>("/api/webb/admin/trial-exams", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input),
   });
 }
 
-export async function setAdminTrialExamStatusApi(offerId: string, status: "ACTIVE" | "INACTIVE") {
-  return webbAdminRequest<{ ok: true; data: { id: string; status: "ACTIVE" | "INACTIVE" } }>(
+export async function setAdminTrialExamStatusApi(offerId: string, status: AdminTrialExamStatusChange, examSetId?: string) {
+  return webbAdminRequest<{ ok: true; data: { id: string; status: "ACTIVE" | "INACTIVE" | "RETIRED" } }>(
     `/api/webb/admin/trial-exams/${encodeURIComponent(offerId)}/status`,
-    { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) },
+    { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status, examSetId }) },
   );
+}
+
+export async function readAdminTrialExamDeletionApi(offerId: string, examSetId: string) {
+  return webbAdminRequest<{ ok: true; data: { action: "delete" | "archive" | "deactivate" | "blocked"; reason: string } }>(
+    `/api/webb/admin/trial-exams/${encodeURIComponent(offerId)}?${new URLSearchParams({ examSetId })}`,
+  );
+}
+
+export async function deleteAdminTrialExamApi(offerId: string, examSetId: string) {
+  return webbAdminRequest<{ ok: true }>(`/api/webb/admin/trial-exams/${encodeURIComponent(offerId)}`, {
+    method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ examSetId }),
+  });
 }
 
 export const trialExamRenamedEvent = "webb-admin-trial-exam-renamed";

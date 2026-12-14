@@ -383,7 +383,7 @@ async function writeCatalogEntry(value: unknown, create: boolean) {
   return webbPrisma.$transaction(async (tx) => {
     const [existingProduct, existingOffer, existingSet, existingBinding] = await Promise.all([
       tx.webbProduct.findUnique({ where: { id: data.identity.productId }, select: { id: true, isTrial: true } }),
-      tx.webbOffer.findUnique({ where: { id: data.identity.offerId }, select: { id: true, productId: true } }),
+      tx.webbOffer.findUnique({ where: { id: data.identity.offerId }, select: { id: true, productId: true, status: true } }),
       tx.webbExamSet.findUnique({ where: { id: data.identity.examSetId }, select: { id: true } }),
       tx.webbOfferSet.findUnique({ where: { offerId_examSetId: { offerId: data.identity.offerId, examSetId: data.identity.examSetId } }, select: { offerId: true } }),
     ]);
@@ -409,6 +409,10 @@ async function writeCatalogEntry(value: unknown, create: boolean) {
       throw new Error("WEBB_CATALOG_REQUIRED_PART_NOT_FOUND");
     }
 
+    if (existingProduct?.isTrial && existingOffer && (existingOffer.status === "RETIRED" ||
+      existingOffer.status !== data.offer.status || !data.product.isTrial)) {
+      throw new Error("WEBB_CATALOG_TRIAL_STATUS");
+    }
     if (existingOffer) {
       await tx.webbProduct.update({
         where: { id: data.identity.productId },
@@ -543,6 +547,9 @@ export async function PATCH(request: Request) {
     if (error instanceof SyntaxError) return Response.json({ ok: false, error: "Invalid JSON body" }, { status: 400 });
     if (error instanceof TypeError) return Response.json({ ok: false, error: error.message }, { status: 400 });
     if (error instanceof Error && error.message === "WEBB_CATALOG_ENTRY_NOT_FOUND") return Response.json({ ok: false, error: "Catalog entry does not exist" }, { status: 404 });
+    if (error instanceof Error && error.message === "WEBB_CATALOG_TRIAL_STATUS") {
+      return Response.json({ ok: false, error: "เปลี่ยนสถานะชุดทดลองจากเมนูจัดการทดลองสอบ" }, { status: 409 });
+    }
     if (error instanceof Error && error.message === "WEBB_CATALOG_HIERARCHY_NOT_FOUND") return Response.json({ ok: false, error: "Catalog family or subject does not exist" }, { status: 422 });
     if (error instanceof Error && error.message === "WEBB_CATALOG_REQUIRED_PART_NOT_FOUND") return Response.json({ ok: false, error: "Required part does not belong to this Exam Set" }, { status: 422 });
     if (typeof error === "object" && error !== null && "code" in error && (error.code === "P2002" || error.code === "P2034")) return Response.json({ ok: false, error: "Catalog identity conflicts with an existing record; reload and retry" }, { status: 409 });
@@ -566,9 +573,10 @@ export async function DELETE(request: Request) {
     await webbPrisma.$transaction(async (tx) => {
       const binding = await tx.webbOfferSet.findUnique({
         where: { offerId_examSetId: { offerId, examSetId } },
-        select: { offer: { select: { id: true, productId: true } } },
+        select: { offer: { select: { id: true, productId: true, product: { select: { isTrial: true } } } } },
       });
       if (!binding || binding.offer.productId !== productId) throw new Error("WEBB_CATALOG_ENTRY_NOT_FOUND");
+      if (binding.offer.product.isTrial) throw new Error("WEBB_CATALOG_TRIAL_DELETE");
 
       const [purchaseCount, orderItemCount, bundleCount] = await Promise.all([
         tx.webbPurchase.count({ where: { OR: [{ offerId }, { productId }] } }),
@@ -593,6 +601,9 @@ export async function DELETE(request: Request) {
   } catch (error) {
     if (error instanceof Error && error.message === "WEBB_CATALOG_ENTRY_NOT_FOUND") {
       return Response.json({ ok: false, error: "ไม่พบแพ็กเกตในชุดสอบนี้" }, { status: 404 });
+    }
+    if (error instanceof Error && error.message === "WEBB_CATALOG_TRIAL_DELETE") {
+      return Response.json({ ok: false, error: "ลบหรือเก็บชุดทดลองเข้าคลังจากเมนูจัดการทดลองสอบ" }, { status: 409 });
     }
     if (error instanceof Error && error.message === "WEBB_CATALOG_ENTRY_HAS_SALE_HISTORY") {
       return Response.json({ ok: false, error: "ลบแพ็กเกตไม่ได้ เพราะมี Order, Purchase หรือ Bundle อ้างอิงอยู่ กรุณาไปที่คำสั่งซื้อและชำระเงินเพื่อตรวจรายการ และปิดการขายแพ็กเกตแทนการลบประวัติ" }, { status: 409 });

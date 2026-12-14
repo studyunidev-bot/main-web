@@ -47,6 +47,7 @@ export async function PATCH(request: Request, { params }: Context) {
         } },
       } });
       if (!existing || existing.status === "RETIRED") return null;
+      if (existing.product.isTrial) throw new OfferSaleError(409, ["เปลี่ยนสถานะชุดทดลองจากเมนูจัดการทดลองสอบ"]);
       const tgat = !existing.product.isTrial
         && existing.examSets.find(({ examSet }) => examSet.family?.code.toUpperCase() === "TGAT");
       if (setName !== undefined && !tgat) {

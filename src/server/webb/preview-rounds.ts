@@ -10,7 +10,17 @@ import { examFamilyRelations, paidDurationSettingKeys, resolvePaidDurationMinute
 import { resolveTrialExamDuration, resolveTrialExamWarning, TRIAL_EXAM_DURATION_SETTING_KEY, TRIAL_EXAM_WARNING_SETTING_KEY } from "@/server/webb/trial-duration-setting";
 import { selectPrimarySetOffer } from "@/server/webb/primary-set-offer";
 import { parseVersionPartSettingsSnapshot } from "@/server/webb/version-part-settings";
-import { parseExamVersionManifest, verifyExamVersionManifestHash } from "@/components/webb/student/exam-version-contract";
+import { parseExamVersionManifest, validatePersistedQuestionBindings, verifyExamVersionManifestHash } from "@/components/webb/student/exam-version-contract";
+
+import type { LiveQuestion } from "@/components/webb/student/live-exam-runtime-contract";
+import { parseStructuredQuestion } from "./exam-authoring-contract";
+
+function choiceIds(question: LiveQuestion) {
+  const content = question.content;
+  if (content.schemaVersion === 1) return content.choices.map(({ id }) => id);
+  const choices = content.blocks.find((block) => block.type === "choice-set")?.choices;
+  return Array.isArray(choices) ? (choices as { id: string }[]).map(({ id }) => id) : [];
+}
 
 type OpenInput = { examSetId: string; kind: PreviewKind; versionId?: string; restartFrom?: string; entryId?: string };
 async function serializable<T>(operation: (tx: Prisma.TransactionClient) => Promise<T>) {
@@ -106,6 +116,8 @@ export async function openPreviewRound(adminId: string, input: OpenInput) {
       include: {
         examSet: { select: { durationMinutes: true, ...examFamilyRelations } },
         parts: { orderBy: { position: "asc" } },
+        questions: true,
+        answerKeyRevisions: true,
         artifacts: { where: { retirements: { none: {} } } },
       },
     });
@@ -124,6 +136,13 @@ export async function openPreviewRound(adminId: string, input: OpenInput) {
     ];
     const settingsRows = await tx.webbSystemSetting.findMany({ where: { settingKey: { in: settingKeys } }, select: { settingKey: true, value: true } });
     const settingsByKey = new Map(settingsRows.map((row) => [row.settingKey, row.value]));
+    if (input.kind === "trial" && validatePersistedQuestionBindings(manifest.questionMap, version.questions, version.id, version.revision).length) {
+      throw new Error("PREVIEW_CONTENT_INVALID");
+    }
+    const storedKey = version.answerKeyRevisions.find(({ id }) => id === version.answerKeyRevisionId)?.answerKey as {
+      entries?: { questionId: string; value: unknown; score?: number }[];
+    } | null;
+    const keyByQuestion = new Map((Array.isArray(storedKey?.entries) ? storedKey.entries : []).map((entry) => [entry.questionId, entry]));
     const sections = version.parts.map((part): WebBExamPreviewSection => {
       const settings = parseVersionPartSettingsSnapshot(part.metadataSnapshot) ??
         (manifest.contentHashVersion !== 2
@@ -131,6 +150,35 @@ export async function openPreviewRound(adminId: string, input: OpenInput) {
           : null);
       const artifact = version.artifacts.find((row) => row.partId === part.partId && row.versionPartId === part.id &&
         manifest.artifacts.some((ref) => ref.id === row.artifactId && ref.partId === part.partId));
+      if (input.kind === "trial" && part.contentMode === "STRUCTURED") {
+        const questions = manifest.questionMap.filter(({ partId }) => partId === part.partId)
+          .sort((left, right) => left.ordinal - right.ordinal)
+          .map(({ questionId: id, ordinal, partId }) => {
+            const question = version.questions.find((row) => row.id === id);
+            try {
+              return parseStructuredQuestion({ id, partId, ordinal, content: question?.content });
+            } catch {
+              throw new Error("PREVIEW_CONTENT_INVALID");
+            }
+          });
+        if (!questions.length) throw new Error("PREVIEW_CONTENT_INVALID");
+        return {
+          id: part.partId, code: part.partCodeSnapshot, title: part.titleSnapshot, examPdfUrl: "",
+          questions, questionCount: questions.length, questionStart: questions[0].ordinal,
+          choiceCount: Math.max(...questions.map((question) => choiceIds(question).length)),
+          scoreMaximum: settings?.scoreMaximum ?? 100, durationMinutes: settings?.durationMinutes ?? 0,
+          answers: questions.map((question) => {
+            const expected = keyByQuestion.get(question.id);
+            const choices = choiceIds(question);
+            const values = Array.isArray(expected?.value) ? expected.value : [expected?.value];
+            const indices = values.map((value) => choices.indexOf(String(value)));
+            return {
+              value: choices.length && indices.every((index) => index >= 0) ? indices.map((index) => index + 1).join(",") : "",
+              score: typeof expected?.score === "number" ? expected.score : 1,
+            };
+          }),
+        };
+      }
       if (!settings || (part.contentMode === "PDF" && !artifact)) throw new Error("PREVIEW_CONTENT_INVALID");
       return {
         id: part.partId,
@@ -152,7 +200,7 @@ export async function openPreviewRound(adminId: string, input: OpenInput) {
         })),
       };
     });
-    if (!sections.some((section) => section.examPdfUrl)) throw new Error("PREVIEW_CONTENT_INVALID");
+    if (!sections.some((section) => section.examPdfUrl || section.questions?.length)) throw new Error("PREVIEW_CONTENT_INVALID");
     const setDuration = resolvePaidDurationMinutes(version.examSet, settingsByKey);
     const durationSeconds = input.kind === "trial"
       ? resolveTrialExamDuration(settingsByKey.get(TRIAL_EXAM_DURATION_SETTING_KEY)) * 60
@@ -200,12 +248,20 @@ export async function openPreviewRound(adminId: string, input: OpenInput) {
 }
 
 function validatePreviewAnswers(answers: PreviewAnswers, sections: readonly WebBExamPreviewSection[]) {
-  const choiceCounts = sections.flatMap((section) => Array<number>(section.questionCount).fill(section.choiceCount));
+  const formats = sections.flatMap((section) => Array.from({ length: section.questionCount }, (_, index) => {
+    const question = section.questions?.[index];
+    return { question, count: question ? choiceIds(question).length : section.choiceCount };
+  }));
   for (const [index, answer] of Object.entries(answers)) {
-    const choiceCount = choiceCounts[Number(index)];
+    const format = formats[Number(index)];
+    if (!/^(0|[1-9]\d*)$/.test(index) || !format) throw new Error("PREVIEW_ANSWERS_INVALID");
+    if (format.question && format.count === 0) {
+      if (typeof answer !== "string" || !answer.length) throw new Error("PREVIEW_ANSWERS_INVALID");
+      continue;
+    }
     const choices = Array.isArray(answer) ? answer : [answer];
-    if (!/^(0|[1-9]\d*)$/.test(index) || !choiceCount || !choices.length || new Set(choices).size !== choices.length ||
-      choices.some((choice) => !/^(0|[1-9]\d*)$/.test(choice) || Number(choice) >= choiceCount)) {
+    if (!choices.length || new Set(choices).size !== choices.length ||
+      choices.some((choice) => !/^(0|[1-9]\d*)$/.test(choice) || Number(choice) >= format.count)) {
       throw new Error("PREVIEW_ANSWERS_INVALID");
     }
   }

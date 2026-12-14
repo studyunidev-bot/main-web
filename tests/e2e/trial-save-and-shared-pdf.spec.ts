@@ -421,39 +421,13 @@ test('publishing a new trial Version preserves an active round and applies to th
     expect(latest.manifest.contentHashVersion).toBe(2);
     expect(latest.manifest.contentHash).toBe(latest.contentHash);
 
-    // Activate offer on storefront
+    // An empty draft may be saved but must stay off the storefront.
     const activateRes = await adminCtx.patch(`${baseURL}/api/webb/admin/trial-exams/${createdOfferId}/status`, {
-      headers: { origin },
-      data: { status: 'ACTIVE' },
+      headers: { origin }, data: { status: 'ACTIVE' },
     });
-    expect(activateRes.status()).toBe(200);
-
-    // Catalog should show questionCount: 0 and examPdfUrl: "" (no fabricated questions)
+    expect(activateRes.status()).toBe(422);
     const trialCatalogNoPdf = await (await guestACtx.get(`${baseURL}/api/webb/exam/trial/catalog`)).json();
-    const offeringNoPdf = trialCatalogNoPdf.data.find((o: any) => o.set === uniqueName);
-    expect(offeringNoPdf).toBeTruthy();
-    expect(offeringNoPdf.questionCount).toBe(0);
-    expect(offeringNoPdf.examPdfUrl).toBe('');
-
-    // Guest browser opens the no-PDF trial set -> clear empty state, zero fake questions, can submit
-    const noPdfBrowserCtx = await browser.newContext();
-    try {
-      const page = await noPdfBrowserCtx.newPage();
-      await page.goto(`${baseURL}/webb/rules?product=tgat1&set=${encodeURIComponent(uniqueName)}&type=trial&back=home`);
-      await expect(page.getByText('ชุดทดลองนี้ยังไม่มีไฟล์ข้อสอบ PDF หรือคำถามที่บันทึกไว้')).toBeVisible();
-      const examType = page.locator('.wb-rules-facts article').filter({ hasText: 'ประเภทข้อสอบ' }).locator('b');
-      await expect(examType).toHaveText('ปรนัย 4 ตัวเลือก');
-      await page.getByRole('button', { name: 'เริ่มทำข้อสอบ' }).click();
-      await page.getByRole('button', { name: /รับทราบเริ่มทำข้อสอบ|รับทราบ ทำข้อสอบต่อ/ }).click();
-      await page.waitForURL('**/webb/exam**');
-      await expect(page.getByText('รายการนี้ยังไม่มี PDF หรือคำถามที่บันทึกไว้')).toBeVisible();
-      await expect(page.getByText('รายการนี้ยังไม่มีคำถามหรือไฟล์ข้อสอบที่บันทึกไว้')).toBeVisible();
-      await page.getByRole('button', { name: 'ส่งคำตอบ' }).click();
-      await page.getByRole('button', { name: 'ยืนยันส่งคำตอบ' }).click();
-      await page.waitForURL(`${baseURL}/webb`);
-    } finally {
-      await noPdfBrowserCtx.close();
-    }
+    expect(trialCatalogNoPdf.data.some((row: { offerId: string }) => row.offerId === createdOfferId)).toBe(false);
 
     // 2) Create a Structured Draft Version (v3) with 1 authored question
     const createStructuredRes = await adminCtx.post(`${baseURL}/api/webb/admin/exam-versions`, {
@@ -488,6 +462,11 @@ test('publishing a new trial Version preserves an active round and applies to th
       },
     });
     expect(putQuestionsRes.status(), await putQuestionsRes.text()).toBe(200);
+
+    const readyTrial = await adminCtx.patch(`${baseURL}/api/webb/admin/trial-exams/${createdOfferId}/status`, {
+      headers: { origin }, data: { status: 'ACTIVE' },
+    });
+    expect(readyTrial.status(), await readyTrial.text()).toBe(200);
 
     // Guest A starts attempt on Structured v3 and saves an answer
     const guestAStartRes = await guestACtx.post(`${baseURL}/api/webb/exam/trial/attempts`, {

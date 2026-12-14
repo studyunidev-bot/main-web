@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useContext, useEffect, useMemo, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "react-toastify";
 
 import { getClientReadiness } from "./admin/client-readiness-model";
 
 import AdminSelect from "@/components/ui/AdminSelect";
-import { LuEye, LuPencil, LuTrash2 } from "react-icons/lu";
+import { LuArchiveRestore, LuEye, LuPencil, LuTrash2 } from "react-icons/lu";
 import WebBAdminClientReference from "./WebBAdminClientReference";
 import WebBAdminInput from "./WebBAdminInput";
 import { AdminSwitch, Badge, Button, Panel } from "./WebBAdminPrimitives";
@@ -20,7 +20,12 @@ import type { DemoExamSet, DemoProduct } from "./admin/admin-domain-types";
 import { WEBB_PRODUCTS, formatBaht } from "./data";
 import { getExamPlan } from "./exam-documents";
 import { confirmWebBAction } from "./confirm";
-import { fetchAdminTrialSettingsApi, updateAdminTrialSettingsApi } from "./admin/webb-admin-api";
+import {
+  fetchAdminTrialSettingsApi, readAdminTrialExamDeletionApi, updateAdminTrialSettingsApi,
+  type AdminCreatedTrialExam, type AdminTrialExamCreateInput, type AdminTrialExamStatusChange,
+} from "./admin/webb-admin-api";
+import { WebBAdminPermissionsContext, WebBAdminRoleKeyContext } from "./WebBAdminAccess";
+import { TrialExamEditorContext } from "./admin/TrialExamEditorContext";
 import WebBExam from "./WebBExam";
 import { fetchWebbTrialCatalogApi } from "./webb-client-api";
 import { getTrialDisplayTitle, TRIAL_EXAM_DISPLAY_TITLE_MAX_LENGTH } from "./trial-display-title";
@@ -41,8 +46,8 @@ type WebBAdminProductsScreenModel = {
   createProduct: (product: Omit<DemoProduct, "id"> & {
     id: string; familyId?: string | null; subjectId?: string | null; position?: number; offerPosition?: number;
   }) => Promise<DemoProduct | null>;
-  createTrialOffering: (input: { productId: string; sourceSetId: string; name: string }) => Promise<{ productId: string; offerId: string; examSetId: string; name: string }>;
-  setTrialOfferingStatus: (product: DemoProduct, status: "ACTIVE" | "INACTIVE") => Promise<void>;
+  createTrialOffering: (input: AdminTrialExamCreateInput) => Promise<AdminCreatedTrialExam>;
+  setTrialOfferingStatus: (product: DemoProduct, status: AdminTrialExamStatusChange) => Promise<void>;
   liveCatalog: boolean;
   catalogReady: boolean;
   allExamProducts: DemoProduct[];
@@ -109,13 +114,15 @@ export default function WebBAdminProductsScreen({
     openProductPricing,
   } = model;
   const [createOpen, setCreateOpen] = useState(false);
+  const trialEditor = useContext(TrialExamEditorContext);
   const [newTemplateId, setNewTemplateId] = useState("");
   const [newPrice, setNewPrice] = useState(String(firstProductTemplate?.price ?? 100));
   const [newPayPrice, setNewPayPrice] = useState(String((firstProductTemplate?.price ?? 100) + Math.ceil((firstProductTemplate?.price ?? 100) * 0.1)));
   const [newTrial, setNewTrial] = useState(false);
-  const [newTrialProductId, setNewTrialProductId] = useState("");
-  const [newTrialSetId, setNewTrialSetId] = useState("");
-  const [newTrialName, setNewTrialName] = useState("");
+  const roleKey = useContext(WebBAdminRoleKeyContext);
+  const permissions = useContext(WebBAdminPermissionsContext);
+  const canCreateTrial = roleKey === "super-admin" || permissions.exams?.add === true;
+  const canEditTrial = roleKey === "super-admin" || permissions.exams?.edit === true;
   const [newSaleOpen, setNewSaleOpen] = useState(false);
   const [trialStatusSaving, setTrialStatusSaving] = useState<string | null>(null);
   const [trialDurationDraft, setTrialDurationDraft] = useState("15");
@@ -148,7 +155,6 @@ export default function WebBAdminProductsScreen({
   }, [activeScreen, liveCatalog]);
   const availableProductTemplates = WEBB_PRODUCTS.filter((template) => !allExamProducts.some((product) => product.id === template.id));
   const selectedTemplate = availableProductTemplates.find((template) => template.id === newTemplateId) || availableProductTemplates[0];
-  const trialProducts = [...new Map(allExamProducts.filter((product) => product.trial).map((product) => [product.id, product])).values()];
   const orderedVisibleExamProducts = useMemo(() => {
     if (activeScreen !== "trial-exams") return visibleExamProducts;
     const setById = new Map(examSets.map((set) => [set.id, set]));
@@ -162,16 +168,6 @@ export default function WebBAdminProductsScreen({
         (left.offerId ?? left.id).localeCompare(right.offerId ?? right.id);
     });
   }, [activeScreen, examSets, visibleExamProducts]);
-  const selectedTrialProduct = trialProducts.find((product) => product.id === newTrialProductId) || trialProducts[0];
-  const selectedTrialFamilyId = examSets.find((set) => set.id === selectedTrialProduct?.examSetId)?.familyId;
-  const availableTrialSets = examSets.filter((set) =>
-    (set.parts?.length || 0) > 0 &&
-    (selectedTrialFamilyId ? set.familyId === selectedTrialFamilyId : true),
-  );
-  const selectedTrialSet =
-    availableTrialSets.find((set) => set.id === newTrialSetId) ||
-    availableTrialSets.find((set) => set.id === selectedTrialProduct?.examSetId) ||
-    availableTrialSets[0];
 
   useEffect(() => {
     if (activeScreen !== "trial-exams" || !liveCatalog) return;
@@ -225,46 +221,68 @@ export default function WebBAdminProductsScreen({
     }
     setTrialPreview(product);
   }
-  async function addTrialSet() {
-    if (!catalogReady || !selectedTrialProduct || !selectedTrialSet) return;
-    const name = `ชุดทดลอง ${allExamProducts.filter((product) => product.trial).length + 1}`;
+  async function changeTrialStatus(product: DemoProduct, status: Exclude<AdminTrialExamStatusChange, "RETIRED">) {
+    if (!product.offerId || trialStatusSaving) return;
+    setTrialStatusSaving(product.offerId);
     try {
-      const saved = await createTrialOffering({ productId: selectedTrialProduct.id, sourceSetId: selectedTrialSet.id, name });
-      selectTrialExamSet(saved.productId, saved.examSetId);
-      setExamView("detail");
-      setExamTab("content");
-      setPendingExamFile(null);
-      logAction("เพิ่มชุดทดลอง", `${selectedTrialProduct.name} · ${saved.name}`);
+      await setTrialOfferingStatus(product, status);
+      window.dispatchEvent(new Event("webb-content-saved"));
+      toast.success({
+        ACTIVE: "เปิดชุดทดลองหน้าบ้านแล้ว",
+        INACTIVE: "ปิดชุดทดลองหน้าบ้านแล้ว",
+        RESTORE: "กู้คืนชุดทดลองแล้ว ชุดยังปิดหน้าบ้าน",
+      }[status]);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "เพิ่มชุดทดลองไม่สำเร็จ");
+      toast.error(error instanceof Error ? error.message : "เปลี่ยนสถานะชุดทดลองไม่สำเร็จ");
+    } finally {
+      setTrialStatusSaving(null);
     }
   }
-  async function submitNewProduct(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (activeScreen === "trial-exams") {
-      if (!selectedTrialProduct || !selectedTrialSet || !selectedTrialSet.parts?.length) {
-        toast.error("เลือกชุดสอบจาก DB ที่มี Part ก่อนเพิ่มชุดทดลอง");
+
+  async function requestTrialDeletion(product: DemoProduct, displayName: string) {
+    if (!product.offerId || !product.examSetId || trialStatusSaving) return;
+    setTrialStatusSaving(product.offerId);
+    try {
+      const { data } = await readAdminTrialExamDeletionApi(product.offerId, product.examSetId);
+      if (data.action !== "delete") {
+        toast.warn(data.action === "archive" && product.offerStatus === "ACTIVE"
+          ? `${data.reason} หากต้องการหยุดรับผู้สอบใหม่ ให้ปิดใช้งานหน้าบ้าน`
+          : data.reason);
         return;
       }
-      const setName = newTrialName.trim();
-      if (!setName) { toast.error("กรอกชื่อชุดทดลองก่อนบันทึก"); return; }
-      try {
-        const saved = await createTrialOffering({
-          productId: selectedTrialProduct.id,
-          sourceSetId: selectedTrialSet.id,
-          name: setName,
-        });
+      const confirmed = await confirmWebBAction({
+        title: "ลบชุดทดลองถาวร?",
+        text: displayName,
+        confirmText: "ลบถาวร",
+      });
+      if (!confirmed) return;
+      await deleteProduct(product);
+      window.dispatchEvent(new Event("webb-content-saved"));
+      toast.success("ลบชุดทดลองแล้ว");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "จัดการชุดทดลองไม่สำเร็จ");
+    } finally {
+      setTrialStatusSaving(null);
+    }
+  }
+
+  function openTrialCreation() {
+    if (!trialEditor || !canCreateTrial) return;
+    trialEditor.setCreation({
+      onCreate: createTrialOffering,
+      onOpen: (saved) => {
         selectTrialExamSet(saved.productId, saved.examSetId);
         setExamView("detail");
         setExamTab("content");
-        setCreateOpen(false);
-        setNewTrialName("");
-        logAction("เพิ่มชุดทดลอง", `${selectedTrialProduct.name} · ชุด ${setName}`);
-      } catch (error) {
-        toast.error(error instanceof Error ? error.message : "เพิ่มชุดทดลองไม่สำเร็จ");
-      }
-      return;
-    }
+        setPendingExamFile(null);
+        trialEditor.setCreation(null);
+        logAction("เพิ่มชุดทดลอง", saved.name);
+      },
+    });
+  }
+
+  async function submitNewProduct(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
     if (!selectedTemplate) {
       toast.error("ไม่มีชนิด Offer ที่ยังเพิ่มได้");
       return;
@@ -290,8 +308,7 @@ export default function WebBAdminProductsScreen({
         examSetName: "A",
       });
       if (!saved) throw new Error("Catalog persistence is available only in Live mode");
-      if (activeScreen === "trial-exams" && saved.examSetId) selectTrialExamSet(saved.id, saved.examSetId);
-      else setSelectedExamProductId(saved.id);
+      setSelectedExamProductId(saved.id);
       setExamView("detail");
       setExamTab("overview");
       setCreateOpen(false);
@@ -330,13 +347,13 @@ export default function WebBAdminProductsScreen({
                 ? "จัดการชุดขายจริงและเนื้อหาตั้งแต่สินค้าไปจนถึงเฉลย"
                 : "จัดการสินค้า เวอร์ชัน ราคา และชุดทดลอง"
       }
-      action={liveCatalog && examView === "table" && !createOpen && (activeScreen === "trial-exams" ? trialProducts.length > 0 && availableTrialSets.length > 0 : availableProductTemplates.length > 0) ? (
-        <Button type="button" disabled={!catalogReady || (activeScreen === "trial-exams" && !selectedTrialSet)} onClick={() => {
-          if (activeScreen === "trial-exams") { void addTrialSet(); return; }
+      action={liveCatalog && examView === "table" && !createOpen && (activeScreen === "trial-exams" ? canCreateTrial : availableProductTemplates.length > 0) ? (
+        <Button type="button" disabled={!catalogReady} onClick={() => {
+          if (activeScreen === "trial-exams") {
+            openTrialCreation();
+            return;
+          }
           setNewTrial(false);
-          setNewTrialProductId(trialProducts[0]?.id || "");
-          setNewTrialSetId(availableTrialSets[0]?.id || "");
-          setNewTrialName("");
           setCreateOpen(true);
         }}>
           {activeScreen === "trial-exams" ? "เพิ่มชุดทดลอง" : "เพิ่มสินค้า / Offer"}
@@ -348,25 +365,12 @@ export default function WebBAdminProductsScreen({
           <form onSubmit={submitNewProduct} aria-labelledby="webb-new-product-title" className="mx-auto max-w-3xl space-y-4">
             <div className="flex items-center justify-between gap-3">
               <div>
-                <h3 id="webb-new-product-title" className="text-lg font-bold">{activeScreen === "trial-exams" ? "เพิ่มชุดทดลอง" : "เพิ่มสินค้า / Offer / ชุดสอบ"}</h3>
+                <h3 id="webb-new-product-title" className="text-lg font-bold">เพิ่มสินค้า / Offer / ชุดสอบ</h3>
                 <p className="mt-1 text-sm text-slate-500">กรอกข้อมูลแล้วบันทึกเพื่อเปิดหน้าแก้ไขชุดข้อสอบ</p>
               </div>
               <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>กลับรายการ</Button>
             </div>
-            {activeScreen === "trial-exams" ? (
-              <>
-                <label className="grid gap-1 text-sm font-semibold">สินค้า Trial ใน DB
-                  <AdminSelect ariaLabel="เลือกสินค้า Trial" value={selectedTrialProduct?.id || ""} onChange={(value) => { setNewTrialProductId(value); setNewTrialSetId(""); }} options={trialProducts.map((product) => ({ value: product.id, label: product.name }))} placeholder="เลือกสินค้า Trial..." />
-                </label>
-                <label className="grid gap-1 text-sm font-semibold">ชุดสอบใน DB (จำนวน Part ตามข้อมูลจริง)
-                  <AdminSelect ariaLabel="เลือกชุดสอบจากฐานข้อมูล" value={selectedTrialSet?.id || ""} onChange={(value) => { setNewTrialSetId(value); const set = availableTrialSets.find((item) => item.id === value); if (set && selectedTrialProduct) setNewTrialName(`${selectedTrialProduct.name} · ชุด ${set.name}`); }} options={availableTrialSets.map((set) => ({ value: set.id, label: `ชุด ${set.name} · ${set.parts?.length || 0} Part · ${set.parts?.map((part) => part.title).join(" / ")}` }))} placeholder="เลือกชุดสอบ..." />
-                </label>
-                <label className="grid gap-1 text-sm font-semibold">ชื่อชุดทดลอง
-                  <WebBAdminInput required value={newTrialName} maxLength={120} onChange={(event) => setNewTrialName(event.target.value)} placeholder="กรอกชื่อชุดใหม่" />
-                </label>
-                <p className="rounded-lg bg-slate-50 p-3 text-sm">ระบบจะสร้าง Exam Set ใหม่และคัดลอก Parts ทั้ง 3 รายการจากชุดต้นแบบใน DB ผ่าน WebB API</p>
-              </>
-            ) : <label className="grid gap-1 text-sm font-semibold">ชนิด Offer
+            <label className="grid gap-1 text-sm font-semibold">ชนิด Offer
               <AdminSelect
                 ariaLabel="ชนิด Offer"
                 value={selectedTemplate?.id || ""}
@@ -384,14 +388,14 @@ export default function WebBAdminProductsScreen({
                 }))}
                 placeholder="เลือกชนิด Offer..."
               />
-            </label>}
-            {activeScreen !== "trial-exams" && <p className="rounded-lg bg-slate-50 p-3 text-sm">พาร์ทและรหัสอ้างอิงมาจากชนิดข้อสอบ WebB ที่ระบบรองรับ เพื่อให้ Authoring และ Exam Plan ใช้ IDs เดียวกัน</p>}
-            {activeScreen !== "trial-exams" && <div className="grid gap-3 sm:grid-cols-2">
+            </label>
+            <p className="rounded-lg bg-slate-50 p-3 text-sm">พาร์ทและรหัสอ้างอิงมาจากชนิดข้อสอบ WebB ที่ระบบรองรับ เพื่อให้ Authoring และ Exam Plan ใช้ IDs เดียวกัน</p>
+            <div className="grid gap-3 sm:grid-cols-2">
               <label className="grid gap-1 text-sm font-semibold">ราคาสินค้า (บาท)<WebBAdminInput type="number" min="1" value={newPrice} onChange={(event) => setNewPrice(event.target.value)} /></label>
               <label className="grid gap-1 text-sm font-semibold">ยอดเรียกเก็บ (บาท)<WebBAdminInput type="number" min="1" value={newPayPrice} onChange={(event) => setNewPayPrice(event.target.value)} /></label>
-            </div>}
-            {activeScreen !== "trial-exams" && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={newSaleOpen} onChange={(event) => setNewSaleOpen(event.target.checked)} />เปิดขาย (การซื้อยังต้องผ่าน Version Readiness)</label>}
-            {activeScreen !== "trial-exams" && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={newTrial} onChange={(event) => setNewTrial(event.target.checked)} />เป็นชุดทดลอง</label>}
+            </div>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={newSaleOpen} onChange={(event) => setNewSaleOpen(event.target.checked)} />เปิดขาย (การซื้อยังต้องผ่าน Version Readiness)</label>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={newTrial} onChange={(event) => setNewTrial(event.target.checked)} />เป็นชุดทดลอง</label>
             <p className="rounded-lg bg-amber-50 p-3 text-xs text-amber-900">ชุดใหม่จะเริ่มเป็น Draft และไม่ถูกเผยแพร่หรือผูก Version อัตโนมัติ</p>
             <div className="flex justify-end gap-2"><Button type="button" onClick={() => setCreateOpen(false)}>ยกเลิก</Button><Button type="submit">บันทึก</Button></div>
           </form>
@@ -613,7 +617,9 @@ export default function WebBAdminProductsScreen({
             }
             searchPlaceholder="ค้นหาชุดข้อสอบหรือสินค้า"
             ariaLabel="รายการชุดข้อสอบและสินค้า"
-            emptyMessage={liveCatalog && !catalogReady ? "กำลังโหลดรายการจาก WebB API…" : "ไม่พบชุดข้อสอบตามคำค้น"}
+            emptyMessage={liveCatalog && !catalogReady ? "กำลังโหลดรายการจาก WebB API…" :
+              activeScreen === "trial-exams" && !orderedVisibleExamProducts.length ?
+                "ยังไม่มีชุดทดลองในรายการ" : "ไม่พบชุดข้อสอบตามคำค้น"}
           >
             {(pageProducts) => (
               <table className="w-full min-w-[900px] text-left">
@@ -681,42 +687,17 @@ export default function WebBAdminProductsScreen({
                               ? `${trialActualCounts.get(product.examSetId || "")} ข้อ${trialQuestionCount !== trialActualCounts.get(product.examSetId || "") ? ` (ตั้งค่า ${trialQuestionCount})` : ""}`
                               : `ตั้งค่า ${trialQuestionCount} ข้อ`}</td>
                             <td className={td}>
-                              <AdminSwitch
-                                checked={product.offerStatus === "ACTIVE"}
-                                disabled={trialStatusSaving === product.offerId}
-                                ariaLabel={`เปิดใช้งานหน้าบ้าน ${displayName}`}
-                                title={product.offerStatus === "ACTIVE" ? "คลิกเพื่อปิดใช้งาน" : "คลิกเพื่อเปิดใช้งาน"}
-                                label={
-                                  trialStatusSaving === product.offerId
-                                    ? "กำลังบันทึก…"
-                                    : product.offerStatus === "ACTIVE"
-                                      ? "เปิดใช้งาน"
-                                      : "ปิดใช้งาน"
-                                }
-                                onChange={async () => {
-                                  if (!product.offerId) return;
-                                  setTrialStatusSaving(product.offerId);
-                                  try {
-                                    await setTrialOfferingStatus(
-                                      product,
-                                      product.offerStatus === "ACTIVE" ? "INACTIVE" : "ACTIVE",
-                                    );
-                                    toast.success(
-                                      product.offerStatus === "ACTIVE"
-                                        ? "ปิดชุดทดลองหน้าบ้านแล้ว"
-                                        : "เปิดชุดทดลองหน้าบ้านแล้ว",
-                                    );
-                                  } catch (error) {
-                                    toast.error(
-                                      error instanceof Error
-                                        ? error.message
-                                        : "เปลี่ยนสถานะชุดทดลองไม่สำเร็จ",
-                                    );
-                                  } finally {
-                                    setTrialStatusSaving(null);
-                                  }
-                                }}
-                              />
+                              {product.offerStatus === "RETIRED" ? "ปิดใช้งาน" : (
+                                <AdminSwitch
+                                  checked={product.offerStatus === "ACTIVE"}
+                                  disabled={!canEditTrial || trialStatusSaving !== null}
+                                  ariaLabel={`เปิดใช้งานหน้าบ้าน ${displayName}`}
+                                  title={product.offerStatus === "ACTIVE" ? "คลิกเพื่อปิดใช้งาน" : "คลิกเพื่อเปิดใช้งาน"}
+                                  label={trialStatusSaving === product.offerId ? "กำลังบันทึก…" :
+                                    product.offerStatus === "ACTIVE" ? "เปิดใช้งาน" : "ปิดใช้งาน"}
+                                  onChange={() => changeTrialStatus(product, product.offerStatus === "ACTIVE" ? "INACTIVE" : "ACTIVE")}
+                                />
+                              )}
                             </td>
                             <td className={td}>
                               <div className="flex items-center gap-2">
@@ -724,18 +705,23 @@ export default function WebBAdminProductsScreen({
                                   <LuEye aria-hidden="true" className="size-4" />
                                   Preview
                                 </Button>
-                                <Button type="button" variant="outline" ariaLabel={`แก้ไข ${displayName}`} title="แก้ไขชุดทดลอง" onClick={() => {
-                                  if (product.examSetId) selectTrialExamSet(product.id, product.examSetId);
-                                  setExamView("detail");
-                                  setExamTab("content");
-                                  setPendingExamFile(null);
-                                }}><LuPencil aria-hidden="true" className="size-4" /></Button>
-                                <Button type="button" variant="outline" ariaLabel={`ลบ ${displayName}`} title="ลบชุดทดลอง" onClick={async () => {
-                                  const confirmed = await confirmWebBAction({ title: "ลบชุดทดลองนี้?", text: displayName, confirmText: "ลบชุดทดลอง" });
-                                  if (!confirmed) return;
-                                  try { await deleteProduct(product); toast.success("ลบชุดทดลองแล้ว"); }
-                                  catch (error) { toast.error(error instanceof Error ? error.message : "ลบชุดทดลองไม่สำเร็จ"); }
-                                }}><LuTrash2 aria-hidden="true" className="size-4" /></Button>
+                                {canEditTrial && (product.offerStatus === "RETIRED" ? (
+                                  <Button type="button" variant="outline" title="กู้คืนชุดทดลอง" ariaLabel={`กู้คืน ${displayName}`} disabled={trialStatusSaving !== null} onClick={() => void changeTrialStatus(product, "RESTORE")}>
+                                    <LuArchiveRestore aria-hidden="true" className="size-4" /> กู้คืน
+                                  </Button>
+                                ) : (
+                                  <>
+                                    <Button type="button" variant="outline" ariaLabel={`แก้ไข ${displayName}`} title="แก้ไขชุดทดลอง" onClick={() => {
+                                      if (product.examSetId) selectTrialExamSet(product.id, product.examSetId);
+                                      setExamView("detail");
+                                      setExamTab("content");
+                                      setPendingExamFile(null);
+                                    }}><LuPencil aria-hidden="true" className="size-4" /></Button>
+                                    <Button type="button" variant="outline" ariaLabel={`ลบ ${displayName}`} title="ลบชุดทดลอง" disabled={trialStatusSaving !== null} onClick={() => void requestTrialDeletion(product, displayName)}>
+                                      <LuTrash2 aria-hidden="true" className="size-4" />
+                                    </Button>
+                                  </>
+                                ))}
                               </div>
                             </td>
                           </>

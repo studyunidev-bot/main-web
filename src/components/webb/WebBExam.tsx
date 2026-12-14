@@ -25,9 +25,9 @@ import { createLiveExamApi, LiveExamApiError } from "./student/live-exam-api";
 import { changePreviewRound, openPreviewRound } from "./student/preview-round-api";
 import type { PreviewKind, PreviewRound } from "./student/preview-round-contract";
 import { LiveQuestionContent, LiveQuestionResponse, useLiveExamRuntime } from "./student/LiveExamRuntime";
-import { parseLiveExamRuntime, trialArtifactUrl, trialSectionArtifactUrl, type LiveExamRuntime } from "./student/live-exam-runtime-contract";
+import { parseLiveExamRuntime, trialArtifactUrl, trialSectionArtifactUrl, type LiveExamRuntime, type LiveQuestion } from "./student/live-exam-runtime-contract";
 import { loadTrialPdfBytes } from "./student/trial-pdf-cache";
-import { trialOfferingHasPdf, trialPdfRoomOfferings } from "./student/trial-catalog-plan";
+import { trialOfferingKey, trialRoomOfferings } from "./student/trial-catalog-plan";
 import type { LiveAnswerValue } from "./student/LiveExamRuntime";
 import { DEFAULT_EXAM_TIME_WARNING_MINUTES, shouldShowExamTimeWarning } from "@/server/webb/exam-duration-contract";
 import type { AdminExamPartSettings } from "./admin/admin-exam-part-settings-contract";
@@ -53,6 +53,7 @@ export type WebBExamPreviewSection = Pick<AdminExamPartSettings, "categoryScorin
   scoreMaximum: number;
   durationMinutes: number;
   answers: PreviewAnswerKeyEntry[];
+  questions?: LiveQuestion[];
 };
 
 function previewResultPartId(section: WebBExamPreviewSection, fallback: string) {
@@ -137,31 +138,55 @@ function toRuntimeAnswer(question: any, value: ExamAnswer): unknown {
 
 function trialAnswersForSections(
   runtime: LiveExamRuntime,
-  sections: readonly (ExamPlan["sections"][number] & { set: string })[],
-  set: string,
+  sections: readonly (ExamPlan["sections"][number] & { trialKey: string; partId: string })[],
+  trialKey: string,
   answers: LiveExamRuntime["answers"] = runtime.answers,
 ): Record<number, ExamAnswer> {
   const result: Record<number, ExamAnswer> = {};
   runtime.exam.questions.forEach((question, index) => {
     const answer = answers[question.id];
-    const content = question.content;
-    const choices = content.schemaVersion === 1
-      ? content.choices as Array<{ id: string }>
-      : (() => {
-        const block = (content.blocks as Array<Record<string, unknown>>).find((item) => item.type === "choice-set");
-        return block && Array.isArray(block.choices) ? block.choices as Array<{ id: string }> : [];
-      })();
-    const selected = (Array.isArray(answer) ? answer : answer === undefined ? [] : [answer])
-      .map((id) => choices.findIndex((choice) => choice.id === id))
-      .filter((choiceIndex) => choiceIndex >= 0)
-      .map(String);
-    const section = sections.find((item) => item.set === set && item.id.endsWith(`:${question.partId}`));
+    const uiAnswer = toUiAnswer(question, answer) ?? (answer && typeof answer === "object" && !Array.isArray(answer) ? JSON.stringify(answer) : undefined);
+    const section = sections.find((item) => item.trialKey === trialKey && item.partId === question.partId);
     const localIndex = section
       ? runtime.exam.questions.filter((item) => item.partId === question.partId).findIndex((item) => item.id === question.id)
       : index;
-    if (selected.length && localIndex >= 0) result[(section?.answerIndexStart ?? 0) + localIndex] = selected.length > 1 ? selected : selected[0];
+    if (uiAnswer !== undefined && uiAnswer !== "" && localIndex >= 0) result[(section?.answerIndexStart ?? 0) + localIndex] = uiAnswer;
   });
   return result;
+}
+
+function StructuredExamPart({ title, questions, answers, onAnswer, disabled }: {
+  title: string;
+  questions: LiveQuestion[];
+  answers: LiveExamRuntime["answers"];
+  onAnswer: (questionId: string, answer: LiveAnswerValue) => void;
+  disabled: boolean;
+}) {
+  return (
+    <article className="wb-pdf-sheet">
+      <h2>{title}</h2>
+      {questions.length === 0 && <p role="status">รายการนี้ยังไม่มีคำถามที่บันทึกไว้</p>}
+      {questions.map((question) => {
+        const content = question.content;
+        const choiceBlock = content.schemaVersion === 2 ? content.blocks.find((block) => block.type === "choice-set") : null;
+        const choices = content.schemaVersion === 1 ? content.choices :
+          Array.isArray(choiceBlock?.choices) ? choiceBlock.choices as { id: string; text: string }[] : [];
+        return (
+          <section className="wb-pdf-question" key={question.id}>
+            <b>{question.ordinal}.</b>
+            <div>
+              <LiveQuestionContent question={question} />
+              {choices.length > 0 ? (
+                <div className="wb-pdf-choices">{choices.map((choice, index) => (
+                  <div key={choice.id} className="wb-pdf-choice-item"><span className="wb-choice-num">{index + 1}.</span><span>{choice.text}</span></div>
+                ))}</div>
+              ) : <LiveQuestionResponse question={question} value={answers[question.id]} disabled={disabled} onChange={(answer) => onAnswer(question.id, answer)} />}
+            </div>
+          </section>
+        );
+      })}
+    </article>
+  );
 }
 
 function TrialExamDocument({ runtime, answers, onAnswer, disabled, activeSectionIndex }: {
@@ -179,35 +204,8 @@ function TrialExamDocument({ runtime, answers, onAnswer, disabled, activeSection
   if (!part) return <section className="wb-pdf-viewer" aria-label="เอกสารข้อสอบ" />;
   return (
     <section className="wb-pdf-viewer" aria-label={`ข้อสอบ ${part.title}`} ref={viewerRef}>
-      <article className="wb-pdf-sheet">
-        <section key={part.partId}>
-            <h2>{part.title}</h2>
-            {runtime.exam.questions.every((question) => question.partId !== part.partId) && (
-              <p role="status">รายการนี้ยังไม่มี PDF หรือคำถามที่บันทึกไว้</p>
-            )}
-            {runtime.exam.questions.filter((question) => question.partId === part.partId).map((question) => {
-              const content = question.content;
-              const choiceBlock = content.schemaVersion === 1
-                ? null
-                : (content.blocks as Array<Record<string, unknown>>).find((block) => block.type === "choice-set");
-              const choices = content.schemaVersion === 1
-                ? content.choices as Array<{ id: string; text: string }>
-                : Array.isArray(choiceBlock?.choices) ? choiceBlock.choices as Array<{ id: string; text: string }> : [];
-              return (
-                <section className="wb-pdf-question" key={question.id}>
-                  <b>{question.ordinal}.</b>
-                  <div>
-                    <LiveQuestionContent question={question} />
-                    {choices.length > 0 && <div className="wb-pdf-choices">{choices.map((choice, index) => (
-                      <div key={choice.id} className="wb-pdf-choice-item"><span className="wb-choice-num">{index + 1}.</span><span>{choice.text}</span></div>
-                    ))}</div>}
-                    {choices.length === 0 && <LiveQuestionResponse question={question} value={answers[question.id]} disabled={disabled} onChange={(answer) => onAnswer(question.id, answer)} />}
-                  </div>
-                </section>
-              );
-            })}
-        </section>
-      </article>
+      <StructuredExamPart title={part.title} questions={runtime.exam.questions.filter((question) => question.partId === part.partId)}
+        answers={answers} onAnswer={onAnswer} disabled={disabled} />
     </section>
   );
 }
@@ -263,13 +261,17 @@ function WebBExamMock({
   previewActiveSectionIndex?: number;
   onPreviewExit?: () => void;
 }) {
-  const [activeTrialSet, setActiveTrialSet] = useState(examSet);
+  const initialTrialProductId = trialProductId || product.id;
+  const [activeTrial, setActiveTrial] = useState({ productId: initialTrialProductId, set: examSet });
+  const activeTrialKey = trialOfferingKey(activeTrial.productId, activeTrial.set);
+  const initialTrialKey = trialOfferingKey(initialTrialProductId, examSet);
   const trialPdfCacheRef = useRef(new Map<string, Promise<ArrayBuffer>>());
   const trialPdfPrefetchRef = useRef(new Set<string>());
   const liveTrial = useLiveExamRuntime({
     enabled: examType === "trial" && !previewMode,
-    trialProductId: trialProductId || product.id,
-    trialSet: activeTrialSet,
+    trialProductId: activeTrial.productId,
+    trialSet: activeTrial.set,
+    resumeTrialAttemptId: activeTrialKey === initialTrialKey ? trialAttemptId : undefined,
   });
   const selectedPurchase = (purchaseRef ? currentPurchaseForRef(purchaseRef) : currentPurchaseForExam(product.id, examSet));
   const answerStorageKey = examAnswersStorageKey(product.id, examType, undefined, examSet, selectedPurchase?.id);
@@ -320,10 +322,12 @@ function WebBExamMock({
     void fetchWebbTrialCatalogApi()
       .then((offerings) => {
         if (!active) return;
-        const productOfferings = sortWebbTrialOfferings(offerings.filter((item) => item.productId === (trialProductId || product.id)));
-        setTrialCatalogOfferings(productOfferings);
+        const ordered = sortWebbTrialOfferings(offerings);
+        setTrialCatalogOfferings(ordered);
         if (!trialAttemptId) {
-          setActiveTrialSet(productOfferings.find((item) => item.set === examSet)?.set || productOfferings[0]?.set || examSet);
+          const requested = trialRoomOfferings(ordered, initialTrialKey).filter((item) => item.productId === initialTrialProductId);
+          const selected = requested.find((item) => item.set === examSet) ?? requested[0];
+          if (selected) setActiveTrial({ productId: selected.productId, set: selected.set });
         }
         setTrialCatalogStatus("ready");
       })
@@ -333,25 +337,34 @@ function WebBExamMock({
         setTrialCatalogStatus("error");
       });
     return () => { active = false; };
-  }, [previewMode, examType, trialProductId, product.id, examSet, trialAttemptId]);
+  }, [previewMode, examType, initialTrialKey, initialTrialProductId, examSet, trialAttemptId]);
 
-  const hadTrialRuntimeRef = useRef(false);
-  if (liveTrial.runtime) hadTrialRuntimeRef.current = true;
   const activeTrialOffering = useMemo(
-    () => trialCatalogOfferings.find((item) => item.set === activeTrialSet) ?? null,
-    [trialCatalogOfferings, activeTrialSet],
+    () => trialCatalogOfferings.find((item) => trialOfferingKey(item.productId, item.set) === activeTrialKey) ?? null,
+    [trialCatalogOfferings, activeTrialKey],
   );
-  const runtimeMatchesActiveOffering = Boolean(liveTrial.runtime && liveTrial.runtimeTrialSet === activeTrialSet);
+  const runtimeMatchesActiveOffering = Boolean(liveTrial.runtime && liveTrial.runtimeTrialKey === activeTrialKey);
+  const hasOpenedTrial = liveTrial.runtimeTrialKey !== null;
   const trialCatalogSections = useMemo(() => {
-    if (previewMode || examType !== "trial" || !trialCatalogOfferings.length) return [];
+    if (previewMode || examType !== "trial" || !hasOpenedTrial) return [];
+    const includedOfferings = trialRoomOfferings(trialCatalogOfferings, activeTrialKey);
     const activeSetHasPdf = runtimeMatchesActiveOffering && liveTrial.runtime
       ? liveTrial.runtime.exam.artifacts.length > 0
-      : Boolean(hadTrialRuntimeRef.current && activeTrialOffering && trialOfferingHasPdf(activeTrialOffering));
-    if (!activeSetHasPdf) return [];
-    const includedOfferings = trialPdfRoomOfferings(trialCatalogOfferings, activeTrialSet);
+      : Boolean(activeTrialOffering?.parts.some((part) => part.examPdfUrl));
+    if (!activeTrialOffering && runtimeMatchesActiveOffering && liveTrial.runtime) {
+      const { exam, attempt } = liveTrial.runtime;
+      includedOfferings.unshift({
+        productId: activeTrial.productId,
+        title: activeTrial.set, set: activeTrial.set, setId: exam.versionId,
+        setPosition: 0, offerPosition: 0,
+        questionCount: exam.questions.length, durationMinutes: attempt.durationSeconds / 60, parts: [],
+      });
+    }
+    if (!activeSetHasPdf && includedOfferings.length < 2) return [];
     let answerIndexStart = 0;
     return includedOfferings.flatMap((offering) => {
-      if (offering.set === activeTrialSet && runtimeMatchesActiveOffering && liveTrial.runtime) {
+      const trialKey = trialOfferingKey(offering.productId, offering.set);
+      if (trialKey === activeTrialKey && runtimeMatchesActiveOffering && liveTrial.runtime) {
         const runtime = liveTrial.runtime;
         return [...runtime.exam.parts].sort((left, right) => left.ordinal - right.ordinal).map((part) => {
           const catalogPart = offering.parts.find((item) => item.id === part.partId);
@@ -377,6 +390,8 @@ function WebBExamMock({
           const section = {
             id: `${offering.setId}:${part.partId}`,
             partId: part.partId,
+            productId: offering.productId,
+            trialKey,
             set: offering.set,
             offeringTitle: offering.title,
             title: `${part.title} · ชุด ${offering.set}`,
@@ -416,6 +431,8 @@ function WebBExamMock({
         const section = {
           id: `${offering.setId}:${part.id}`,
           partId: part.id,
+          productId: offering.productId,
+          trialKey,
           set: offering.set,
           offeringTitle: offering.title,
           title: `${part.title} · ชุด ${offering.set}`,
@@ -436,8 +453,8 @@ function WebBExamMock({
         return section;
       });
     });
-  }, [previewMode, examType, trialCatalogOfferings, activeTrialOffering, activeTrialSet, runtimeMatchesActiveOffering, liveTrial.runtime]);
-  const hasTrialPdfSections = trialCatalogSections.length > 0;
+  }, [previewMode, examType, hasOpenedTrial, trialCatalogOfferings, activeTrialOffering, activeTrial, activeTrialKey, runtimeMatchesActiveOffering, liveTrial.runtime]);
+  const hasTrialCatalogSections = trialCatalogSections.length > 0;
 
   useEffect(() => {
     if (previewMode) {
@@ -540,18 +557,18 @@ function WebBExamMock({
       };
     }
 
-    if (examType === "trial" && hasTrialPdfSections) {
+    if (examType === "trial" && hasTrialCatalogSections) {
       return {
         ...baseExamPlan,
         sections: trialCatalogSections.map((section) => ({
           ...section,
-          examPdf: trialSectionArtifactUrl(section.set, activeTrialSet, section.partId, liveTrial.runtime),
+          examPdf: trialSectionArtifactUrl(section.trialKey, activeTrialKey, section.partId, runtimeMatchesActiveOffering ? liveTrial.runtime : null),
         })),
         questionCount: trialCatalogSections.reduce((total, section) => total + section.questionCount, 0),
         durationMinutes: liveTrial.runtime?.attempt.durationSeconds
           ? liveTrial.runtime.attempt.durationSeconds / 60
           : trialCatalogOfferings[0]?.durationMinutes ?? trialCatalogSections.reduce((total, section) => total + section.durationMinutes, 0),
-        warningMinutes: trialCatalogOfferings.find((offering) => offering.set === activeTrialSet)?.warningMinutes ?? DEFAULT_EXAM_TIME_WARNING_MINUTES,
+        warningMinutes: activeTrialOffering?.warningMinutes ?? DEFAULT_EXAM_TIME_WARNING_MINUTES,
         hasSuppliedExam: true,
       };
     }
@@ -585,7 +602,7 @@ function WebBExamMock({
         ...baseExamPlan,
         questionCount: liveTrial.runtime.exam.questions.length,
         durationMinutes: liveTrial.runtime.attempt.durationSeconds / 60,
-        warningMinutes: trialCatalogOfferings.find((offering) => offering.set === activeTrialSet)?.warningMinutes ?? DEFAULT_EXAM_TIME_WARNING_MINUTES,
+        warningMinutes: activeTrialOffering?.warningMinutes ?? DEFAULT_EXAM_TIME_WARNING_MINUTES,
         hasSuppliedExam: false,
         sections,
       };
@@ -658,7 +675,7 @@ function WebBExamMock({
     }
 
     return baseExamPlan;
-  }, [baseExamPlan, previewMode, previewPdfUrl, previewAnswerKey, previewQuestionCount, previewQuestionStart, previewChoiceCount, previewDurationMinutes, previewWarningMinutes, previewSections, livePlanData, liveRuntime, examType, hasTrialPdfSections, trialCatalogSections, trialCatalogOfferings, liveTrial.runtime, activeTrialSet, product.id, product.name]);
+  }, [baseExamPlan, previewMode, previewPdfUrl, previewAnswerKey, previewQuestionCount, previewQuestionStart, previewChoiceCount, previewDurationMinutes, previewWarningMinutes, previewSections, livePlanData, liveRuntime, examType, hasTrialCatalogSections, trialCatalogSections, trialCatalogOfferings, liveTrial.runtime, activeTrialKey, activeTrialOffering, runtimeMatchesActiveOffering, product.id, product.name]);
   const hasLiveStructuredQuestions = examType === "purchased" && isLiveWebbApi() &&
     Array.isArray(liveRuntime?.exam?.questions) && liveRuntime.exam.questions.length > 0;
   const pdfBacked = Boolean(examPlan.hasSuppliedExam && examPlan.sections.length > 0);
@@ -666,7 +683,7 @@ function WebBExamMock({
     ? examPlan.questionCount
     : hasLiveStructuredQuestions
     ? liveRuntime.exam.questions.length
-    : examType === "trial" && !hasTrialPdfSections && liveTrial.runtime
+    : examType === "trial" && !hasTrialCatalogSections && liveTrial.runtime
     ? liveTrial.runtime.exam.questions.length
     : Math.min(TOTAL_QUESTIONS, examPlan.questionCount);
   const examDurationSeconds = examType === "trial" && liveTrial.runtime
@@ -727,27 +744,27 @@ function WebBExamMock({
   }
 
   useEffect(() => {
-    if (previewMode || examType !== "trial" || !liveTrial.runtime || trialCatalogOfferings.length < 2) return;
-    if (!liveTrial.runtime.exam.parts.some((part) =>
-      trialCatalogSections.some((section) => section.set === activeTrialSet && section.partId === part.partId))) return;
+    if (previewMode || examType !== "trial" || !runtimeMatchesActiveOffering || !hasTrialCatalogSections) return;
     const controller = new AbortController();
-    const productCode = trialProductId || product.id;
-    void Promise.all(trialCatalogOfferings.filter((offering) => offering.set !== activeTrialSet).map(async (offering) => {
+    const available = trialRoomOfferings(trialCatalogOfferings);
+    void Promise.all(available.map(async (offering) => {
+      const key = trialOfferingKey(offering.productId, offering.set);
+      if (key === activeTrialKey) return;
       const response = await fetch(
-        `/api/webb/exam/trial?${new URLSearchParams({ product: productCode, set: offering.set, entryId: liveTrial.entryIdForSet(offering.set), optional: "1" })}`,
+        `/api/webb/exam/trial?${new URLSearchParams({ product: offering.productId, set: offering.set, entryId: liveTrial.entryIdForSet(offering.productId, offering.set), optional: "1" })}`,
         { credentials: "same-origin", cache: "no-store", signal: controller.signal },
       );
       if (!response.ok) return;
       const payload = await response.json();
       if (!payload?.ok || !payload.data || controller.signal.aborted) return;
       const runtime = parseLiveExamRuntime(payload.data, { allowEmptyQuestions: true });
-      trialAnswersBySetRef.current[offering.set] = trialAnswersForSections(runtime, trialCatalogSections, offering.set);
+      trialAnswersBySetRef.current[key] = trialAnswersForSections(runtime, trialCatalogSections, key);
       applyAnswers(Object.assign({}, ...Object.values(trialAnswersBySetRef.current)));
     })).catch(() => {
       // A set without an active attempt has no saved answers to restore.
     });
     return () => controller.abort();
-  }, [previewMode, examType, liveTrial.runtime?.attempt.id, liveTrial.entryIdForSet, trialCatalogOfferings, trialCatalogSections, activeTrialSet, trialProductId, product.id]);
+  }, [previewMode, examType, runtimeMatchesActiveOffering, hasTrialCatalogSections, liveTrial.entryIdForSet, trialCatalogOfferings, trialCatalogSections, activeTrialKey]);
 
   useEffect(() => {
     if (!isLiveWebbApi() || previewMode) {
@@ -883,7 +900,7 @@ function WebBExamMock({
   const submissionCompleteRef = useRef(false);
   useEffect(() => {
     if (examType !== "trial" || previewMode) return;
-    if (trialCatalogStatus === "checking" || (liveTrial.loading && !hasTrialPdfSections)) {
+    if (trialCatalogStatus === "checking" || (liveTrial.loading && !hasTrialCatalogSections)) {
       setAttemptStatus("checking");
       return;
     }
@@ -894,27 +911,30 @@ function WebBExamMock({
     }
     const runtime = liveTrial.runtime;
     if (!runtime) return;
-    if (liveTrial.runtimeTrialSet !== activeTrialSet) return;
-    if (hasTrialPdfSections && !runtime.exam.parts.some((part) =>
-      trialCatalogSections.some((section) => section.set === activeTrialSet && section.id.endsWith(`:${part.partId}`)),
+    if (liveTrial.runtimeTrialKey !== activeTrialKey) return;
+    if (hasTrialCatalogSections && !runtime.exam.parts.some((part) =>
+      trialCatalogSections.some((section) => section.trialKey === activeTrialKey && section.partId === part.partId),
     )) {
       return;
     }
     setLiveRuntime(runtime);
     const url = new URL(window.location.href);
-    if (url.searchParams.get("trialAttempt") !== runtime.attempt.id) {
+    if (url.searchParams.get("trialAttempt") !== runtime.attempt.id ||
+      url.searchParams.get("product") !== activeTrial.productId || url.searchParams.get("set") !== activeTrial.set) {
       url.searchParams.set("trialAttempt", runtime.attempt.id);
-      url.searchParams.set("set", activeTrialSet);
+      url.searchParams.set("product", activeTrial.productId);
+      url.searchParams.set("set", activeTrial.set);
+      if (activeTrialOffering) url.searchParams.set("title", activeTrialOffering.title);
       window.history.replaceState(null, "", url);
     }
     setDeadlineAt(liveTrial.clientDeadlineAt);
     setRemaining(liveTrial.remaining);
-    const nextAnswers = trialAnswersForSections(runtime, trialCatalogSections, activeTrialSet, liveTrial.answers);
-    trialAnswersBySetRef.current[activeTrialSet] = nextAnswers;
+    const nextAnswers = trialAnswersForSections(runtime, trialCatalogSections, activeTrialKey, liveTrial.answers);
+    trialAnswersBySetRef.current[activeTrialKey] = nextAnswers;
     applyAnswers(Object.assign({}, ...Object.values(trialAnswersBySetRef.current)));
     setAnswersLoaded(true);
     setAttemptStatus("ready");
-  }, [examType, previewMode, hasTrialPdfSections, trialCatalogSections, activeTrialSet, examDurationSeconds, trialCatalogStatus, liveTrial.loading, liveTrial.error, liveTrial.runtime, liveTrial.runtimeTrialSet, liveTrial.answers, liveTrial.clientDeadlineAt]);
+  }, [examType, previewMode, hasTrialCatalogSections, trialCatalogSections, activeTrial, activeTrialKey, activeTrialOffering, trialCatalogStatus, liveTrial.loading, liveTrial.error, liveTrial.runtime, liveTrial.runtimeTrialKey, liveTrial.answers, liveTrial.clientDeadlineAt]);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [previewSummary, setPreviewSummary] = useState<{
     score: number | null;
@@ -931,31 +951,31 @@ function WebBExamMock({
   const [activeSectionIndex, setActiveSectionIndex] = useState(previewActiveSectionIndex);
   useEffect(() => {
     if (examType !== "trial") return;
-    if (!hasTrialPdfSections) {
+    if (!hasTrialCatalogSections) {
       if (liveTrial.runtime && activeSectionIndex >= liveTrial.runtime.exam.parts.length) {
         setActiveSectionIndex(0);
       }
       return;
     }
-    if (trialCatalogSections[activeSectionIndex]?.set === activeTrialSet) return;
-    const index = trialCatalogSections.findIndex((section) => section.set === activeTrialSet);
+    if (trialCatalogSections[activeSectionIndex]?.trialKey === activeTrialKey) return;
+    const index = trialCatalogSections.findIndex((section) => section.trialKey === activeTrialKey);
     if (index >= 0) setActiveSectionIndex(index);
-  }, [examType, hasTrialPdfSections, trialCatalogSections, activeSectionIndex, activeTrialSet, liveTrial.runtime]);
+  }, [examType, hasTrialCatalogSections, trialCatalogSections, activeSectionIndex, activeTrialKey, liveTrial.runtime]);
   const [pdfScrollRequest, setPdfScrollRequest] = useState<PdfSectionScrollRequest | null>(null);
   const pdfScrollRevisionRef = useRef(0);
   const [timeWarningOpen, setTimeWarningOpen] = useState(false);
   const timeWarningShownForAttemptRef = useRef<string | null>(null);
   const activePdfSection = examPlan.sections[activeSectionIndex] || examPlan.sections[0];
   const activeSectionHasPdf = Boolean(activePdfSection?.examPdf);
-  const trialRuntimeMatchesActiveSet = !hasTrialPdfSections || Boolean(liveTrial.runtime?.exam.parts.some((part) =>
-    trialCatalogSections.some((section) => section.set === activeTrialSet && section.id.endsWith(`:${part.partId}`)),
-  ));
+  const trialRuntimeMatchesActiveSection = !hasTrialCatalogSections || (runtimeMatchesActiveOffering && Boolean(liveTrial.runtime?.exam.parts.some((part) =>
+    trialCatalogSections.some((section) => section.trialKey === activeTrialKey && section.partId === part.partId),
+  )));
   const timeWarningMinutes = examPlan.warningMinutes ?? DEFAULT_EXAM_TIME_WARNING_MINUTES;
   const warningAttemptKey = liveTrial.runtime?.attempt.id || attemptId ||
-    `${examType}:${product.id}:${activeTrialSet}:${previewMode ? "preview" : "live"}`;
+    `${examType}:${activeTrialKey}:${previewMode ? "preview" : "live"}`;
   const answeredCount = useMemo(() => Object.keys(answers).length, [answers]);
   const activeAttemptId = useRef<string | undefined>(undefined);
-  const pendingTrialSetRef = useRef<string | null>(null);
+  const pendingTrialKeyRef = useRef<string | null>(null);
   const commandContext = { expectedAttemptId: activeAttemptId.current, resultKey, answerKey: answerStorageKey, startedKey: startedAtKey, productId: product.id, productName: product.name, examSet, purchaseRef: selectedPurchase?.ref, purchaseId: selectedPurchase?.id, version: selectedPurchase?.version, examSnapshot: selectedPurchase?.examSnapshot, answers, answeredCount };
 
   function prepareNextExamPdf(nextIndex: number) {
@@ -972,15 +992,15 @@ function WebBExamMock({
   function prepareNextTrialPdf(nextIndex: number) {
     const section = trialCatalogSections[nextIndex];
     const current = liveTrial.runtime;
-    if (!section?.examPdf || !current || liveTrial.loading || !trialRuntimeMatchesActiveSet) return;
+    if (!section?.examPdf || !current || liveTrial.loading || !trialRuntimeMatchesActiveSection) return;
     const key = `${current.attempt.id}:${section.id}`;
     if (trialPdfPrefetchRef.current.has(key)) return;
     trialPdfPrefetchRef.current.add(key);
     void (async () => {
       let runtime = current;
-      if (section.set !== activeTrialSet) {
+      if (section.trialKey !== activeTrialKey) {
         const response = await fetch(`/api/webb/exam/trial?${new URLSearchParams({
-          product: trialProductId || product.id, set: section.set, entryId: liveTrial.entryIdForSet(section.set), optional: "1",
+          product: section.productId, set: section.set, entryId: liveTrial.entryIdForSet(section.productId, section.set), optional: "1",
         })}`,
           { credentials: "same-origin", cache: "no-store" });
         if (!response.ok) return;
@@ -988,7 +1008,7 @@ function WebBExamMock({
         if (!payload?.ok || !payload.data) return;
         runtime = parseLiveExamRuntime(payload.data, { allowEmptyQuestions: true });
       }
-      const src = trialSectionArtifactUrl(section.set, section.set, section.partId, runtime);
+      const src = trialArtifactUrl(runtime, section.partId);
       if (src) await loadTrialPdfBytes(src, trialPdfCacheRef.current);
     })().catch(() => { trialPdfPrefetchRef.current.delete(key); });
   }
@@ -997,17 +1017,17 @@ function WebBExamMock({
     const section = trialCatalogSections[nextIndex];
     if (!section) return;
     setActiveSectionIndex(nextIndex);
-    if (section.set === activeTrialSet || pendingTrialSetRef.current === section.set) return;
-    pendingTrialSetRef.current = section.set;
+    if (section.trialKey === activeTrialKey || pendingTrialKeyRef.current === section.trialKey) return;
+    pendingTrialKeyRef.current = section.trialKey;
     if (liveTrial.runtime && !(await liveTrial.saveAnswers())) {
       setAnswerSaveError(liveTrial.error || "บันทึกคำตอบชุดนี้ไม่สำเร็จ จึงยังเปลี่ยนรายการไม่ได้");
-      pendingTrialSetRef.current = null;
+      pendingTrialKeyRef.current = null;
       return;
     }
     setAnswerSaveError(null);
     setAnswersLoaded(false);
-    setActiveTrialSet(section.set);
-    pendingTrialSetRef.current = null;
+    setActiveTrial({ productId: section.productId, set: section.set });
+    pendingTrialKeyRef.current = null;
   }
 
   function handleAnswerPaperSectionChange(nextIndex: number) {
@@ -1015,7 +1035,7 @@ function WebBExamMock({
       pdfScrollRevisionRef.current += 1;
       setPdfScrollRequest({ index: nextIndex, revision: pdfScrollRevisionRef.current });
     }
-    if (examType === "trial" && !previewMode) void handleTrialSectionChange(nextIndex);
+    if (examType === "trial" && !previewMode && hasTrialCatalogSections) void handleTrialSectionChange(nextIndex);
     else setActiveSectionIndex(nextIndex);
   }
 
@@ -1030,7 +1050,8 @@ function WebBExamMock({
       const parts = previewSections.map((section) => {
         const sectionAnswers: Record<number, ExamAnswer> = {};
         for (let index = 0; index < section.questionCount; index += 1) {
-          const answer = answerSnapshot[offset + index];
+          const structuredQuestion = section.questions?.[index];
+          const answer = !structuredQuestion || structuredChoiceIds(structuredQuestion).length ? answerSnapshot[offset + index] : undefined;
           if (answer !== undefined && answer !== "" && (!Array.isArray(answer) || answer.length > 0)) sectionAnswers[index] = answer;
         }
         const result = calculatePreviewSectionScore(sectionAnswers, section.answers, section.questionCount, section.scoreMaximum, section.choiceCount, section);
@@ -1038,7 +1059,7 @@ function WebBExamMock({
         const questionScores = result.questionScores.map((question, index) => ({
           ...question,
           questionIndex: index,
-          questionNumber: String(questionStart + index),
+          questionNumber: String(section.questions?.[index]?.ordinal ?? questionStart + index),
         }));
         offset += section.questionCount;
         return {
@@ -1465,6 +1486,45 @@ function WebBExamMock({
     }
   }, [livePlanStatus]);
 
+  function renderStructuredDocument(index: number) {
+    const disabled = attemptStatus !== "ready" || remaining <= 0;
+    if (previewMode) {
+      const section = previewSections?.[index];
+      if (!section?.questions?.length) return null;
+      const questions = section.questions;
+      const offset = examPlan.sections[index]?.answerIndexStart ?? 0;
+      const values: LiveExamRuntime["answers"] = {};
+      questions.forEach((question, questionIndex) => {
+        const answer = answers[offset + questionIndex];
+        if (answer === undefined || structuredChoiceIds(question).length) return;
+        if (question.content.schemaVersion === 2 && question.content.response.type === "linked" && typeof answer === "string") {
+          try { values[question.id] = JSON.parse(answer) as LiveAnswerValue; } catch { /* keep unanswered */ }
+        } else {
+          values[question.id] = answer;
+        }
+      });
+      return <StructuredExamPart title={section.title} questions={questions} answers={values} disabled={disabled}
+        onAnswer={(id, value) => {
+          const questionIndex = questions.findIndex((question) => question.id === id);
+          if (questionIndex < 0) return;
+          const answerIndex = offset + questionIndex;
+          const next = { ...answersRef.current };
+          if (value === undefined || value === "") delete next[answerIndex];
+          else next[answerIndex] = typeof value === "object" && !Array.isArray(value) ? JSON.stringify(value) : typeof value === "number" ? String(value) : value;
+          applyAnswers(next, true);
+        }} />;
+    }
+    if (examType === "trial" && liveTrial.runtime && trialRuntimeMatchesActiveSection) {
+      const section = trialCatalogSections[index];
+      if (!section || section.trialKey !== activeTrialKey) return null;
+      const part = liveTrial.runtime.exam.parts.find(({ partId }) => partId === section.partId);
+      if (part?.contentMode !== "structured") return null;
+      return <StructuredExamPart title={part.title} questions={liveTrial.runtime.exam.questions.filter(({ partId }) => partId === part.partId)}
+        answers={liveTrial.answers} onAnswer={liveTrial.updateAnswer} disabled={disabled || liveTrial.loading} />;
+    }
+    return null;
+  }
+
   function applyLiveAnswerAtIndex(index: number, value: ExamAnswer) {
     const next = { ...answersRef.current, [index]: value };
     applyAnswers(next, true);
@@ -1569,7 +1629,7 @@ function WebBExamMock({
 
   function chooseAnswer(question: number, choice: number, responseType: ExamResponseType = "single") {
     if (attemptStatus !== "ready") return;
-    if (examType === "trial" && hasTrialPdfSections && (!trialRuntimeMatchesActiveSet || liveTrial.loading || activeTrialSet !== trialCatalogSections[activeSectionIndex]?.set)) return;
+    if (examType === "trial" && hasTrialCatalogSections && (!trialRuntimeMatchesActiveSection || liveTrial.loading || activeTrialKey !== trialCatalogSections[activeSectionIndex]?.trialKey)) return;
     const next = { ...answersRef.current };
     if (responseType === "multiple") {
       const currentChoices = Array.isArray(next[question])
@@ -1593,9 +1653,9 @@ function WebBExamMock({
       const activeSection = trialCatalogSections.find((section) =>
         question >= section.answerIndexStart && question < section.answerIndexStart + section.questionCount,
       );
-      if (hasTrialPdfSections && activeSection?.set !== activeTrialSet) return;
+      if (hasTrialCatalogSections && activeSection?.trialKey !== activeTrialKey) return;
       const liveQuestion = activeSection
-        ? liveTrial.runtime.exam.questions.filter((item) => item.partId === activeSection.id.split(":").at(-1))[question - activeSection.answerIndexStart]
+        ? liveTrial.runtime.exam.questions.filter((item) => item.partId === activeSection.partId)[question - activeSection.answerIndexStart]
         : liveTrial.runtime.exam.questions[question];
       if (!liveQuestion) return;
       const content = liveQuestion.content;
@@ -1848,7 +1908,7 @@ function WebBExamMock({
             <strong>
               {examType === "trial"
                 ? (trialCatalogOfferings[0]?.displayTitle || activeTrialOffering?.title || liveTrial.runtime?.exam.parts[0]?.title || "ชุดทดลองสอบ")
-                : previewMode ? product.name : livePlanData?.title || "ข้อสอบที่ซื้อ"}{examType !== "trial" && <> · ชุด {livePlanData?.setName || activeTrialSet}</>}
+                : previewMode ? product.name : livePlanData?.title || "ข้อสอบที่ซื้อ"}{examType !== "trial" && <> · ชุด {livePlanData?.setName || examSet}</>}
             </strong>
             {(previewMode || studentDisplayName) && <span>{previewMode ? "โหมด Preview" : studentDisplayName}</span>}
           </div>
@@ -1923,7 +1983,7 @@ function WebBExamMock({
         </div>
       )}
 
-      {examType === "trial" && !hasTrialPdfSections && liveTrial.error && attemptStatus === "ready" && <p className="wb-answer-alert-stack" role="alert">{liveTrial.error}</p>}
+      {examType === "trial" && !hasTrialCatalogSections && liveTrial.error && attemptStatus === "ready" && <p className="wb-answer-alert-stack" role="alert">{liveTrial.error}</p>}
 
       <div className="wb-answer-container">
         <div className="wb-answer-layout">
@@ -1934,13 +1994,14 @@ function WebBExamMock({
             onActiveSectionChange={handleActivePdfSectionChange}
             scrollRequest={pdfScrollRequest}
             previewMode={previewMode}
+            renderStructuredSection={renderStructuredDocument}
             lockScrollDuringNavigation
             trialPdfCache={trialPdfCacheRef.current}
             onApproachNextSection={examType === "trial" && !previewMode ? prepareNextTrialPdf : prepareNextExamPdf}
             deferredSectionIds={examType === "trial" && !previewMode
-              ? trialCatalogSections.filter((section, index) => index !== activeSectionIndex || section.set !== activeTrialSet || !liveTrial.runtime || !trialRuntimeMatchesActiveSet).map((section) => section.id)
+              ? trialCatalogSections.filter((section, index) => section.trialKey !== activeTrialKey || !liveTrial.runtime || !trialRuntimeMatchesActiveSection || (index !== activeSectionIndex && Boolean(examPlan.sections[index]?.examPdf))).map((section) => section.id)
               : examPlan.sections.filter((section, index) => index !== activeSectionIndex && Boolean(section.examPdf)).map((section) => section.id)}
-          /> : examType === "trial" && !hasTrialPdfSections && liveTrial.runtime ? <TrialExamDocument
+          /> : examType === "trial" && !hasTrialCatalogSections && liveTrial.runtime ? <TrialExamDocument
             runtime={liveTrial.runtime}
             answers={liveTrial.answers}
             onAnswer={(questionId, answer) => liveTrial.updateAnswer(questionId, answer)}
@@ -1977,13 +2038,13 @@ function WebBExamMock({
             sectionCount={examPlan.sections.length}
             onSectionChange={handleAnswerPaperSectionChange}
             canGoBack={false}
-            liveQuestions={previewMode ? undefined : examType === "trial"
-              ? (!hasTrialPdfSections || trialRuntimeMatchesActiveSet ? liveTrial.runtime?.exam.questions : undefined)
+            liveQuestions={previewMode ? previewSections?.[activeSectionIndex]?.questions : examType === "trial"
+              ? (!hasTrialCatalogSections || trialRuntimeMatchesActiveSection ? liveTrial.runtime?.exam.questions : undefined)
               : liveRuntime?.exam.questions}
-            liveQuestionPartId={examType === "trial" && hasTrialPdfSections
+            liveQuestionPartId={examType === "trial" && hasTrialCatalogSections
               ? trialCatalogSections[activeSectionIndex]?.partId
               : undefined}
-            disabled={attemptStatus !== "ready" || remaining <= 0 || (examType === "trial" && hasTrialPdfSections && (liveTrial.loading || !trialRuntimeMatchesActiveSet || activeTrialSet !== trialCatalogSections[activeSectionIndex]?.set))}
+            disabled={attemptStatus !== "ready" || remaining <= 0 || (examType === "trial" && hasTrialCatalogSections && (liveTrial.loading || !trialRuntimeMatchesActiveSection || activeTrialKey !== trialCatalogSections[activeSectionIndex]?.trialKey))}
             answers={answers}
             onAnswer={chooseAnswer}
             expanded={answerPaperExpanded}

@@ -196,7 +196,7 @@ export default function WebBHome() {
             </p>
             <Link
               className="wb-pill-button wb-pill-yellow "
-              href="/webb/rules?product=tgat1&type=trial&back=home"
+              href="/webb/rules?type=trial&back=home"
             >
               ทดลองระบบสอบ
             </Link>
@@ -328,7 +328,7 @@ export default function WebBHome() {
           </p>
           <Link
             className="wb-pill-button wb-pill-yellow "
-            href="/webb/rules?product=tgat1&type=trial&back=home"
+            href="/webb/rules?type=trial&back=home"
           >
             ทดลองระบบสอบ
           </Link>

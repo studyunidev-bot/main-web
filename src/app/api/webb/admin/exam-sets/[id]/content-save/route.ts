@@ -4,7 +4,7 @@ import type { Prisma } from "@prisma/client";
 import { authorizeWebbAdmin } from "@/server/webb/permissions";
 import { webbPrisma } from "@/server/webb/prisma";
 import { hasWebbSameOrigin } from "@/server/webb/request-security";
-import { saveAndActivateExamSet } from "@/server/webb/exam-save-and-activate";
+import { saveAndActivateExamSet, TrialDraftIncompleteError } from "@/server/webb/exam-save-and-activate";
 import { selectContentSaveBindings } from "@/server/webb/primary-set-offer";
 import { offerUsesExamSetParts, selectSaveBindings } from "@/server/webb/exam-set-binding-parts";
 import { adminExamPartDraftKey, adminExamPartSettingsKey, describeCategoryScoringIssue, validateAdminExamPartSettings } from "@/components/webb/admin/admin-exam-part-settings-contract";
@@ -207,7 +207,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       await webbPrisma.webbSystemSetting.upsert({ where: { settingKey: `exam-save-error:${id}` },
         create: { settingKey: `exam-save-error:${id}`, value: reason, updatedById: access.userId },
         update: { value: reason, updatedById: access.userId } });
-      if (isTrialSet) return Response.json({ ok: false, error: `ยังใช้ข้อมูลใหม่หน้าบ้านไม่ได้: ${message}` }, { status: 422 });
+      if (isTrialSet && !(error instanceof TrialDraftIncompleteError)) return Response.json({ ok: false, error: `ยังใช้ข้อมูลใหม่หน้าบ้านไม่ได้: ${message}` }, { status: 422 });
       return Response.json({ ok: true, data: { state: "draft", reason: message, partReason: "", pdfDiscarded: false } });
     }
   } catch (error) {

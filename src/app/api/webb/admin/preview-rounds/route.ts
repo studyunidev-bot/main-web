@@ -16,7 +16,7 @@ const openSchema = z.object({
 }).strict();
 const roundId = z.string().uuid();
 const revision = z.number().int().nonnegative();
-const answers = z.record(z.string().regex(/^(0|[1-9]\d{0,3})$/), z.union([answer, z.array(answer).min(1).max(20)]));
+const answers = z.record(z.string().regex(/^(0|[1-9]\d{0,3})$/), z.union([z.string().max(20_000), z.array(answer).min(1).max(20)]));
 const updateSchema = z.union([
   z.object({ action: z.literal("check"), roundId }).strict(),
   z.object({ action: z.enum(["save", "submit"]), roundId, revision, answers }).strict(),

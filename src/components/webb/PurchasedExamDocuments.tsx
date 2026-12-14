@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ExamPlan } from "./exam-documents";
 import { getExamDocumentSectionIndexAtLine, shouldFollowExamDocumentScroll } from "./exam-documents";
 import PurchasedExamPdfViewer from "./PurchasedExamPdfViewer";
@@ -18,6 +18,7 @@ export default function PurchasedExamDocuments({
   lockScrollDuringNavigation = false,
   trialPdfCache,
   onApproachNextSection,
+  renderStructuredSection,
 }: {
   plan: ExamPlan;
   activeSectionIndex?: number;
@@ -28,6 +29,7 @@ export default function PurchasedExamDocuments({
   lockScrollDuringNavigation?: boolean;
   trialPdfCache?: Map<string, Promise<ArrayBuffer>>;
   onApproachNextSection?: (index: number) => void;
+  renderStructuredSection?: (index: number) => ReactNode;
 }) {
   const sectionHeightsRef = useRef(new Map<string, number>());
   const renderedTotalHeightsRef = useRef(new Map<string, number>());
@@ -209,6 +211,10 @@ export default function PurchasedExamDocuments({
 
   useEffect(() => {
     if (scrollRequest) {
+      const container = scrollContainerRef.current;
+      if (container && container.getBoundingClientRect().top < 0) {
+        container.scrollIntoView({ block: "nearest", behavior: "instant" });
+      }
       enteredFromBelowRef.current = false;
       programmaticScrollTargetRef.current = scrollRequest.index;
       loadingLockTargetRef.current = scrollRequest.index;
@@ -255,7 +261,7 @@ export default function PurchasedExamDocuments({
               embedded
               pdfCache={trialPdfCache}
             />
-          ) : (
+          ) : renderStructuredSection?.(index) ?? (
             <div className="wb-purchased-exam-document-missing" role="status">
               <strong>รายการนี้ยังไม่มีไฟล์ข้อสอบ PDF</strong>
               <span>ต้องเชื่อมไฟล์ PDF จริงของรายการนี้ก่อนเริ่มหรือ Preview</span>

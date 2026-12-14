@@ -196,7 +196,7 @@ export function AnswerPaper({
                         return block && Array.isArray(block.choices) ? block.choices as Array<{ id: string }> : [];
                       })()
                       : [];
-                  const questionDetails = liveQuestion && liveChoices.length
+                  const questionDetails = liveQuestion
                     ? { questionNumber: liveQuestion.ordinal, choiceCount: liveChoices.length }
                     : demoQuestion
                     ? { questionNumber: demoQuestion.number, choiceCount: demoQuestion.choices.length }

@@ -1,9 +1,12 @@
 import type { WebbTrialOffering } from "../webb-client-api";
 
-export function trialOfferingHasPdf(offering: WebbTrialOffering) {
-  return Boolean(offering.examPdfUrl || offering.parts.some((part) => part.examPdfUrl));
+export function trialOfferingKey(productId: string, set: string) {
+  return `${productId}\0${set}`;
 }
 
-export function trialPdfRoomOfferings(offerings: readonly WebbTrialOffering[], activeSet: string) {
-  return offerings.filter((offering) => offering.set === activeSet || trialOfferingHasPdf(offering));
+export function trialRoomOfferings(offerings: readonly WebbTrialOffering[], activeKey: string | null = null) {
+  return offerings.filter((offering) =>
+    trialOfferingKey(offering.productId, offering.set) === activeKey ||
+    (offering.questionCount > 0 && offering.parts.every((part) => (part.questionCount ?? 0) > 0)),
+  );
 }

@@ -3,16 +3,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { safeRandomUUID } from "@/lib/safe-uuid";
-import { liveExamApi } from "./live-exam-api";
+import { liveExamApi, LiveExamApiError } from "./live-exam-api";
 import { parseLiveExamRuntime, type LiveExamRuntime, type LiveQuestion } from "./live-exam-runtime-contract";
+import { trialOfferingKey } from "./trial-catalog-plan";
 
 type SaveState = "saved" | "pending" | "saving" | "error" | "conflict";
 export type LiveAnswerValue = LiveExamRuntime["answers"][string];
-type RuntimeInput = { enabled?: boolean; attemptId?: string; trialProductId?: string; trialSet?: string };
+type RuntimeInput = { enabled?: boolean; attemptId?: string; trialProductId?: string; trialSet?: string; resumeTrialAttemptId?: string };
 
 export type LiveExamRuntimeController = {
   runtime: LiveExamRuntime | null;
-  runtimeTrialSet: string | null;
+  runtimeTrialKey: string | null;
   answers: LiveExamRuntime["answers"];
   loading: boolean;
   error: string;
@@ -20,7 +21,7 @@ export type LiveExamRuntimeController = {
   remaining: number;
   clientDeadlineAt: number | null;
   terminal: { id: string; status: "submitted" | "expired" | "superseded" } | null;
-  entryIdForSet(set: string): string;
+  entryIdForSet(productId: string, set: string): string;
   submitted: boolean;
   reload(): Promise<void>;
   updateAnswer(questionId: string, answer: LiveAnswerValue | undefined): void;
@@ -30,10 +31,10 @@ export type LiveExamRuntimeController = {
   restart(): Promise<void>;
 };
 
-export function useLiveExamRuntime({ enabled = true, attemptId, trialProductId, trialSet = "A" }: RuntimeInput): LiveExamRuntimeController {
+export function useLiveExamRuntime({ enabled = true, attemptId, trialProductId, trialSet = "A", resumeTrialAttemptId }: RuntimeInput): LiveExamRuntimeController {
   const router = useRouter();
   const [runtime, setRuntime] = useState<LiveExamRuntime | null>(null);
-  const [runtimeTrialSet, setRuntimeTrialSet] = useState<string | null>(null);
+  const [runtimeTrialKey, setRuntimeTrialKey] = useState<string | null>(null);
   const [answers, setAnswers] = useState<LiveExamRuntime["answers"]>({});
   const [saveState, setSaveState] = useState<SaveState>("saved");
   const [error, setError] = useState("");
@@ -46,8 +47,8 @@ export function useLiveExamRuntime({ enabled = true, attemptId, trialProductId, 
   const [roomEntryId] = useState(safeRandomUUID);
   const restartedEntryIds = useRef(new Map<string, string>());
   const pendingRestart = useRef<{ attemptId: string; entryId: string } | null>(null);
-  const entryIdForSet = useCallback((set: string) =>
-    restartedEntryIds.current.get(set) ?? roomEntryId, [roomEntryId]);
+  const entryIdForSet = useCallback((productId: string, set: string) =>
+    restartedEntryIds.current.get(trialOfferingKey(productId, set)) ?? roomEntryId, [roomEntryId]);
   const trialAttemptRef = useRef<string | null>(null);
   const clientDeadlineRef = useRef(0);
   const answersRef = useRef<LiveExamRuntime["answers"]>({});
@@ -80,7 +81,7 @@ export function useLiveExamRuntime({ enabled = true, attemptId, trialProductId, 
     trialAttemptRef.current = parsed.attempt.id;
     runtimeRef.current = parsed;
     setRuntime(parsed);
-    setRuntimeTrialSet(trialProductId ? trialSet : null);
+    setRuntimeTrialKey(trialProductId ? trialOfferingKey(trialProductId, trialSet) : null);
     setTerminal(null);
     answersRef.current = parsed.answers;
     setAnswers(parsed.answers);
@@ -101,7 +102,7 @@ export function useLiveExamRuntime({ enabled = true, attemptId, trialProductId, 
     setError("");
     try {
       if (trialProductId) {
-        const runtimeKey = `${trialProductId}\0${trialSet}`;
+        const runtimeKey = trialOfferingKey(trialProductId, trialSet);
         const sameSet = runtimeKeyRef.current === runtimeKey;
         if (!sameSet) {
           runtimeRef.current = null;
@@ -117,7 +118,14 @@ export function useLiveExamRuntime({ enabled = true, attemptId, trialProductId, 
         const trialAttemptId = sameSet ? trialAttemptRef.current : null;
         const data = trialAttemptId
           ? await liveExamApi.loadTrial(trialAttemptId)
-          : await liveExamApi.startTrial(trialProductId, trialSet, undefined, entryIdForSet(trialSet));
+          : await liveExamApi.startTrial(trialProductId, trialSet, undefined, entryIdForSet(trialProductId, trialSet)).catch(async (error: unknown) => {
+            // A set removed from the public catalog cannot start a new round.
+            // Reload the same owned active round if this URL already opened it.
+            if (!resumeTrialAttemptId || !(error instanceof LiveExamApiError) || error.status !== 404) throw error;
+            const current = await liveExamApi.loadCurrentTrial(trialProductId, trialSet);
+            if (parseLiveExamRuntime(current, { allowEmptyQuestions: true }).attempt.id !== resumeTrialAttemptId) throw error;
+            return current;
+          });
         if (revision !== reloadRevisionRef.current) return;
         applyPayload(data);
         runtimeKeyRef.current = runtimeKey;
@@ -136,7 +144,7 @@ export function useLiveExamRuntime({ enabled = true, attemptId, trialProductId, 
     } finally {
       if (revision === reloadRevisionRef.current) setLoading(false);
     }
-  }, [enabled, trialProductId, trialSet, attemptId, applyPayload, entryIdForSet]);
+  }, [enabled, trialProductId, trialSet, attemptId, applyPayload, entryIdForSet, resumeTrialAttemptId]);
 
   useEffect(() => { void reload(); }, [reload]);
 
@@ -152,7 +160,7 @@ export function useLiveExamRuntime({ enabled = true, attemptId, trialProductId, 
       const { entryId } = pendingRestart.current;
       const data = await liveExamApi.startTrial(trialProductId, trialSet, terminal.id, entryId);
       if (revision === reloadRevisionRef.current) {
-        restartedEntryIds.current.set(trialSet, entryId);
+        restartedEntryIds.current.set(trialOfferingKey(trialProductId, trialSet), entryId);
         applyPayload(data);
       }
     } catch (cause) {
@@ -296,7 +304,7 @@ export function useLiveExamRuntime({ enabled = true, attemptId, trialProductId, 
     }
   }, [submitting, saveAnswers, trialProductId, router]);
 
-  return { runtime, runtimeTrialSet, answers, loading, error, saveState, remaining, clientDeadlineAt, terminal, entryIdForSet, submitted: completed, reload, updateAnswer, saveAnswers, submit, expire, restart };
+  return { runtime, runtimeTrialKey, answers, loading, error, saveState, remaining, clientDeadlineAt, terminal, entryIdForSet, submitted: completed, reload, updateAnswer, saveAnswers, submit, expire, restart };
 }
 
 function choicesFor(question: LiveQuestion) {

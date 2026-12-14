@@ -9,13 +9,32 @@ const audioBitrate = 96_000;
 const tooLarge = "ไฟล์หลังแปลงยังเกิน 2 GB กรุณาแบ่งเป็นคลิปสั้นลงหรือย่อไฟล์บนเครื่องก่อน";
 
 export type ConvertedSolutionVideo = { file: File; release: () => Promise<void> };
+export type SolutionVideoConversionMode = "balanced" | "fast";
 
 export async function convertSolutionVideo(
-  source: File, signal: AbortSignal, onProgress: (progress: number) => void,
+  source: File, mode: SolutionVideoConversionMode, signal: AbortSignal, onProgress: (progress: number) => void,
 ): Promise<ConvertedSolutionVideo> {
-  if (!globalThis.isSecureContext || !globalThis.VideoEncoder || !navigator.storage?.getDirectory) {
+  if (!globalThis.isSecureContext || !globalThis.VideoDecoder || !globalThis.VideoEncoder || !navigator.storage?.getDirectory) {
     throw new Error("เบราว์เซอร์นี้ยังแปลงวิดีโอไม่ได้ กรุณาใช้ Chrome หรือ Edge รุ่นล่าสุดบนคอมพิวเตอร์");
   }
+  const convert = (allowHardwarePreference: boolean) =>
+    encodeSolutionVideo(source, mode, signal, onProgress, allowHardwarePreference);
+  try {
+    return await convert(true);
+  } catch (cause) {
+    signal.throwIfAborted();
+    if (!(cause instanceof HardwareEncodingError)) throw cause;
+    onProgress(0);
+    return convert(false);
+  }
+}
+
+class HardwareEncodingError extends Error {}
+
+async function encodeSolutionVideo(
+  source: File, mode: SolutionVideoConversionMode, signal: AbortSignal, onProgress: (progress: number) => void,
+  allowHardwarePreference: boolean,
+): Promise<ConvertedSolutionVideo> {
   const input = new Input({ formats: [MP4, WEBM], source: new BlobSource(source) });
   let release: ConvertedSolutionVideo["release"] | undefined;
   let writable: FileSystemWritableFileStream | undefined;
@@ -30,20 +49,27 @@ export async function convertSolutionVideo(
 
     // Leave room for encoder variance and the container's seek index.
     const budget = Math.min(source.size, MAX_SOLUTION_VIDEO_BYTES) * 0.9 * 8 / duration;
-    const bitrate = Math.min(3_800_000, Math.floor(budget) - audioTracks.length * audioBitrate);
+    const targetBitrate = mode === "fast" ? 900_000 : 1_800_000;
+    const bitrate = Math.min(targetBitrate, Math.floor(budget) - audioTracks.length * audioBitrate);
     if (bitrate < 500_000) {
       throw new Error("คลิปนี้ยาวเกินกว่าจะแปลงให้เล็กลงโดยยังอ่านตัวหนังสือได้ กรุณาแบ่งคลิปก่อน");
     }
     const sourceWidth = await video.getDisplayWidth();
     const sourceHeight = await video.getDisplayHeight();
-    const limit = bitrate >= 1_600_000 ? 1080 : 720;
+    const limit = mode === "balanced" && bitrate >= 1_600_000 ? 1080 : 720;
     const scale = Math.min(1, limit / Math.min(sourceWidth, sourceHeight), limit * 16 / 9 / Math.max(sourceWidth, sourceHeight));
     const width = Math.max(2, 2 * Math.floor(sourceWidth * scale / 2));
     const height = Math.max(2, 2 * Math.floor(sourceHeight * scale / 2));
     const videoOptions = { width, height, quality: new Quality({ bitrate }) };
     const audioOptions = { sampleRate: 48_000, numberOfChannels: 2, quality: new Quality({ bitrate: audioBitrate }) };
-    const useMp4 = await canEncodeVideo("avc", videoOptions) &&
-      (audioTracks.length === 0 || await canEncodeAudio("aac", audioOptions));
+    const canUseAac = audioTracks.length === 0 || await canEncodeAudio("aac", audioOptions);
+    const decoderConfig = allowHardwarePreference && canUseAac ? await video.getDecoderConfig() : null;
+    const preferHardware = decoderConfig !== null && await VideoDecoder.isConfigSupported({
+      ...decoderConfig, hardwareAcceleration: "prefer-hardware",
+    }).then(({ supported }) => supported, () => false) && await canEncodeVideo("avc", {
+      ...videoOptions, hardwareAcceleration: "prefer-hardware",
+    });
+    const useMp4 = canUseAac && (preferHardware || await canEncodeVideo("avc", videoOptions));
     const videoCodec = useMp4 ? "avc" : "vp9";
     const audioCodec = useMp4 ? "aac" : "opus";
     if (!useMp4 && (!await canEncodeVideo(videoCodec, videoOptions) ||
@@ -74,7 +100,10 @@ export async function convertSolutionVideo(
     });
     const conversion = await Conversion.init({
       input, output, showWarnings: false, copy: false,
-      video: { ...videoOptions, fit: "contain", codec: videoCodec, allowTransformationMetadata: false },
+      video: {
+        ...videoOptions, fit: "contain", codec: videoCodec, allowTransformationMetadata: false,
+        hardwareAcceleration: preferHardware ? "prefer-hardware" : "no-preference",
+      },
       audio: { ...audioOptions, codec: audioCodec },
     });
     if (!conversion.isValid || conversion.discardedTracks.length) {
@@ -86,6 +115,13 @@ export async function convertSolutionVideo(
     try {
       conversion.onProgress = (progress) => onProgress(Math.min(99, Math.floor(progress * 100)));
       await conversion.execute();
+    } catch (cause) {
+      // Encoder support can change between probing and when WebCodecs opens the codec.
+      if (preferHardware && cause instanceof DOMException &&
+        (cause.name === "NotSupportedError" || cause.name === "EncodingError")) {
+        throw new HardwareEncodingError(cause.message, { cause });
+      }
+      throw cause;
     } finally {
       signal.removeEventListener("abort", cancel);
     }

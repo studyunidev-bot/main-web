@@ -15,6 +15,7 @@ import {
   uploadAdminSolutionVideoApi,
   updateAdminSolutionActionApi,
   isLiveWebbAdmin,
+  type SolutionVideoUploadProgress,
 } from "./webb-admin-api";
 import { refreshExamVersions } from "./exam-version-store";
 import { MAX_SOLUTION_VIDEO_BYTES, SOLUTION_VIDEO_TYPES } from "../solution-video-upload-contract";
@@ -232,7 +233,7 @@ export function useAdminSolutions({
       return;
     }
     if (isLive && targetVersionId) {
-      const setVideoProgress = (videoUploadProgress?: number) => {
+      const setVideoProgress = (videoUploadProgress?: SolutionVideoUploadProgress) => {
         if (videoFile) setSolutionDraft((current) => current?.videoFile === videoFile
           ? { ...current, videoUploadProgress } : current);
       };

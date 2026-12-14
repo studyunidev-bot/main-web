@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { isValidWebbSolutionVideoChoice } from "@/server/webb/solutions-contract";
 import { parseSolutionVideoRange } from "@/server/webb/solution-video-range";
 import { solutionVideoSource } from "@/components/webb/student/solution-video-utils";
-import { uploadAdminSolutionVideoApi } from "@/components/webb/admin/webb-admin-api";
+import { uploadAdminSolutionVideoApi, type SolutionVideoUploadProgress } from "@/components/webb/admin/webb-admin-api";
 import { SOLUTION_VIDEO_PART_BYTES } from "@/components/webb/solution-video-upload-contract";
 
 const sha256 = "a".repeat(64);
@@ -33,8 +33,9 @@ test("Video ranges support browser seeking and reject invalid requests", () => {
   assert.equal(parseSolutionVideoRange("bytes=0-1,10-11", 1000), false);
 });
 
-test("retrying a video save resumes from the first unconfirmed part", async (t) => {
-  const byteLength = SOLUTION_VIDEO_PART_BYTES + 3;
+test("video save reports progress within each part and retries from the last confirmed byte", async (t) => {
+  const partLength = SOLUTION_VIDEO_PART_BYTES;
+  const byteLength = partLength * 2.5;
   const file = new File([], "lesson.webm", { type: "video/webm" });
   const slices: Array<[number, number]> = [];
   Object.defineProperty(file, "size", { value: byteLength });
@@ -44,13 +45,59 @@ test("retrying a video save resumes from the first unconfirmed part", async (t) 
   });
   const parts: Array<string | null> = [];
   const uploadIds = new Set<string | null>();
-  const progress: number[] = [];
-  t.mock.method(globalThis, "fetch", async (input: string) => {
+  const progress: SolutionVideoUploadProgress[] = [];
+  let time = 0;
+  t.mock.method(performance, "now", () => time);
+  const recordRequest = (input: string) => {
     const params = new URL(input, "http://localhost").searchParams;
     parts.push(params.get("part"));
     uploadIds.add(params.get("uploadId"));
-    if (parts.length === 2) return Response.json({ ok: false, error: "session expired" }, { status: 401 });
-    if (parts.length === 3) return Response.json({ ok: false }, { status: 503 });
+  };
+
+  class VideoPartRequest {
+    url = "";
+    status = 200;
+    response: { ok: boolean; error?: string } = { ok: true };
+    upload: { onprogress?: (event: { loaded: number }) => void } = {};
+    onload?: () => void;
+    open(method: string, url: string) {
+      assert.equal(method, "PUT");
+      this.url = url;
+    }
+    setRequestHeader(name: string, value: string) {
+      assert.equal(name, "Content-Type");
+      assert.equal(value, "application/octet-stream");
+    }
+    send() {
+      recordRequest(this.url);
+      const lastPart = parts.at(-1) === "2";
+      const size = lastPart ? partLength / 2 : partLength;
+      time += 4_000;
+      this.upload.onprogress?.({ loaded: size / 2 });
+      time += 4_000;
+      this.upload.onprogress?.({ loaded: size });
+      if (lastPart) assert.deepEqual(progress.at(-1), { percent: 99, remainingSeconds: null });
+      if (parts.length === 2) {
+        this.status = 401;
+        this.response = { ok: false, error: "session expired" };
+      }
+      if (parts.length === 3) {
+        this.status = 503;
+        this.response = { ok: false };
+      }
+      this.onload?.();
+    }
+  }
+  const originalRequest = Object.getOwnPropertyDescriptor(globalThis, "XMLHttpRequest");
+  Object.defineProperty(globalThis, "XMLHttpRequest", { configurable: true, value: VideoPartRequest });
+  t.after(() => {
+    if (originalRequest) Object.defineProperty(globalThis, "XMLHttpRequest", originalRequest);
+    else Reflect.deleteProperty(globalThis, "XMLHttpRequest");
+  });
+  t.mock.method(globalThis, "fetch", async (input: string, init: RequestInit) => {
+    assert.equal(init.method, "POST");
+    assert.deepEqual(progress.at(-1), { percent: 100, remainingSeconds: null });
+    recordRequest(input);
     return Response.json({ ok: true, data: { id: sha256 } });
   });
 
@@ -58,7 +105,9 @@ test("retrying a video save resumes from the first unconfirmed part", async (t) 
   const saved = await uploadAdminSolutionVideoApi("solution-id", file, (value) => progress.push(value));
   assert.equal(saved.id, sha256);
   assert.equal(uploadIds.size, 1);
-  assert.deepEqual(parts, ["0", "1", "1", "1", null]);
-  assert.deepEqual(slices, [[0, SOLUTION_VIDEO_PART_BYTES], [SOLUTION_VIDEO_PART_BYTES, byteLength], [SOLUTION_VIDEO_PART_BYTES, byteLength]]);
-  assert.deepEqual(progress, [0, 99, 99, 100]);
+  assert.deepEqual(parts, ["0", "1", "1", "1", "2", null]);
+  assert.deepEqual(slices, [[0, partLength], [partLength, 2 * partLength], [partLength, 2 * partLength], [2 * partLength, byteLength]]);
+  assert.deepEqual(progress.map(({ percent }) => percent), [0, 20, 40, 60, 80, 40, 60, 80, 40, 60, 80, 90, 99, 100]);
+  assert.deepEqual(progress[1], { percent: 20, remainingSeconds: 16 });
+  assert.deepEqual(progress[8], { percent: 40, remainingSeconds: null });
 });

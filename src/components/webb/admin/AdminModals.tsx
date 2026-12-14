@@ -19,7 +19,8 @@ import type {
 import type { DemoOrder, DemoStudent } from "./admin-types";
 import { paysoFeeBreakdown } from "./order-model";
 import { MAX_SOLUTION_VIDEO_BYTES } from "../solution-video-upload-contract";
-import type { ConvertedSolutionVideo } from "./convert-solution-video";
+import type { ConvertedSolutionVideo, SolutionVideoConversionMode } from "./convert-solution-video";
+import type { SolutionVideoUploadProgress } from "./webb-admin-api";
 
 const adminSecondaryButtonClass =
   "rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50";
@@ -42,7 +43,7 @@ export type SolutionDraftState = {
   videoUrl?: string;
   videoMode?: "url" | "upload";
   videoFile?: File | null;
-  videoUploadProgress?: number;
+  videoUploadProgress?: SolutionVideoUploadProgress;
   videoObjectId?: string;
   videoSha256?: string;
   videoMimeType?: string;
@@ -461,6 +462,7 @@ export function AdminSolutionModals({
   const savingVideoRef = useRef(false);
   const [conversionProgress, setConversionProgress] = useState<number | null>(null);
   const [conversionError, setConversionError] = useState("");
+  const [conversionMode, setConversionMode] = useState<SolutionVideoConversionMode>("balanced");
   const conversionController = useRef<AbortController | null>(null);
   const convertedVideo = useRef<ConvertedSolutionVideo | null>(null);
   const [originalVideo, setOriginalVideo] = useState<File | null>(null);
@@ -477,6 +479,7 @@ export function AdminSolutionModals({
       convertedVideo.current = null;
       setConversionProgress(null);
       setConversionError("");
+      setConversionMode("balanced");
       setOriginalVideo(null);
     };
   }, [editorOpen]);
@@ -500,7 +503,7 @@ export function AdminSolutionModals({
     setConversionError("");
     try {
       const { convertSolutionVideo } = await import("./convert-solution-video");
-      const result = await convertSolutionVideo(source, controller.signal, (progress) => {
+      const result = await convertSolutionVideo(source, conversionMode, controller.signal, (progress) => {
         if (conversionController.current === controller) setConversionProgress(progress);
       });
       if (conversionController.current !== controller || controller.signal.aborted) {
@@ -557,6 +560,12 @@ export function AdminSolutionModals({
       setSavingVideo(false);
     }
   }
+
+  const uploadProgress = solutionDraft?.videoUploadProgress;
+  const remainingSeconds = uploadProgress?.remainingSeconds;
+  const remainingTime = remainingSeconds == null ? "" : remainingSeconds < 60
+    ? `${remainingSeconds} วินาที`
+    : `${Math.ceil(remainingSeconds / 60)} นาที`;
 
   return (
     <>
@@ -645,8 +654,27 @@ export function AdminSolutionModals({
                       </label>
                       {solutionDraft.videoObjectId && !solutionDraft.videoFile && <span className="mt-1 block text-xs text-slate-600">ไฟล์ปัจจุบัน: {solutionDraft.videoName || "วิดีโอที่อัปโหลด"}</span>}
                       {solutionDraft.videoFile && <p className="break-all text-xs text-slate-600">
-                        {solutionDraft.videoFile.name} · {(solutionDraft.videoFile.size / 1_000_000).toFixed(1)} MB
+                        {solutionDraft.videoFile.name}
+                        {!originalVideo && ` · ${(solutionDraft.videoFile.size / 1_000_000).toFixed(1)} MB`}
                       </p>}
+                      {originalVideo && solutionDraft.videoFile && <p className="text-xs text-slate-600">
+                        ก่อนแปลง {(originalVideo.size / 1_000_000).toFixed(1)} MB · หลังแปลง {(solutionDraft.videoFile.size / 1_000_000).toFixed(1)} MB
+                      </p>}
+                      {solutionDraft.videoFile && !originalVideo && (
+                        <fieldset className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
+                          <legend className="mb-1 text-xs font-semibold">คุณภาพหลังแปลง</legend>
+                          <label className="flex items-center gap-2">
+                            <WebBAdminInput type="radio" name="solution-video-conversion-mode"
+                              checked={conversionMode === "balanced"} onChange={() => setConversionMode("balanced")} />
+                            สมดุล (สูงสุด 1080p)
+                          </label>
+                          <label className="flex items-center gap-2">
+                            <WebBAdminInput type="radio" name="solution-video-conversion-mode"
+                              checked={conversionMode === "fast"} onChange={() => setConversionMode("fast")} />
+                            อัปโหลดเร็ว (สูงสุด 720p)
+                          </label>
+                        </fieldset>
+                      )}
                       {conversionProgress === null && solutionDraft.videoFile && (
                         <div className="flex flex-wrap items-center gap-2">
                           {originalVideo ? <Button type="button" variant="outline" onClick={() => selectVideo(originalVideo)}>
@@ -864,9 +892,11 @@ export function AdminSolutionModals({
                   />
                 </label>
                 {savingVideo && <p role="status" className="text-sm text-slate-600">
-                  {solutionDraft.videoUploadProgress === 100
+                  {uploadProgress?.percent === 100
                     ? "กำลังรวมไฟล์และบันทึกสื่อเฉลย…"
-                    : `กำลังอัปโหลดวิดีโอ ${solutionDraft.videoUploadProgress ?? 0}%`}
+                    : uploadProgress
+                      ? `กำลังอัปโหลดวิดีโอ ${uploadProgress.percent}%${remainingTime && ` · เหลือประมาณ ${remainingTime}`}`
+                      : "กำลังเตรียมบันทึกสื่อเฉลย…"}
                 </p>}
                 <div className="flex justify-end gap-2">
                   <Button

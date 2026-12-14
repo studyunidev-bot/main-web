@@ -952,9 +952,11 @@ export async function uploadAdminSolutionPdfApi(solutionId: string, file: File) 
 
 const videoUploads = new WeakMap<File, { solutionId: string; uploadId: string; nextPart: number; updatedAt: number }>();
 
-async function requestVideoUpload<T>(url: string, init: RequestInit): Promise<T> {
+export type SolutionVideoUploadProgress = { percent: number; remainingSeconds: number | null };
+
+async function retryVideoUpload<T>(send: (attempt: number) => Promise<T>): Promise<T> {
   for (let attempt = 0; ; attempt++) {
-    try { return await webbAdminRequest<T>(url, init); }
+    try { return await send(attempt); }
     catch (cause) {
       const retryable = cause instanceof TypeError || (cause instanceof WebbAdminRequestError &&
         (cause.status === 408 || cause.status === 429 || cause.status >= 500));
@@ -964,7 +966,30 @@ async function requestVideoUpload<T>(url: string, init: RequestInit): Promise<T>
   }
 }
 
-export async function uploadAdminSolutionVideoApi(solutionId: string, file: File, onProgress: (percent: number) => void) {
+function sendVideoPart(url: string, body: Blob, onBytesSent: (bytes: number) => void) {
+  return new Promise<void>((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.upload.onprogress = (event) => onBytesSent(event.loaded);
+    request.open("PUT", url);
+    request.responseType = "json";
+    request.setRequestHeader("Content-Type", "application/octet-stream");
+    request.onload = () => {
+      const result = request.response;
+      if (request.status >= 200 && request.status < 300 && result?.ok) {
+        resolve();
+        return;
+      }
+      reject(new WebbAdminRequestError(result?.error || "WebB Admin request failed", request.status));
+    };
+    request.onerror = () => reject(new TypeError("การเชื่อมต่อขาดระหว่างอัปโหลดวิดีโอ กดบันทึกเพื่อลองส่งต่อ"));
+    request.onabort = () => reject(new Error("การอัปโหลดวิดีโอถูกยกเลิก"));
+    request.send(body);
+  });
+}
+
+export async function uploadAdminSolutionVideoApi(
+  solutionId: string, file: File, onProgress: (progress: SolutionVideoUploadProgress) => void,
+) {
   let upload = videoUploads.get(file);
   if (!upload || upload.solutionId !== solutionId || Date.now() - upload.updatedAt >= SOLUTION_VIDEO_UPLOAD_TTL_MS) {
     upload = { solutionId, uploadId: safeRandomUUID(), nextPart: 0, updatedAt: Date.now() };
@@ -972,25 +997,44 @@ export async function uploadAdminSolutionVideoApi(solutionId: string, file: File
   }
   const params = new URLSearchParams({ uploadId: upload.uploadId, size: String(file.size), type: file.type });
   const url = `/api/webb/admin/solutions/${encodeURIComponent(solutionId)}/video?${params}`;
-  let sent = Math.min(file.size, upload.nextPart * SOLUTION_VIDEO_PART_BYTES);
-  onProgress(Math.floor(sent / file.size * 100));
-  while (sent < file.size) {
-    const end = Math.min(sent + SOLUTION_VIDEO_PART_BYTES, file.size);
-    await requestVideoUpload(`${url}&part=${upload.nextPart}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/octet-stream" },
-      body: file.slice(sent, end),
+  let confirmed = Math.min(file.size, upload.nextPart * SOLUTION_VIDEO_PART_BYTES);
+  let sampleStartBytes = confirmed;
+  let sampleStartTime = performance.now();
+  let lastProgress: SolutionVideoUploadProgress | undefined;
+  const reportProgress = (sent: number) => {
+    const percent = confirmed === file.size ? 100 : Math.min(99, Math.floor(sent / file.size * 100));
+    const elapsed = performance.now() - sampleStartTime;
+    const sampleBytes = sent - sampleStartBytes;
+    const remainingSeconds = elapsed >= 3_000 && sampleBytes > 0 && sent < file.size
+      ? Math.ceil((file.size - sent) * elapsed / sampleBytes / 1_000)
+      : null;
+    if (lastProgress?.percent === percent && lastProgress.remainingSeconds === remainingSeconds) return;
+    lastProgress = { percent, remainingSeconds };
+    onProgress(lastProgress);
+  };
+  reportProgress(confirmed);
+  while (confirmed < file.size) {
+    const end = Math.min(confirmed + SOLUTION_VIDEO_PART_BYTES, file.size);
+    const body = file.slice(confirmed, end);
+    const partUrl = `${url}&part=${upload.nextPart}`;
+    await retryVideoUpload((attempt) => {
+      if (attempt > 0) {
+        sampleStartBytes = confirmed;
+        sampleStartTime = performance.now();
+        reportProgress(confirmed);
+      }
+      return sendVideoPart(partUrl, body, (bytes) => reportProgress(Math.min(end, confirmed + bytes)));
     });
-    sent = end;
+    confirmed = end;
     upload.nextPart++;
     upload.updatedAt = Date.now();
-    onProgress(Math.floor(sent / file.size * 100));
+    reportProgress(confirmed);
   }
   try {
-    const result = await requestVideoUpload<{ ok: true; data: { id: string; sha256: string; mimeType: string; fileName: string; byteLength: number } }>(url, {
+    const result = await retryVideoUpload(() => webbAdminRequest<{ ok: true; data: { id: string; sha256: string; mimeType: string; fileName: string; byteLength: number } }>(url, {
       method: "POST",
       headers: { "X-WebB-Video-Name": encodeURIComponent(Array.from(file.name).slice(0, 180).join("")) },
-    });
+    }));
     return result.data;
   } catch (cause) {
     if (cause instanceof WebbAdminRequestError && cause.status === 409) videoUploads.delete(file);

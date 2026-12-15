@@ -28,6 +28,22 @@ jobs:
       group: studyunith-vps-${{ inputs.target }}
       cancel-in-progress: false
     steps:
+      - name: Require an approved Production review
+        if: inputs.target == 'production'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh api "repos/$GITHUB_REPOSITORY/environments/vps-production" |
+            jq -e 'any(.protection_rules[]?; .type == "required_reviewers" and (.reviewers | length > 0))' >/dev/null; then
+            echo 'Production requires at least one GitHub environment reviewer.' >&2
+            exit 1
+          fi
+          if ! gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" |
+            jq -e 'any(.[]; .state == "approved" and any(.environments[]?; .name == "vps-production"))' >/dev/null; then
+            echo 'This workflow run has no approved vps-production review.' >&2
+            exit 1
+          fi
       - name: Check that the release matches main
         env:
           GH_TOKEN: ${{ github.token }}

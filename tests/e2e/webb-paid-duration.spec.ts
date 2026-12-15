@@ -114,8 +114,8 @@ test("paid timing and subject question counts persist and show in the public cat
         }
       }
     }
-    await page.goto("/webb");
-    await expect(page.getByText(`เวลาสอบวิชาละ ${aMinutes} นาที`, { exact: true })).toBeVisible();
+    await page.goto("/webb/a-level");
+    await expect(page.locator(".wb-tutor-panel header")).toContainText(` · ${aMinutes} นาที`);
 
     for (const [code, minutes] of [["TPAT", 77], ["NETSAT", 63]] as const) {
       const family = families.find((row) => row.code === code)!;

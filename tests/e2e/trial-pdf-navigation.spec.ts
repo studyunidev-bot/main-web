@@ -70,6 +70,23 @@ test('the regular trial entry reaches an independently created third PDF trial',
   await expect(firstChoice).toHaveAttribute('aria-pressed', 'true');
   expect(new URL(page.url()).searchParams.get('trialAttempt')).toBe(firstAttempt);
   expect(new Set(pdfUrls).size).toBe(pdfUrls.length);
+
+  const firstAttemptUrl = `/api/webb/exam/trial/attempts/${firstAttempt}`;
+  const beforeReload = (await (await page.request.get(firstAttemptUrl)).json()).data;
+  const otherOffering = new URLSearchParams({ product: firstThree[1].productId, set: firstThree[1].set });
+  expect((await page.request.get(`${firstAttemptUrl}?${otherOffering}`)).status()).toBe(404);
+  await page.reload();
+  await expect(firstChoice).toHaveAttribute('aria-pressed', 'true');
+  await expect(page).toHaveURL(new RegExp(`trialAttempt=${firstAttempt}`));
+  const resumed = (await (await page.request.get(firstAttemptUrl)).json()).data;
+  expect(resumed.attempt.deadlineAt).toBe(beforeReload.attempt.deadlineAt);
+  expect(resumed.answers).toEqual(beforeReload.answers);
+  await page.getByRole('button', { name: 'ถัดไป', exact: true }).click();
+  await assertTrial(1);
+  await expect(page).toHaveURL(new RegExp(`trialAttempt=${secondAttempt}`));
+  await page.getByRole('button', { name: 'ย้อนกลับ', exact: true }).click();
+  await assertTrial(0);
+  await expect(firstChoice).toHaveAttribute('aria-pressed', 'true');
 });
 
 test('trial PDF navigation loads each set once without missing-attempt errors', async ({ page, request, baseURL }) => {
@@ -311,6 +328,10 @@ test('an expired next trial waits for an explicit restart and preserves the old 
     expect(reopened.status()).toBe(200);
     expect((await reopened.json()).data.attempt).toMatchObject({ id: old.attempt.id, status: 'expired' });
     await expect(page.getByRole('heading', { name: 'หมดเวลาสอบทดลองแล้ว' })).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`trialAttempt=${old.attempt.id}`));
+    await page.reload();
+    await expect(page.getByRole('heading', { name: 'หมดเวลาสอบทดลองแล้ว' })).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`trialAttempt=${old.attempt.id}`));
     const restarting = page.waitForResponse((res) => res.url().endsWith('/api/webb/exam/trial/attempts') && res.request().postDataJSON()?.restartFrom === old.attempt.id);
     await page.getByRole('button', { name: 'เริ่มทดลองสอบใหม่' }).click();
     const started = await restarting;

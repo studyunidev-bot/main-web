@@ -255,25 +255,22 @@ test('persists answers, reconnects, submits once, enforces ownership and expiry'
       expect(uiSavedBody.data.answers[question.id]).toBeTruthy();
     }
 
-    const reopened = page.waitForResponse((response) => response.url().endsWith('/api/webb/exam/trial/attempts') && response.request().method() === 'POST');
+    await expect(page).toHaveURL(new RegExp('trialAttempt=' + uiAttempt.id));
+    const reopened = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === '/api/webb/exam/trial/attempts/' + uiAttempt.id && response.request().method() === 'GET');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await expect(page.getByText('กระดาษคำตอบ')).toBeVisible();
     const reopenedResponse = await reopened;
-    expect(reopenedResponse.status()).toBe(201);
+    expect(reopenedResponse.status()).toBe(200);
     const uiReloadedBody = (await reopenedResponse.json()).data;
-    expect(uiReloadedBody.attempt.id).not.toBe(uiAttempt.id);
-    expect(uiReloadedBody.answers).toEqual({});
-    const oldAttempt = await db.query('select "status", "answersJson" from "webb_trial_attempts" where id = $1', [uiAttempt.id]);
-    expect(oldAttempt.rows).toEqual([{ status: 'superseded', answersJson: uiSavedBody.data.answers }]);
-    const staleWrite = await request.patch(`${baseURL}/api/webb/exam/trial/attempts/${uiAttempt.id}`, {
-      headers: { origin: baseURL }, data: { expectedUpdatedAt: uiSavedBody.data.attempt.updatedAt, answers: {} },
-    });
-    expect(staleWrite.status()).toBe(409);
+    expect(uiReloadedBody.attempt.id).toBe(uiAttempt.id);
+    expect(uiReloadedBody.attempt.deadlineAt).toBe(uiAttempt.deadlineAt);
+    expect(uiReloadedBody.answers).toEqual(uiSavedBody.data.answers);
     await page.getByRole('button', { name: 'ส่งคำตอบ' }).click();
     await page.getByRole('button', { name: 'ยืนยันส่งคำตอบ' }).click();
     await expect(page).toHaveURL(`${baseURL}/webb/student?view=exam`);
     const submittedFromUi = await db.query('select "status", "answersJson" from "webb_trial_attempts" where id = $1', [uiReloadedBody.attempt.id]);
-    expect(submittedFromUi.rows).toEqual([{ status: 'submitted', answersJson: {} }]);
+    expect(submittedFromUi.rows).toEqual([{ status: 'submitted', answersJson: uiSavedBody.data.answers }]);
 
     const unauthenticated = await playwright.request.newContext({ baseURL });
     const otherGuest = await playwright.request.newContext({ baseURL });

@@ -910,23 +910,25 @@ function WebBExamMock({
       return;
     }
     const runtime = liveTrial.runtime;
-    if (!runtime) return;
+    const currentTrialAttemptId = runtime?.attempt.id ?? liveTrial.terminal?.id;
+    if (!currentTrialAttemptId) return;
     if (liveTrial.runtimeTrialKey !== activeTrialKey) return;
-    if (hasTrialCatalogSections && !runtime.exam.parts.some((part) =>
+    if (runtime && hasTrialCatalogSections && !runtime.exam.parts.some((part) =>
       trialCatalogSections.some((section) => section.trialKey === activeTrialKey && section.partId === part.partId),
     )) {
       return;
     }
-    setLiveRuntime(runtime);
     const url = new URL(window.location.href);
-    if (url.searchParams.get("trialAttempt") !== runtime.attempt.id ||
+    if (url.searchParams.get("trialAttempt") !== currentTrialAttemptId ||
       url.searchParams.get("product") !== activeTrial.productId || url.searchParams.get("set") !== activeTrial.set) {
-      url.searchParams.set("trialAttempt", runtime.attempt.id);
+      url.searchParams.set("trialAttempt", currentTrialAttemptId);
       url.searchParams.set("product", activeTrial.productId);
       url.searchParams.set("set", activeTrial.set);
       if (activeTrialOffering) url.searchParams.set("title", activeTrialOffering.title);
-      window.history.replaceState(null, "", url);
     }
+    liveTrial.rememberTrialLocation(currentTrialAttemptId, url);
+    if (!runtime) return;
+    setLiveRuntime(runtime);
     setDeadlineAt(liveTrial.clientDeadlineAt);
     setRemaining(liveTrial.remaining);
     const nextAnswers = trialAnswersForSections(runtime, trialCatalogSections, activeTrialKey, liveTrial.answers);
@@ -934,7 +936,7 @@ function WebBExamMock({
     applyAnswers(Object.assign({}, ...Object.values(trialAnswersBySetRef.current)));
     setAnswersLoaded(true);
     setAttemptStatus("ready");
-  }, [examType, previewMode, hasTrialCatalogSections, trialCatalogSections, activeTrial, activeTrialKey, activeTrialOffering, trialCatalogStatus, liveTrial.loading, liveTrial.error, liveTrial.runtime, liveTrial.runtimeTrialKey, liveTrial.answers, liveTrial.clientDeadlineAt]);
+  }, [examType, previewMode, hasTrialCatalogSections, trialCatalogSections, activeTrial, activeTrialKey, activeTrialOffering, trialCatalogStatus, liveTrial.loading, liveTrial.error, liveTrial.runtime, liveTrial.runtimeTrialKey, liveTrial.terminal, liveTrial.answers, liveTrial.clientDeadlineAt, liveTrial.rememberTrialLocation]);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [previewSummary, setPreviewSummary] = useState<{
     score: number | null;

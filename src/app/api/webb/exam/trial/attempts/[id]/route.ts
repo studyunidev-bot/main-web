@@ -14,14 +14,26 @@ type Context = { params: Promise<{ id: string }> };
 const linkedValue = z.union([z.string().max(20_000), z.array(z.string().max(2_000)).max(100)]);
 const answerValue = z.union([z.string().max(20_000), z.number().finite(), z.array(z.string().max(2_000)).max(100), z.record(z.string().max(128), linkedValue)]);
 const saveSchema = z.object({ expectedUpdatedAt: z.string().datetime(), answers: z.record(z.string().min(1).max(200), answerValue) }).strict();
+const offeringSchema = z.object({ product: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/), set: z.string().min(1).max(120) });
 
 export async function GET(request: Request, context: Context) {
   const identity = await getWebbStudentIdentity(request);
   const owner = resolveTrialAttemptOwner(request, identity?.student.id).owner;
   if (!owner) return Response.json({ ok: false, error: "Trial session required" }, { status: 401 });
   const { id } = await context.params;
+  const query = new URL(request.url).searchParams;
+  const offering = query.has("product") || query.has("set")
+    ? offeringSchema.safeParse({ product: query.get("product"), set: query.get("set") })
+    : undefined;
+  if (offering && !offering.success) {
+    return Response.json({ ok: false, error: "ข้อมูลข้อสอบทดลองไม่ถูกต้อง" }, { status: 400 });
+  }
   try {
-    const where = { OR: [{ id }, { attemptRef: id }], ...owner };
+    const where = {
+      OR: [{ id }, { attemptRef: id }],
+      ...owner,
+      ...(offering?.success ? { productCode: offering.data.product, setName: offering.data.set } : {}),
+    };
     const readAttempt = () => webbPrisma.webbTrialAttempt.findFirst({ where, include: trialAttemptInclude });
     let attempt = await readAttempt();
     const now = new Date();

@@ -92,11 +92,9 @@ export function createLiveExamApi(fetcher: Fetcher = fetch) {
       return request<unknown>(`/api/webb/exam/attempts/${encodeURIComponent(attemptId)}/heartbeat`, { method: "POST" });
     },
     startTrial,
-    loadTrial(attemptId: string) {
-      return request<unknown>(`/api/webb/exam/trial/attempts/${encodeURIComponent(attemptId)}`);
-    },
-    loadCurrentTrial(product: string, set: string) {
-      return request<unknown>(`/api/webb/exam/trial?product=${encodeURIComponent(product)}&set=${encodeURIComponent(set)}`);
+    loadTrial(attemptId: string, offering?: { product: string; set: string }) {
+      const query = offering ? `?${new URLSearchParams(offering)}` : "";
+      return request<unknown>(`/api/webb/exam/trial/attempts/${encodeURIComponent(attemptId)}${query}`);
     },
     saveTrial(attemptId: string, payload: { expectedUpdatedAt: string; answers: Record<string, unknown> }) {
       return saveAnswers(`/api/webb/exam/trial/attempts/${encodeURIComponent(attemptId)}`, payload);

@@ -3,13 +3,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { safeRandomUUID } from "@/lib/safe-uuid";
-import { liveExamApi, LiveExamApiError } from "./live-exam-api";
+import { liveExamApi } from "./live-exam-api";
 import { parseLiveExamRuntime, type LiveExamRuntime, type LiveQuestion } from "./live-exam-runtime-contract";
 import { trialOfferingKey } from "./trial-catalog-plan";
 
 type SaveState = "saved" | "pending" | "saving" | "error" | "conflict";
 export type LiveAnswerValue = LiveExamRuntime["answers"][string];
 type RuntimeInput = { enabled?: boolean; attemptId?: string; trialProductId?: string; trialSet?: string; resumeTrialAttemptId?: string };
+type TrialRoomHistory = { attemptId: string; entryId: string; restartedEntries: Map<string, string> };
 
 export type LiveExamRuntimeController = {
   runtime: LiveExamRuntime | null;
@@ -22,6 +23,7 @@ export type LiveExamRuntimeController = {
   clientDeadlineAt: number | null;
   terminal: { id: string; status: "submitted" | "expired" | "superseded" } | null;
   entryIdForSet(productId: string, set: string): string;
+  rememberTrialLocation(attemptId: string, url: URL): void;
   submitted: boolean;
   reload(): Promise<void>;
   updateAnswer(questionId: string, answer: LiveAnswerValue | undefined): void;
@@ -44,12 +46,27 @@ export function useLiveExamRuntime({ enabled = true, attemptId, trialProductId, 
   const [remaining, setRemaining] = useState(0);
   const [clientDeadlineAt, setClientDeadlineAt] = useState<number | null>(null);
   const [terminal, setTerminal] = useState<LiveExamRuntimeController["terminal"]>(null);
-  const [roomEntryId] = useState(safeRandomUUID);
-  const restartedEntryIds = useRef(new Map<string, string>());
+  const initialResumeId = useRef(resumeTrialAttemptId);
+  const room = useRef<Pick<TrialRoomHistory, "entryId" | "restartedEntries"> | null>(null);
+  const attemptIdsBySet = useRef(new Map<string, string>());
   const pendingRestart = useRef<{ attemptId: string; entryId: string } | null>(null);
-  const entryIdForSet = useCallback((productId: string, set: string) =>
-    restartedEntryIds.current.get(trialOfferingKey(productId, set)) ?? roomEntryId, [roomEntryId]);
-  const trialAttemptRef = useRef<string | null>(null);
+  const trialRoom = useCallback(() => {
+    if (room.current) return room.current;
+    const previous: TrialRoomHistory | undefined = window.history.state?.webbTrialRoom;
+    room.current = initialResumeId.current && previous?.attemptId === initialResumeId.current
+      ? { entryId: previous.entryId, restartedEntries: previous.restartedEntries }
+      : { entryId: safeRandomUUID(), restartedEntries: new Map() };
+    return room.current;
+  }, []);
+  const entryIdForSet = useCallback((productId: string, set: string) => {
+    const { entryId, restartedEntries } = trialRoom();
+    return restartedEntries.get(trialOfferingKey(productId, set)) ?? entryId;
+  }, [trialRoom]);
+  const rememberTrialLocation = useCallback((attemptId: string, url: URL) => {
+    if (window.history.state?.webbTrialRoom?.attemptId === attemptId && url.href === window.location.href) return;
+    // Keep the identifiers in this history entry across reloads. Saved answers are loaded from the server.
+    window.history.replaceState({ webbTrialRoom: { ...trialRoom(), attemptId } }, "", url);
+  }, [trialRoom]);
   const clientDeadlineRef = useRef(0);
   const answersRef = useRef<LiveExamRuntime["answers"]>({});
   const runtimeRef = useRef<LiveExamRuntime | null>(null);
@@ -64,11 +81,14 @@ export function useLiveExamRuntime({ enabled = true, attemptId, trialProductId, 
     const data = payload as Record<string, unknown>;
     const attempt = data?.attempt as Record<string, unknown> | undefined;
     const status = attempt?.status;
+    if (trialProductId && typeof attempt?.id === "string") {
+      attemptIdsBySet.current.set(trialOfferingKey(trialProductId, trialSet), attempt.id);
+    }
     if (trialProductId && typeof attempt?.id === "string" &&
       (status === "submitted" || status === "expired" || status === "superseded")) {
-      trialAttemptRef.current = attempt.id;
       runtimeRef.current = null;
       setRuntime(null);
+      setRuntimeTrialKey(trialOfferingKey(trialProductId, trialSet));
       setRemaining(0);
       setTerminal({ id: attempt.id, status });
       return;
@@ -78,7 +98,6 @@ export function useLiveExamRuntime({ enabled = true, attemptId, trialProductId, 
       return;
     }
     const parsed = parseLiveExamRuntime(payload, { allowEmptyQuestions: Boolean(trialProductId) });
-    trialAttemptRef.current = parsed.attempt.id;
     runtimeRef.current = parsed;
     setRuntime(parsed);
     setRuntimeTrialKey(trialProductId ? trialOfferingKey(trialProductId, trialSet) : null);
@@ -106,7 +125,6 @@ export function useLiveExamRuntime({ enabled = true, attemptId, trialProductId, 
         const sameSet = runtimeKeyRef.current === runtimeKey;
         if (!sameSet) {
           runtimeRef.current = null;
-          trialAttemptRef.current = null;
           setRuntime(null);
           setTerminal(null);
           answersRef.current = {};
@@ -115,17 +133,10 @@ export function useLiveExamRuntime({ enabled = true, attemptId, trialProductId, 
           setRemaining(0);
           setSaveState("saved");
         }
-        const trialAttemptId = sameSet ? trialAttemptRef.current : null;
+        const trialAttemptId = attemptIdsBySet.current.get(runtimeKey) ?? resumeTrialAttemptId;
         const data = trialAttemptId
-          ? await liveExamApi.loadTrial(trialAttemptId)
-          : await liveExamApi.startTrial(trialProductId, trialSet, undefined, entryIdForSet(trialProductId, trialSet)).catch(async (error: unknown) => {
-            // A set removed from the public catalog cannot start a new round.
-            // Reload the same owned active round if this URL already opened it.
-            if (!resumeTrialAttemptId || !(error instanceof LiveExamApiError) || error.status !== 404) throw error;
-            const current = await liveExamApi.loadCurrentTrial(trialProductId, trialSet);
-            if (parseLiveExamRuntime(current, { allowEmptyQuestions: true }).attempt.id !== resumeTrialAttemptId) throw error;
-            return current;
-          });
+          ? await liveExamApi.loadTrial(trialAttemptId, { product: trialProductId, set: trialSet })
+          : await liveExamApi.startTrial(trialProductId, trialSet, undefined, entryIdForSet(trialProductId, trialSet));
         if (revision !== reloadRevisionRef.current) return;
         applyPayload(data);
         runtimeKeyRef.current = runtimeKey;
@@ -160,7 +171,7 @@ export function useLiveExamRuntime({ enabled = true, attemptId, trialProductId, 
       const { entryId } = pendingRestart.current;
       const data = await liveExamApi.startTrial(trialProductId, trialSet, terminal.id, entryId);
       if (revision === reloadRevisionRef.current) {
-        restartedEntryIds.current.set(trialOfferingKey(trialProductId, trialSet), entryId);
+        trialRoom().restartedEntries.set(trialOfferingKey(trialProductId, trialSet), entryId);
         applyPayload(data);
       }
     } catch (cause) {
@@ -168,7 +179,7 @@ export function useLiveExamRuntime({ enabled = true, attemptId, trialProductId, 
     } finally {
       if (revision === reloadRevisionRef.current) setLoading(false);
     }
-  }, [trialProductId, trialSet, terminal, loading, applyPayload]);
+  }, [trialProductId, trialSet, terminal, loading, applyPayload, trialRoom]);
 
   const saveAnswers = useCallback(async (): Promise<boolean> => {
     if (!dirtyRef.current) return true;
@@ -304,7 +315,7 @@ export function useLiveExamRuntime({ enabled = true, attemptId, trialProductId, 
     }
   }, [submitting, saveAnswers, trialProductId, router]);
 
-  return { runtime, runtimeTrialKey, answers, loading, error, saveState, remaining, clientDeadlineAt, terminal, entryIdForSet, submitted: completed, reload, updateAnswer, saveAnswers, submit, expire, restart };
+  return { runtime, runtimeTrialKey, answers, loading, error, saveState, remaining, clientDeadlineAt, terminal, entryIdForSet, rememberTrialLocation, submitted: completed, reload, updateAnswer, saveAnswers, submit, expire, restart };
 }
 
 function choicesFor(question: LiveQuestion) {

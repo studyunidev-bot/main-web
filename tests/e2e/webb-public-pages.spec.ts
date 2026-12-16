@@ -173,6 +173,16 @@ test("home hero keeps both actions visible before login, after login and after l
   await checkActions("/webb/login", "/webb/register");
 });
 
+test("home registration steps identify payment as a demo", async ({ page }) => {
+  await page.goto("/webb");
+  const steps = page.locator("#steps");
+  for (const width of [1440, 402]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(steps.getByRole("heading", { name: "ชำระเงินจำลอง (Demo)", exact: true })).toBeVisible();
+    await expect(steps.getByText("ทดลองชำระเงินโดยไม่มีการตัดเงินจริง", { exact: true })).toBeVisible();
+  }
+});
+
 test("home conditions stay visible when the card heading is clicked", async ({ page }) => {
   await page.goto("/webb");
   const cards = page.locator(".wb-condition-card");

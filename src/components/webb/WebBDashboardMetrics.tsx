@@ -1,5 +1,6 @@
 "use client";
 
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   LuCheck,
@@ -80,10 +81,13 @@ export default function WebBDashboardMetrics({
     comparison: { metrics: AdminDashboardMetrics; buckets: { day: string; gmv: number; units: number; sku: number; orders: number }[] } | null;
   } | null>(null);
   const liveApi = isWebbLiveMode();
+  if (useInputsChanged(liveApi, from, to, compareFrom, compareTo) && (liveApi)) {
+    setDashboardReport(null);
+  }
   useEffect(() => {
     if (!liveApi) return;
     let active = true;
-    setDashboardReport(null);
+
     const query = {
       from,
       to,
@@ -148,11 +152,14 @@ export default function WebBDashboardMetrics({
     () => current.filter((row) => !product || family(row.product) === product),
     [current, product],
   );
+  if (useInputsChanged(from, liveApi, liveOrderPage, liveOrderPageSize, liveOrderQuery, product, tableMode, to) && (liveApi && tableMode === "orders")) {
+    setLiveOrderLoading(true);
+    setLiveOrderError("");
+  }
   useEffect(() => {
     if (!liveApi || tableMode !== "orders") return;
     let active = true;
-    setLiveOrderLoading(true);
-    setLiveOrderError("");
+
     const timer = window.setTimeout(() => {
       void fetchAdminOrdersApi({
         from: from || undefined,
@@ -176,12 +183,15 @@ export default function WebBDashboardMetrics({
     }, 200);
     return () => { active = false; window.clearTimeout(timer); };
   }, [from, liveApi, liveOrderPage, liveOrderPageSize, liveOrderQuery, product, tableMode, to]);
-  useEffect(() => { setLiveOrderPage(0); }, [from, liveOrderQuery, product, to]);
+  if (useInputsChanged(from, liveOrderQuery, product, to)) setLiveOrderPage(0);
+  if (useInputsChanged(liveApi, liveApplicantPage, liveApplicantPageSize, liveApplicantQuery, tableMode) && (liveApi && tableMode === "applicants")) {
+    setLiveApplicantLoading(true);
+    setLiveApplicantError("");
+  }
   useEffect(() => {
     if (!liveApi || tableMode !== "applicants") return;
     let active = true;
-    setLiveApplicantLoading(true);
-    setLiveApplicantError("");
+
     const timer = window.setTimeout(() => {
       void fetchAdminStudentsApi({
         scope: "dashboard",

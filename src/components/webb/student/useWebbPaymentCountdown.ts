@@ -1,20 +1,17 @@
-import { useEffect, useState } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 export function useWebbPaymentCountdown(deadline: number | null) {
-  const [now, setNow] = useState(Date.now);
-
-  useEffect(() => {
-    if (deadline === null) return;
-    setNow(Date.now());
+  const remaining = useCallback(() => deadline === null ? null :
+    Math.max(0, Math.ceil((deadline - Date.now()) / 1000)), [deadline]);
+  const subscribe = useCallback((notify: () => void) => {
+    if (!deadline || deadline <= Date.now()) return () => {};
     const timer = window.setInterval(() => {
-      const current = Date.now();
-      setNow(current);
-      if (current >= deadline) window.clearInterval(timer);
-    }, 1_000);
+      notify();
+      if (Date.now() >= deadline) window.clearInterval(timer);
+    }, 1000);
     return () => window.clearInterval(timer);
   }, [deadline]);
-
-  return deadline === null ? null : Math.max(0, Math.ceil((deadline - now) / 1_000));
+  return useSyncExternalStore(subscribe, remaining, () => null);
 }
 
 export function formatWebbPaymentCountdown(seconds: number) {

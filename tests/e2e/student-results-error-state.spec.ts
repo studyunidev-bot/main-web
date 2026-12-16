@@ -156,13 +156,14 @@ test("Student screen and print report show weighted categories and raw question 
   const chartSheet = print.locator(".wb-report-detail-sheet").filter({ has: page.locator(".wb-subresults-radar-section") });
   await page.emulateMedia({ media: "print" });
   await expect(questionsSheet).toBeVisible();
+  await expect(chartSheet.locator(".wb-axis-val")).toHaveText(["33.33%", "25.00%"]);
   await expect(chartSheet).toBeVisible();
   await expect(chartSheet.locator(".wb-subresults-table")).toHaveCount(0);
   await expect(print.locator(".wb-total-score h2")).toContainText("15.0 / 50");
   await expect(print.locator(".wb-subresults-card-score").first()).toHaveText("10.0/30.0");
   await expect(print.locator(".wb-subresults-ranking-item-score").first()).toContainText("10.0 /30");
   await expect(print.locator("th").filter({ hasText: "คะแนนดิบ" })).toHaveCount(2);
-  await expect(questionsSheet.locator(".wb-subresults-meta-desktop")).toHaveText("· ถูก 0 · ผิด 2 / 2 ข้อ");
+  await expect(questionsSheet.locator(".wb-subresults-meta-desktop")).toHaveText("· ถูก 0 · ผิด 0 · ถูกบางส่วน 2 · ยังไม่ตอบ 0 / 2 ข้อ");
   await expect(print.locator(".wb-col-ans")).toHaveText(["left: 1,2 · right: 3", "0"]);
   await expect(print.locator(".wb-score-val").first()).toHaveText("1.00 / 3.00");
   await expect(print.locator(".wb-col-result").first()).toHaveText("ถูกบางส่วน");
@@ -174,7 +175,7 @@ test("Student screen and print report show weighted categories and raw question 
   await expect(page.locator(".wb-col-ans")).toHaveText(["left: 1,2 · right: 3", "0"]);
   await expect(page.getByRole("columnheader", { name: "คะแนนดิบ", exact: true }).first()).toBeVisible();
   await expect(page.locator(".wb-score-val").first()).toHaveText("1.00 / 3.00");
-  await expect(page.locator(".wb-subresults-page").getByRole("img", { name: "ถูกบางส่วน" }).first().locator("svg")).toBeVisible();
+  await expect(page.locator(".wb-subresults-page").getByRole("img", { name: "ถูกบางส่วน" }).first()).toBeVisible();
 
   await page.goto("/webb/results/weighted-part?result=weighted-result");
   await expect(page.locator(".webb-detail-score-number")).toHaveText("15/50");
@@ -183,7 +184,7 @@ test("Student screen and print report show weighted categories and raw question 
   await expect(page.getByRole("cell", { name: "left: 1,2 · right: 3", exact: true })).toBeVisible();
 });
 
-test("TGAT3 counts partial credit as correct and blank answers as wrong on screen and in the PDF", async ({ page }) => {
+test("TGAT3 separates full, partial, incorrect and unanswered responses on screen and in the PDF", async ({ page }) => {
   const printBadgeTextFits = (label: Locator) => label.evaluate((element) => {
     const bounds = element.getBoundingClientRect();
     const words = [...element.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE);
@@ -227,9 +228,9 @@ test("TGAT3 counts partial credit as correct and blank answers as wrong on scree
   await expect(page.getByRole("button", { name: "ดาวน์โหลดรายงานผลสอบ PDF" })).toBeVisible({ timeout: 10_000 });
   const print = page.locator("#wb-print-container .wb-report-detail-sheet").filter({ has: page.locator(".wb-subresults-table") });
   await page.emulateMedia({ media: "print" });
-  await expect(print.locator(".wb-subresults-meta-desktop")).toHaveText("· ถูก 5 · ผิด 55 / 60 ข้อ");
+  await expect(print.locator(".wb-subresults-meta-desktop")).toHaveText("· ถูก 2 · ผิด 7 · ถูกบางส่วน 3 · ยังไม่ตอบ 48 / 60 ข้อ");
   await expect(print.locator(".wb-subresults-score-num")).toHaveText("6.3/100");
-  await expect(print.locator(".wb-subresults-skill-badges").first()).toHaveText("ถูก 4·ผิด 11");
+  await expect(print.locator(".wb-subresults-skill-badges").first()).toHaveText("ถูก 1·ผิด 7ถูกบางส่วน 3ยังไม่ตอบ 4");
   const printBadges = print.locator(".wb-col-result > span");
   await expect(printBadges).toHaveCount(3);
   await expect(printBadges.first()).toHaveCSS("background-color", "rgb(234, 179, 8)");
@@ -247,16 +248,16 @@ test("TGAT3 counts partial credit as correct and blank answers as wrong on scree
     const content = await (await pdf.getPage(2)).getTextContent();
     const text = content.items.map((item) => "str" in item ? item.str : "").join(" ");
     const summary = text.match(/6\.3\s*\/\s*100([^/]+)\/\s*60/u)?.[1];
-    expect(summary?.match(/\d+/g)).toEqual(["5", "55"]);
+    expect(summary?.match(/\d+/g)).toEqual(["2", "7", "3", "48"]);
   } finally {
     await pdfTask.destroy();
   }
 
   await page.emulateMedia({ media: "screen" });
   await page.goto("/webb/student?view=subresults&part=tgat3-part&result=tgat3-partial-result");
-  await expect(page.locator(".wb-subresults-meta-desktop")).toHaveText("· ถูก 5 · ผิด 55 / 60 ข้อ");
+  await expect(page.locator(".wb-subresults-meta-desktop")).toHaveText("· ถูก 2 · ผิด 7 · ถูกบางส่วน 3 · ยังไม่ตอบ 48 / 60 ข้อ");
   await expect(page.locator(".wb-subresults-score-num")).toHaveText("6.3/100");
-  await expect(page.locator(".wb-subresults-skill-badges").first()).toHaveText("ถูก 4·ผิด 11");
+  await expect(page.locator(".wb-subresults-skill-badges").first()).toHaveText("ถูก 1·ผิด 7ถูกบางส่วน 3ยังไม่ตอบ 4");
   for (const [number, points] of [[142, "0.50"], [145, "0.75"], [150, "0.50"]] as const) {
     const row = page.getByRole("row").filter({ has: page.getByRole("cell", { name: String(number), exact: true }) });
     await expect(row.locator(".wb-col-result")).toHaveText("ถูกบางส่วน");
@@ -265,7 +266,7 @@ test("TGAT3 counts partial credit as correct and blank answers as wrong on scree
   await page.setViewportSize({ width: 390, height: 844 });
   const mobileSummary = page.locator(".wb-subresults-meta-mobile");
   await expect(mobileSummary).toBeVisible();
-  await expect(mobileSummary).toHaveText("· ถูก 5 · ผิด 55 / 60 ข้อ");
+  await expect(mobileSummary).toHaveText("· ถูก 2 · ผิด 7 · ถูกบางส่วน 3 · ยังไม่ตอบ 48 / 60 ข้อ");
   const mobilePartialText = page.locator(".wb-col-result .wb-result-partial-text").first();
   await expect(mobilePartialText).toBeVisible();
   await expect(mobilePartialText).toHaveText("ถูกบางส่วน");
@@ -283,12 +284,12 @@ test("TGAT3 counts partial credit as correct and blank answers as wrong on scree
   })).toBe(true);
 
   await page.goto("/webb/results/tgat3-part?result=tgat3-partial-result");
-  await expect(page.getByText("ตอบถูก 5 จาก 60 ข้อ", { exact: true })).toBeVisible();
-  await expect(page.locator(".webb-skill-list > div").filter({ hasText: "ตอบผิด" })).toHaveText("ตอบผิด55");
+  await expect(page.getByText("ตอบถูก 2 จาก 60 ข้อ", { exact: true })).toBeVisible();
+  await expect(page.locator(".webb-skill-list > div").filter({ hasText: "ตอบผิด" })).toHaveText("ตอบผิด7");
   await expect(page.locator(".webb-detail-table").getByRole("img", { name: "ถูกบางส่วน" })).toHaveCount(3);
 });
 
-test("legacy result details render structured answers and count empty selections as wrong", async ({ page }) => {
+test("legacy result details render structured answers and separate empty selections and partial credit", async ({ page }) => {
   await page.route("**/api/webb/auth/student/session", (route) => route.fulfill({ json: { student: { displayName: "ผู้สอบ" } } }));
   await page.route("**/api/webb/student/results**", (route) => route.fulfill({ json: { ok: true, data: [{
     id: "legacy-result", totalScore: 50, maxScore: 100, parts: [{
@@ -300,15 +301,14 @@ test("legacy result details render structured answers and count empty selections
     }],
   }] } }));
   await page.goto("/webb/student?view=subresults&part=legacy-part&result=legacy-result");
-  await expect(page.locator(".wb-subresults-meta-desktop")).toHaveText("· ถูก 1 · ผิด 2 / 3 ข้อ", { timeout: 10_000 });
-  await expect(page.locator(".wb-subresults-skill-badges")).toHaveText("ถูก 1·ผิด 2");
+  await expect(page.locator(".wb-subresults-meta-desktop")).toHaveText("· ถูก 1 · ผิด 0 · ถูกบางส่วน 1 · ยังไม่ตอบ 1 / 3 ข้อ", { timeout: 10_000 });
+  await expect(page.locator(".wb-subresults-skill-badges")).toHaveText("ถูก 1·ผิด 0ถูกบางส่วน 1ยังไม่ตอบ 1");
   await expect(page.locator(".wb-col-ans")).toHaveText(["A,B", "—", "C"]);
   const resultCells = page.locator(".wb-subresults-table .wb-col-result");
   const partial = resultCells.nth(2).getByRole("img", { name: "ถูกบางส่วน" });
   await expect(partial).toBeVisible();
-  const checkPath = await resultCells.nth(0).locator("svg path").getAttribute("d");
-  await expect(partial.locator("svg path")).toHaveAttribute("d", checkPath!);
-  await expect(resultCells.nth(1).locator("svg path")).toHaveAttribute("d", "M4 4L12 12M12 4L4 12");
+  await expect(partial).toHaveText("ถูกบางส่วน");
+  await expect(resultCells.nth(1)).toHaveText("ยังไม่ตอบ");
   await expect(page.locator(".wb-col-score.is-amber-score")).toHaveText("0.50 / 1.00");
   await expect(page.getByRole("columnheader", { name: "คะแนน", exact: true })).toBeVisible();
 
@@ -316,8 +316,8 @@ test("legacy result details render structured answers and count empty selections
   await expect(page.getByRole("button", { name: "ดาวน์โหลดรายงานผลสอบ PDF" })).toBeVisible({ timeout: 10_000 });
   await page.emulateMedia({ media: "print" });
   const print = page.locator("#wb-print-container .wb-report-detail-sheet").filter({ has: page.locator(".wb-subresults-table") });
-  await expect(print.locator(".wb-subresults-meta-desktop")).toHaveText("· ถูก 1 · ผิด 2 / 3 ข้อ");
-  await expect(print.locator(".wb-subresults-skill-badges")).toHaveText("ถูก 1·ผิด 2");
+  await expect(print.locator(".wb-subresults-meta-desktop")).toHaveText("· ถูก 1 · ผิด 0 · ถูกบางส่วน 1 · ยังไม่ตอบ 1 / 3 ข้อ");
+  await expect(print.locator(".wb-subresults-skill-badges")).toHaveText("ถูก 1·ผิด 0ถูกบางส่วน 1ยังไม่ตอบ 1");
 });
 
 test("part details and print headers match the overview card color", async ({ page }) => {

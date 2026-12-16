@@ -5,8 +5,9 @@ import { requirePurchasedPartIds } from "@/server/webb/exam-part-availability";
 import { webbPrisma } from "@/server/webb/prisma";
 import { buildWebbAttemptDeadline, getWebbAttemptDeadlineState } from "@/server/webb/exam-attempt-deadline";
 import { validateAdminExamPartSettings } from "@/components/webb/admin/admin-exam-part-settings-contract";
+import { combinesByMean } from "@/components/webb/admin/exam-scoring-profiles";
 import { gradeAuthoredPdfAnswer } from "@/components/webb/admin/authored-pdf-answer";
-import { applyWebbCategoryScoring, splitWebbLinkedQuestionScores } from "@/server/webb/category-scoring";
+import { applyWebbCategoryScoring, meanWebbPartPercentage, splitWebbLinkedQuestionScores } from "@/server/webb/category-scoring";
 import { isAttemptVersionReplaced } from "@/server/webb/exam-version-rollover";
 import { validatePartAwareAnswerKeys, validatePdfVersionArtifactCoverage, validatePdfVersionPart } from "@/server/webb/version-part-settings";
 
@@ -392,14 +393,14 @@ export async function gradeWebbPinnedAnswers(
       const categoryResults = [...categoryTotals.entries()].map(([categoryId, total]) => ({
         categoryId,
         title: categoriesForPart.find((category) => category.id === categoryId)?.name || categoryId,
-        score: total.possible > 0 ? Math.round(total.earned / total.possible * 1000) / 10 : 0,
+        score: total.possible > 0 ? total.earned / total.possible * 100 : 0,
         maxScore: 100,
         questionCount: total.questionCount,
       }));
 
       const finalPartScore =
         possiblePoints > 0
-          ? Math.min(100, Math.round(((earnedPoints / possiblePoints) * 100) * 100) / 100)
+          ? Math.min(100, earnedPoints / possiblePoints * 100)
           : 0;
 
       const linkedPairs = authoredAnswers?.flatMap((answer, index) => answer.scoring?.mode === "linked"
@@ -445,19 +446,13 @@ export async function gradeWebbPinnedAnswers(
         }));
       const combinedParts = [...structuredParts, ...partResults]
         .sort((left, right) => (versionPartById.get(left.partId)?.position ?? 0) - (versionPartById.get(right.partId)?.position ?? 0));
-      const averageScore = combinedParts.length
-        ? combinedParts.reduce((sum, part) => sum + (part.maxScore > 0 ? part.score / part.maxScore * 100 : 0), 0) / combinedParts.length
-        : 0;
       score = {
-        totalScore: Math.round(averageScore * 100) / 100,
+        totalScore: meanWebbPartPercentage(combinedParts),
         maxScore: 100,
         parts: combinedParts,
       };
     } else {
-      const avgScore = partResults.length > 0
-        ? Math.round((partResults.reduce((sum, p) => sum + p.score, 0) / partResults.length) * 100) / 100
-        : 0;
-      score = { totalScore: avgScore, maxScore: 100, parts: partResults };
+      score = { totalScore: meanWebbPartPercentage(partResults), maxScore: 100, parts: partResults };
     }
   } else {
     score = scoreWebbVersionedAnswers({
@@ -493,10 +488,13 @@ export async function gradeWebbPinnedAnswers(
       const settings = weightedSettings.get(part.partId);
       return settings ? applyWebbCategoryScoring({ ...part, questions: part.questions ?? [] }, settings) : part;
     });
-    const normalizedSum = parts.reduce((sum, part) => sum + (part.maxScore > 0 ? part.score / part.maxScore * 100 : 0), 0);
     const maxScore = parts.length === 1 ? parts[0].maxScore : score.maxScore;
-    const totalScore = parts.length === 1 ? parts[0].score : isPartKeyedSubmission ? normalizedSum / parts.length : normalizedSum;
+    const totalScore = parts.length === 1 ? parts[0].score : isPartKeyedSubmission ? meanWebbPartPercentage(parts) : parts.reduce((sum, part) => sum + part.score / part.maxScore * 100, 0);
     score = { parts, maxScore, totalScore: Math.min(maxScore, totalScore) };
+  }
+  if (!isPartKeyedSubmission && combinesByMean(score.parts.map((part) =>
+    validateAdminExamPartSettings(versionPartById.get(part.partId)?.metadataSnapshot)?.scoringProfile))) {
+    score = { ...score, totalScore: meanWebbPartPercentage(score.parts), maxScore: 100 };
   }
   return { score, scoringSnapshot, key, scoring };
 }

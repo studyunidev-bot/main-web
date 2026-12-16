@@ -1,21 +1,20 @@
 "use client";
 
-import { withMockBusinessLock } from "./mock-business-lock";
+import { meanWebbPartPercentage } from "../../server/webb/category-scoring";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { safeRandomUUID } from "@/lib/safe-uuid";
-import { saveExamAttempt, saveExamAnswers, migrateLegacyExamState, readExamStart, saveExamStart, clearExamState } from "./student/mock-exam-state";
 import { mockExamCommands } from "./student/mock-exam-commands";
 import type { ExamProduct } from "./data";
 import { WebBPreviewResultReport } from "./WebBStudentArea";
 import { calculatePreviewResult, calculatePreviewSectionScore, type ExamAnswer, type PreviewAnswerKeyEntry } from "./student/exam-scoring";
 import type { PreviewQuestionScore, PreviewResultPart } from "./student/result-types";
-import { getExamPlan, getExamQuestionDetails, getExamResponseDetails, type ExamPlan, type ExamResponseType } from "./exam-documents";
+import { getExamPlan, getExamQuestionDetails, type ExamPlan, type ExamResponseType } from "./exam-documents";
 import PurchasedExamDocuments, { type PdfSectionScrollRequest } from "./PurchasedExamDocuments";
 import { AnswerPaper } from "./student/AnswerPaper";
 import { getTrialDisplayTitle } from "./trial-display-title";
 import { fetchWebbStudentSession, fetchWebbTrialCatalogApi, isLiveWebbApi, sortWebbTrialOfferings, type WebbTrialOffering } from "./webb-client-api";
-import { currentPurchaseForExam, currentPurchaseForRef, examAnswersStorageKey, examResultStorageKey, isDemoContentPublished, readSavedExamAnswers, readSavedExamAttempt } from "./demo-store";
+import { currentPurchaseForExam, currentPurchaseForRef, examAnswersStorageKey, examResultStorageKey } from "./demo-store";
 import {
   MOCK_EXAM_PAGES,
   TOTAL_MOCK_QUESTIONS,
@@ -29,8 +28,15 @@ import { parseLiveExamRuntime, trialArtifactUrl, trialSectionArtifactUrl, type L
 import { loadTrialPdfBytes } from "./student/trial-pdf-cache";
 import { trialOfferingKey, trialRoomOfferings } from "./student/trial-catalog-plan";
 import type { LiveAnswerValue } from "./student/LiveExamRuntime";
-import { DEFAULT_EXAM_TIME_WARNING_MINUTES, shouldShowExamTimeWarning } from "@/server/webb/exam-duration-contract";
+import { DEFAULT_EXAM_TIME_WARNING_MINUTES } from "@/server/webb/exam-duration-contract";
 import type { AdminExamPartSettings } from "./admin/admin-exam-part-settings-contract";
+
+type PaidExamRuntime = Omit<LiveExamRuntime, "attempt" | "exam"> & {
+  attempt: Omit<LiveExamRuntime["attempt"], "status"> & { status: string };
+  exam: LiveExamRuntime["exam"] & { deadlineAt?: string };
+  resultId?: string;
+  serverNow?: string;
+};
 
 const liveExamApi = createLiveExamApi();
 
@@ -89,21 +95,21 @@ function formatTime(seconds: number) {
     .join(":");
 }
 
-function structuredChoiceIds(question: any): string[] {
+function structuredChoiceIds(question: LiveQuestion): string[] {
   const content = question?.content;
   if (content?.schemaVersion === 1 && Array.isArray(content.choices)) {
-    return content.choices.map((choice: any) => choice.id).filter((id: unknown): id is string => typeof id === "string");
+    return content.choices.map((choice) => choice.id).filter((id: unknown): id is string => typeof id === "string");
   }
   if (content?.schemaVersion === 2 && Array.isArray(content.blocks)) {
-    const choiceSet = content.blocks.find((block: any) => block?.type === "choice-set");
+    const choiceSet = content.blocks.find((block) => block?.type === "choice-set");
     return Array.isArray(choiceSet?.choices)
-      ? choiceSet.choices.map((choice: any) => choice.id).filter((id: unknown): id is string => typeof id === "string")
+      ? choiceSet.choices.map((choice: unknown) => choice && typeof choice === "object" && "id" in choice ? choice.id : undefined).filter((id: unknown): id is string => typeof id === "string")
       : [];
   }
   return [];
 }
 
-function toUiAnswer(question: any, value: unknown): ExamAnswer | undefined {
+function toUiAnswer(question: LiveQuestion, value: unknown): ExamAnswer | undefined {
   if (value === undefined || value === null || value === "") return undefined;
   const choiceIds = structuredChoiceIds(question);
   if (choiceIds.length) {
@@ -128,7 +134,7 @@ function toUiPartAnswer(value: unknown): ExamAnswer | undefined {
   return toIndex(value);
 }
 
-function toRuntimeAnswer(question: any, value: ExamAnswer): unknown {
+function toRuntimeAnswer(question: LiveQuestion, value: ExamAnswer): unknown {
   const choiceIds = structuredChoiceIds(question);
   if (!choiceIds.length) return value;
   const values = Array.isArray(value) ? value : [value];
@@ -273,6 +279,7 @@ function WebBExamMock({
     trialSet: activeTrial.set,
     resumeTrialAttemptId: activeTrialKey === initialTrialKey ? trialAttemptId : undefined,
   });
+  const { entryIdForSet, rememberTrialLocation } = liveTrial;
   const selectedPurchase = (purchaseRef ? currentPurchaseForRef(purchaseRef) : currentPurchaseForExam(product.id, examSet));
   const answerStorageKey = examAnswersStorageKey(product.id, examType, undefined, examSet, selectedPurchase?.id);
   const resultKey = examResultStorageKey(product.id, examType, undefined, examSet, selectedPurchase?.id);
@@ -306,19 +313,15 @@ function WebBExamMock({
       examPdfUrl: string;
     }>;
   } | null>(null);
-  const [livePlanStatus, setLivePlanStatus] = useState<"checking" | "ready" | "error">("checking");
+  const [livePlanStatus, setLivePlanStatus] = useState<"checking" | "ready" | "error">(previewMode || examType === "trial" ? "ready" : purchaseId ? "checking" : "error");
   const [trialCatalogOfferings, setTrialCatalogOfferings] = useState<WebbTrialOffering[]>([]);
   const [trialCatalogStatus, setTrialCatalogStatus] = useState<"checking" | "ready" | "error">(
     examType === "trial" && !previewMode ? "checking" : "ready",
   );
 
   useEffect(() => {
-    if (previewMode || examType !== "trial") {
-      setTrialCatalogStatus("ready");
-      return;
-    }
+    if (previewMode || examType !== "trial") return;
     let active = true;
-    setTrialCatalogStatus("checking");
     void fetchWebbTrialCatalogApi()
       .then((offerings) => {
         if (!active) return;
@@ -457,21 +460,9 @@ function WebBExamMock({
   const hasTrialCatalogSections = trialCatalogSections.length > 0;
 
   useEffect(() => {
-    if (previewMode) {
-      setLivePlanStatus("ready");
-      return;
-    }
-    if (examType === "trial") {
-      setLivePlanStatus("ready");
-      return;
-    }
+    if (previewMode || examType === "trial" || !purchaseId) return;
     let active = true;
-    if (!purchaseId) {
-      setLivePlanStatus("error");
-      return;
-    }
     const planUrl = `/api/webb/exam/plan?purchaseId=${encodeURIComponent(purchaseId)}`;
-    setLivePlanStatus("checking");
     fetch(planUrl)
       .then((res) => {
         if (!res.ok) throw new Error(`Exam plan request failed (${res.status})`);
@@ -489,7 +480,9 @@ function WebBExamMock({
     return () => { active = false; };
   }, [previewMode, examType, product.id, examSet, purchaseId]);
 
-  const [liveRuntime, setLiveRuntime] = useState<any>(null);
+  const [paidRuntime, setLiveRuntime] = useState<PaidExamRuntime | null>(null);
+  const isStudentTrial = examType === "trial" && !previewMode;
+  const liveRuntime = isStudentTrial ? liveTrial.runtime : paidRuntime;
   const examPlan = useMemo(() => {
     if (previewMode) {
       if (previewSections?.length) {
@@ -694,10 +687,18 @@ function WebBExamMock({
   const previewMutationRef = useRef(0);
   const previewSavedRef = useRef(0);
   const previewConflictRef = useRef(false);
-  const [answers, setAnswers] =
-    useState<Record<number, ExamAnswer>>(initialAnswers);
-  const answersRef = useRef<Record<number, ExamAnswer>>(initialAnswers);
-  const trialAnswersBySetRef = useRef<Record<string, Record<number, ExamAnswer>>>({});
+  const [localAnswers, setAnswers] =
+    useState<Record<number, ExamAnswer>>(previewRound?.answers ?? initialAnswers);
+  const answersRef = useRef<Record<number, ExamAnswer>>(previewRound?.answers ?? initialAnswers);
+  const [otherTrialAnswers, setOtherTrialAnswers] = useState<Record<string, Record<number, ExamAnswer>>>({});
+  const answers = useMemo(() => {
+    if (!isStudentTrial) return localAnswers;
+    const saved = { ...otherTrialAnswers };
+    if (liveTrial.runtime && liveTrial.runtimeTrialKey === activeTrialKey) {
+      saved[activeTrialKey] = trialAnswersForSections(liveTrial.runtime, trialCatalogSections, activeTrialKey, liveTrial.answers);
+    }
+    return Object.assign({}, ...Object.values(saved)) as Record<number, ExamAnswer>;
+  }, [isStudentTrial, localAnswers, otherTrialAnswers, liveTrial.runtime, liveTrial.runtimeTrialKey, activeTrialKey, trialCatalogSections, liveTrial.answers]);
   const hydratedLiveAttemptIdRef = useRef<string | null>(null);
   const liveAnswerSaveRevisionRef = useRef<string | null>(null);
   const liveAnswerSaveQueueRef = useRef<Promise<void>>(Promise.resolve());
@@ -706,14 +707,15 @@ function WebBExamMock({
   const answerSaveBlockedRef = useRef(false);
   const answerSaveConflictRef = useRef(false);
   const [answerSaveError, setAnswerSaveError] = useState<string | null>(null);
-  const [answersLoaded, setAnswersLoaded] = useState(false);
-  const [remaining, setRemaining] = useState(examDurationSeconds);
+  const previewSeconds = previewRound ? Math.max(0, (Date.parse(previewRound.deadlineAt) - Date.parse(previewRound.serverNow)) / 1000) : 0;
+  const [localRemaining, setRemaining] = useState(previewRound ? Math.ceil(previewSeconds) : examDurationSeconds);
+  const remaining = isStudentTrial ? liveTrial.remaining : localRemaining;
   const [studentDisplayName, setStudentDisplayName] = useState("");
   const [studentSessionState, setStudentSessionState] = useState<"checking" | "signed-in" | "guest">(
     isLiveWebbApi() && !previewMode ? "checking" : "guest",
   );
 
-  function getLiveAnswerIndex(question: any, fallbackIndex: number, runtimeQuestions: any[] = liveRuntime?.exam?.questions ?? []) {
+  function getLiveAnswerIndex(question: LiveQuestion, fallbackIndex: number, runtimeQuestions: LiveQuestion[] = liveRuntime?.exam?.questions ?? []) {
     const section = examPlan.sections.find((candidate) => candidate.id === question.partId);
     if (!section) return fallbackIndex;
     const sectionQuestions = runtimeQuestions.filter((candidate) => candidate.partId === section.id);
@@ -751,26 +753,23 @@ function WebBExamMock({
       const key = trialOfferingKey(offering.productId, offering.set);
       if (key === activeTrialKey) return;
       const response = await fetch(
-        `/api/webb/exam/trial?${new URLSearchParams({ product: offering.productId, set: offering.set, entryId: liveTrial.entryIdForSet(offering.productId, offering.set), optional: "1" })}`,
+        `/api/webb/exam/trial?${new URLSearchParams({ product: offering.productId, set: offering.set, entryId: entryIdForSet(offering.productId, offering.set), optional: "1" })}`,
         { credentials: "same-origin", cache: "no-store", signal: controller.signal },
       );
       if (!response.ok) return;
       const payload = await response.json();
       if (!payload?.ok || !payload.data || controller.signal.aborted) return;
       const runtime = parseLiveExamRuntime(payload.data, { allowEmptyQuestions: true });
-      trialAnswersBySetRef.current[key] = trialAnswersForSections(runtime, trialCatalogSections, key);
-      applyAnswers(Object.assign({}, ...Object.values(trialAnswersBySetRef.current)));
+      const saved = trialAnswersForSections(runtime, trialCatalogSections, key);
+      setOtherTrialAnswers((previous) => ({ ...previous, [key]: saved }));
     })).catch(() => {
       // A set without an active attempt has no saved answers to restore.
     });
     return () => controller.abort();
-  }, [previewMode, examType, runtimeMatchesActiveOffering, hasTrialCatalogSections, liveTrial.entryIdForSet, trialCatalogOfferings, trialCatalogSections, activeTrialKey]);
+  }, [previewMode, examType, runtimeMatchesActiveOffering, hasTrialCatalogSections, entryIdForSet, trialCatalogOfferings, trialCatalogSections, activeTrialKey]);
 
   useEffect(() => {
-    if (!isLiveWebbApi() || previewMode) {
-      setStudentSessionState("guest");
-      return;
-    }
+    if (!isLiveWebbApi() || previewMode) return;
     let active = true;
     void fetchWebbStudentSession()
       .then(async (response) => ({ response, payload: await response.json().catch(() => null) }))
@@ -799,12 +798,7 @@ function WebBExamMock({
 
   const [resolvedAttemptId, setResolvedAttemptId] = useState<string | undefined>(attemptId);
   useEffect(() => {
-    if (attemptId) setResolvedAttemptId(attemptId);
-  }, [attemptId]);
-
-  useEffect(() => {
     if (isLiveWebbApi() && !previewMode && examType === "purchased" && !attemptId && !purchaseId) {
-      setAttemptStatus("error");
       return;
     }
     const targetAttemptOrPurchase = attemptId || (isLiveWebbApi() && !previewMode ? purchaseId : undefined);
@@ -815,7 +809,8 @@ function WebBExamMock({
       return liveExamApi.start(targetAttemptOrPurchase);
     });
     void loader
-      .then((data: any) => {
+      .then((payload) => {
+        const data = payload as PaidExamRuntime;
         if (!active) return;
         setLiveRuntime(data);
         liveAnswerSaveRevisionRef.current = typeof data?.attempt?.updatedAt === "string" ? data.attempt.updatedAt : null;
@@ -841,7 +836,7 @@ function WebBExamMock({
           return;
         }
         if (data?.exam?.deadlineAt) {
-          const serverNow = Date.parse(data.serverNow);
+          const serverNow = Date.parse(data.serverNow ?? "");
           const dl = Date.parse(data.exam.deadlineAt) + (Number.isFinite(serverNow) ? Date.now() - serverNow : 0);
           setDeadlineAt(dl);
           setRemaining(Math.max(0, Math.ceil((dl - Date.now()) / 1000)));
@@ -876,7 +871,7 @@ function WebBExamMock({
       ? liveRuntime.answers as Record<string, unknown>
       : {};
     const nextAnswers: Record<number, ExamAnswer> = {};
-    runtimeQuestions.forEach((question: any, index: number) => {
+    runtimeQuestions.forEach((question: LiveQuestion, index: number) => {
       const answer = toUiAnswer(question, savedAnswers[question.id]);
       if (answer !== undefined) nextAnswers[getLiveAnswerIndex(question, index, runtimeQuestions)] = answer;
     });
@@ -891,24 +886,24 @@ function WebBExamMock({
     });
     hydratedLiveAttemptIdRef.current = liveAttemptId;
     applyAnswers(nextAnswers);
-    setAnswersLoaded(true);
   }, [examType, previewMode, liveRuntime, livePlanStatus, examPlan.sections, resolvedAttemptId, attemptId]);
-  const [deadlineAt, setDeadlineAt] = useState<number | null>(null);
-  const [attemptStatus, setAttemptStatus] = useState<
+  const [localDeadline, setDeadlineAt] = useState<number | null>(() => previewRound?.status === "in_progress" ? Date.now() + previewSeconds * 1000 : null);
+  const deadlineAt = isStudentTrial ? liveTrial.clientDeadlineAt : localDeadline;
+  const [localStatus, setAttemptStatus] = useState<
     "checking" | "ready" | "submitted" | "timeout" | "unsupported" | "error" | "used"
-  >("checking");
+  >(() => {
+    if (previewRound) return previewRound.status === "in_progress" ? "ready" : previewRound.status === "expired" ? "timeout" : previewRound.status === "submitted" ? "submitted" : "error";
+    return examType === "purchased" && !attemptId && !purchaseId ? "error" : "checking";
+  });
+  const attemptStatus = isStudentTrial
+    ? liveTrial.error && !liveTrial.runtime ? "error"
+      : trialCatalogStatus === "checking" || (!hasTrialCatalogSections && !liveTrial.runtime && !liveTrial.terminal) ? "checking"
+      : liveTrial.runtime && remaining <= 0 ? "timeout" : "ready"
+    : localStatus;
   const submissionCompleteRef = useRef(false);
   useEffect(() => {
     if (examType !== "trial" || previewMode) return;
-    if (trialCatalogStatus === "checking" || (liveTrial.loading && !hasTrialCatalogSections)) {
-      setAttemptStatus("checking");
-      return;
-    }
     if (liveTrial.loading) return;
-    if (liveTrial.error && !liveTrial.runtime) {
-      setAttemptStatus("error");
-      return;
-    }
     const runtime = liveTrial.runtime;
     const currentTrialAttemptId = runtime?.attempt.id ?? liveTrial.terminal?.id;
     if (!currentTrialAttemptId) return;
@@ -926,17 +921,8 @@ function WebBExamMock({
       url.searchParams.set("set", activeTrial.set);
       if (activeTrialOffering) url.searchParams.set("title", activeTrialOffering.title);
     }
-    liveTrial.rememberTrialLocation(currentTrialAttemptId, url);
-    if (!runtime) return;
-    setLiveRuntime(runtime);
-    setDeadlineAt(liveTrial.clientDeadlineAt);
-    setRemaining(liveTrial.remaining);
-    const nextAnswers = trialAnswersForSections(runtime, trialCatalogSections, activeTrialKey, liveTrial.answers);
-    trialAnswersBySetRef.current[activeTrialKey] = nextAnswers;
-    applyAnswers(Object.assign({}, ...Object.values(trialAnswersBySetRef.current)));
-    setAnswersLoaded(true);
-    setAttemptStatus("ready");
-  }, [examType, previewMode, hasTrialCatalogSections, trialCatalogSections, activeTrial, activeTrialKey, activeTrialOffering, trialCatalogStatus, liveTrial.loading, liveTrial.error, liveTrial.runtime, liveTrial.runtimeTrialKey, liveTrial.terminal, liveTrial.answers, liveTrial.clientDeadlineAt, liveTrial.rememberTrialLocation]);
+    rememberTrialLocation(currentTrialAttemptId, url);
+  }, [examType, previewMode, hasTrialCatalogSections, trialCatalogSections, activeTrial, activeTrialKey, activeTrialOffering, trialCatalogStatus, liveTrial.loading, liveTrial.error, liveTrial.runtime, liveTrial.runtimeTrialKey, liveTrial.terminal, liveTrial.answers, liveTrial.clientDeadlineAt, rememberTrialLocation]);
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [previewSummary, setPreviewSummary] = useState<{
     score: number | null;
@@ -947,38 +933,32 @@ function WebBExamMock({
     questionCount: number;
     timedOut: boolean;
     durationSeconds: number;
-  } | null>(null);
+  } | null>(() => {
+    if (!previewRound || (previewRound.status !== "submitted" && previewRound.status !== "expired")) return null;
+    return { ...calculatePreviewReport(previewRound.answers), answeredCount: Object.keys(previewRound.answers).length,
+      questionCount, timedOut: previewRound.status === "expired", durationSeconds: Math.min(previewRound.durationSeconds,
+        Math.max(0, Math.round((Date.parse(previewRound.finishedAt ?? previewRound.deadlineAt) - Date.parse(previewRound.startedAt)) / 1000))) };
+  });
   const [answerPaperExpanded, setAnswerPaperExpanded] = useState(true);
   const [page, setPage] = useState(1);
-  const [activeSectionIndex, setActiveSectionIndex] = useState(previewActiveSectionIndex);
-  useEffect(() => {
-    if (examType !== "trial") return;
-    if (!hasTrialCatalogSections) {
-      if (liveTrial.runtime && activeSectionIndex >= liveTrial.runtime.exam.parts.length) {
-        setActiveSectionIndex(0);
-      }
-      return;
-    }
-    if (trialCatalogSections[activeSectionIndex]?.trialKey === activeTrialKey) return;
-    const index = trialCatalogSections.findIndex((section) => section.trialKey === activeTrialKey);
-    if (index >= 0) setActiveSectionIndex(index);
-  }, [examType, hasTrialCatalogSections, trialCatalogSections, activeSectionIndex, activeTrialKey, liveTrial.runtime]);
+  const [selectedSectionIndex, setActiveSectionIndex] = useState(previewActiveSectionIndex);
+  const firstActiveSection = trialCatalogSections.findIndex((section) => section.trialKey === activeTrialKey);
+  const activeSectionIndex = examType === "trial" && hasTrialCatalogSections && firstActiveSection >= 0 &&
+    trialCatalogSections[selectedSectionIndex]?.trialKey !== activeTrialKey
+    ? firstActiveSection
+    : examType === "trial" && !hasTrialCatalogSections && liveTrial.runtime && selectedSectionIndex >= liveTrial.runtime.exam.parts.length
+      ? 0 : selectedSectionIndex;
   const [pdfScrollRequest, setPdfScrollRequest] = useState<PdfSectionScrollRequest | null>(null);
   const pdfScrollRevisionRef = useRef(0);
-  const [timeWarningOpen, setTimeWarningOpen] = useState(false);
-  const timeWarningShownForAttemptRef = useRef<string | null>(null);
   const activePdfSection = examPlan.sections[activeSectionIndex] || examPlan.sections[0];
   const activeSectionHasPdf = Boolean(activePdfSection?.examPdf);
   const trialRuntimeMatchesActiveSection = !hasTrialCatalogSections || (runtimeMatchesActiveOffering && Boolean(liveTrial.runtime?.exam.parts.some((part) =>
     trialCatalogSections.some((section) => section.trialKey === activeTrialKey && section.partId === part.partId),
   )));
   const timeWarningMinutes = examPlan.warningMinutes ?? DEFAULT_EXAM_TIME_WARNING_MINUTES;
-  const warningAttemptKey = liveTrial.runtime?.attempt.id || attemptId ||
-    `${examType}:${activeTrialKey}:${previewMode ? "preview" : "live"}`;
   const answeredCount = useMemo(() => Object.keys(answers).length, [answers]);
-  const activeAttemptId = useRef<string | undefined>(undefined);
   const pendingTrialKeyRef = useRef<string | null>(null);
-  const commandContext = { expectedAttemptId: activeAttemptId.current, resultKey, answerKey: answerStorageKey, startedKey: startedAtKey, productId: product.id, productName: product.name, examSet, purchaseRef: selectedPurchase?.ref, purchaseId: selectedPurchase?.id, version: selectedPurchase?.version, examSnapshot: selectedPurchase?.examSnapshot, answers, answeredCount };
+  const commandContext = { resultKey, answerKey: answerStorageKey, startedKey: startedAtKey, productId: product.id, productName: product.name, examSet, purchaseRef: selectedPurchase?.ref, purchaseId: selectedPurchase?.id, version: selectedPurchase?.version, examSnapshot: selectedPurchase?.examSnapshot, answers, answeredCount };
 
   function prepareNextExamPdf(nextIndex: number) {
     const section = examPlan.sections[nextIndex];
@@ -1002,7 +982,7 @@ function WebBExamMock({
       let runtime = current;
       if (section.trialKey !== activeTrialKey) {
         const response = await fetch(`/api/webb/exam/trial?${new URLSearchParams({
-          product: section.productId, set: section.set, entryId: liveTrial.entryIdForSet(section.productId, section.set), optional: "1",
+          product: section.productId, set: section.set, entryId: entryIdForSet(section.productId, section.set), optional: "1",
         })}`,
           { credentials: "same-origin", cache: "no-store" });
         if (!response.ok) return;
@@ -1027,7 +1007,10 @@ function WebBExamMock({
       return;
     }
     setAnswerSaveError(null);
-    setAnswersLoaded(false);
+    if (liveTrial.runtime) {
+      const saved = trialAnswersForSections(liveTrial.runtime, trialCatalogSections, activeTrialKey, liveTrial.answers);
+      setOtherTrialAnswers((previous) => ({ ...previous, [activeTrialKey]: saved }));
+    }
     setActiveTrial({ productId: section.productId, set: section.set });
     pendingTrialKeyRef.current = null;
   }
@@ -1076,9 +1059,7 @@ function WebBExamMock({
           questionScores,
         } satisfies PreviewResultPart;
       });
-      const score = parts.length
-        ? Math.round(parts.reduce((total, part) => total + (part.maxScore ? part.score / part.maxScore * 100 : part.score), 0) / parts.length * 10) / 10
-        : 0;
+      const score = meanWebbPartPercentage(parts.map((part) => ({ score: part.score, maxScore: part.maxScore ?? 100 })));
       return { score, keyStatus: parts.every((part) => part.keyStatus === "ready") ? "ready" as const : "incomplete" as const,
         questionScores: parts.flatMap((part) => part.questionScores), parts };
     }
@@ -1104,7 +1085,7 @@ function WebBExamMock({
       ? null
       : MOCK_EXAM_PAGES[page - 1] || MOCK_EXAM_PAGES[0];
   const structuredAnswersById = hasLiveStructuredQuestions
-    ? Object.fromEntries(liveRuntime.exam.questions.flatMap((question: any, index: number) => {
+    ? Object.fromEntries(liveRuntime.exam.questions.flatMap((question: LiveQuestion, index: number) => {
         const answer = answers[getLiveAnswerIndex(question, index, liveRuntime.exam.questions)];
         return answer === undefined ? [] : [[question.id, toRuntimeAnswer(question, answer)]];
       }))
@@ -1165,14 +1146,6 @@ function WebBExamMock({
       setAnswerSaveError(null);
       if (action === "save" || action === "check") previewSavedRef.current = mutation;
       if (action === "check") previewConflictRef.current = false;
-      if (action === "test-warning") {
-        timeWarningShownForAttemptRef.current = warningAttemptKey;
-        setTimeWarningOpen(round.status === "in_progress");
-      }
-      if (action === "test-expiry") {
-        timeWarningShownForAttemptRef.current = warningAttemptKey;
-        setTimeWarningOpen(false);
-      }
       if (action !== "save" || round.status !== "in_progress") {
         // Timer controls keep any newer local changes queued behind the action.
         syncPreviewRound(action.startsWith("test-") && round.status === "in_progress"
@@ -1197,63 +1170,6 @@ function WebBExamMock({
   }
 
   useEffect(() => {
-    if (previewMode) return;
-    if (examType === "trial") return;
-    if (isLiveWebbApi() && examType === "purchased") return;
-    const redirectIfCompleted = async () => {
-      if (attemptId) {
-        // Live attempt mode: lifecycle and validity are driven by liveExamApi and PostgreSQL.
-        return false;
-      }
-      try {
-        if (examType === "purchased" && !selectedPurchase && !attemptId && !purchaseId) {
-          setAttemptStatus("submitted");
-          window.location.replace("/webb/products");
-          return true;
-        }
-        if (examType === "purchased" && !examPlan.hasSuppliedExam && !attemptId && !purchaseId) {
-          setAttemptStatus("unsupported");
-          return true;
-        }
-        if (examType === "purchased" && !attemptId && !purchaseId && !isLiveWebbApi() && !isDemoContentPublished(product.id)) {
-          setAttemptStatus("unsupported");
-          return true;
-        }
-        let savedAttempt = readSavedExamAttempt(resultKey);
-        if (!savedAttempt && !selectedPurchase?.id) {
-          const legacyKey = examResultStorageKey(product.id, examType);
-          const legacyAttempt = readSavedExamAttempt(legacyKey);
-          if (legacyAttempt) {
-            savedAttempt = legacyAttempt;
-            migrateLegacyExamState(legacyKey, resultKey);
-          }
-        }
-        const status = savedAttempt?.status ?? selectedPurchase?.examStatus;
-        if (selectedPurchase?.id && savedAttempt?.attemptId && (status === "submitted" || status === "timeout")) {
-          await mockExamCommands.finish({ ...commandContext, expectedAttemptId: savedAttempt.attemptId }, status, { suppressEmail: true });
-        }
-        if (status === "interrupted") {
-          setAttemptStatus("submitted");
-          window.location.replace(`/webb/error?product=${product.id}&set=${encodeURIComponent(examSet)}&ref=${encodeURIComponent(purchaseRef || "")}&purchaseId=${encodeURIComponent(purchaseId || "")}&type=${examType}&reason=interrupted`);
-          return true;
-        }
-        if (status === "authorized") {
-          await mockExamCommands.startAuthorized({ ...commandContext, retryRequestId: savedAttempt?.retryRequestId }, Date.now());
-        }
-      } catch {
-        setAttemptStatus("error");
-        return true;
-      }
-      return false;
-    };
-
-    void redirectIfCompleted().then((redirected) => { if (!redirected) setAttemptStatus("ready"); });
-    const onPageShow = () => redirectIfCompleted();
-    window.addEventListener("pageshow", onPageShow);
-    return () => window.removeEventListener("pageshow", onPageShow);
-  }, [resultKey, answerStorageKey, product.id, examType, examSet, purchaseRef, examPlan.hasSuppliedExam, previewMode]);
-
-  useEffect(() => {
     if (!previewMode) return;
     const closeAfterSummary = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -1265,9 +1181,6 @@ function WebBExamMock({
     return () => window.removeEventListener("keydown", closeAfterSummary);
   }, [previewMode, previewSummary, onPreviewExit]);
 
-  useEffect(() => {
-    if (previewRound) syncPreviewRound(previewRound);
-  }, [previewRound]);
 
   useEffect(() => {
     if (!previewMode) return;
@@ -1280,125 +1193,19 @@ function WebBExamMock({
   }, [previewMode, remaining <= 0]);
 
   useEffect(() => {
-    if (previewMode) return;
-    if (examType === "trial") return;
-    if (isLiveWebbApi() && examType === "purchased") return;
-    if (attemptStatus !== "ready") return;
-    if (attemptId) {
-      // Live attempt answers and timers are managed via liveExamApi
-      return;
-    }
-    if (pdfBacked && !examPlan.hasSuppliedExam) return;
-    try {
-      let parsed = readSavedExamAnswers(answerStorageKey);
-      if (!parsed && !selectedPurchase?.id) {
-        const legacyKey = examAnswersStorageKey(product.id, examType);
-        const legacyParsed = readSavedExamAnswers(legacyKey);
-        if (legacyParsed) {
-          parsed = legacyParsed;
-          migrateLegacyExamState(legacyKey, answerStorageKey);
-        }
-      }
-      if (parsed) {
-        // If the stored data was the old default mock { "0": "0", "1": "1" }, purge it
-        const isOldMockDefault =
-          Object.keys(parsed).length === 2 &&
-          parsed["0"] === "0" &&
-          parsed["1"] === "1";
-        if (isOldMockDefault) {
-          clearExamState(answerStorageKey);
-          applyAnswers({});
-        } else {
-          applyAnswers(
-            Object.fromEntries(
-              Object.entries(parsed).filter(
-                ([key]) => Number(key) < questionCount,
-              ),
-            ),
-          );
-        }
-      } else {
-        applyAnswers({});
-      }
-      void withMockBusinessLock(() => {
-      const savedAttempt = readSavedExamAttempt(resultKey);
-      const startedAt = savedAttempt?.startedAt || readExamStart(startedAtKey) || Date.now();
-      const expectedDeadline = startedAt + examDurationSeconds * 1000;
-      const nextDeadline = (savedAttempt?.deadlineAt && Math.abs(savedAttempt.deadlineAt - expectedDeadline) <= 5000)
-        ? savedAttempt.deadlineAt
-        : expectedDeadline;
-      saveExamStart(startedAtKey, startedAt);
-      if (!savedAttempt || (savedAttempt.status === "in-progress" && savedAttempt.deadlineAt !== nextDeadline)) {
-        saveExamAttempt(resultKey, { ...savedAttempt, status: "in-progress", startedAt, deadlineAt: nextDeadline });
-      }
-      activeAttemptId.current = readSavedExamAttempt(resultKey)?.attemptId;
-      setDeadlineAt(nextDeadline);
-      setRemaining(Math.max(0, Math.ceil((nextDeadline - Date.now()) / 1000)));
-      setAnswersLoaded(true);
-      }).catch(() => setAttemptStatus("error"));
-    } catch {
-      setAttemptStatus("error");
-    }
-  }, [answerStorageKey, resultKey, startedAtKey, product.id, examType, examSet, examDurationSeconds, pdfBacked, examPlan.hasSuppliedExam, questionCount, previewMode, previewDurationMinutes, examPlan.durationMinutes, attemptStatus]);
-
-  useEffect(() => {
-    if (!livePlanData || attemptId || previewMode || examType === "trial" || (isLiveWebbApi() && examType === "purchased")) return;
-    const duration = (typeof livePlanData.durationMinutes === "number" && livePlanData.durationMinutes > 0
-      ? livePlanData.durationMinutes
-      : baseExamPlan.durationMinutes) * 60;
-    const savedAttempt = readSavedExamAttempt(resultKey);
-    if (!savedAttempt || savedAttempt.status === "in-progress") {
-      const startedAt = savedAttempt?.startedAt || readExamStart(startedAtKey) || Date.now();
-      const currentDeadline = savedAttempt?.deadlineAt;
-      const expectedDeadline = startedAt + duration * 1000;
-      if (!currentDeadline || Math.abs(currentDeadline - expectedDeadline) > 5000) {
-        setDeadlineAt(expectedDeadline);
-        setRemaining(Math.max(0, Math.ceil((expectedDeadline - Date.now()) / 1000)));
-        saveExamAttempt(resultKey, {
-          ...savedAttempt,
-          status: "in-progress",
-          startedAt,
-          deadlineAt: expectedDeadline,
-        });
-      }
-    }
-  }, [livePlanData, attemptId, previewMode, resultKey, startedAtKey, baseExamPlan.durationMinutes, examType]);
-
-  useEffect(() => {
-    if (previewMode || examType === "trial" || attemptStatus !== "ready" || !answersLoaded || attemptId || (isLiveWebbApi() && examType === "purchased")) return;
-    try {
-      saveExamAnswers(answerStorageKey, answers);
-    } catch {
-      /* Exam answers remain usable when browser storage is unavailable. */
-    }
-  }, [answers, answerStorageKey, previewMode, examType, attemptStatus, answersLoaded]);
-
-  useEffect(() => {
-    if (attemptStatus !== "ready" || deadlineAt === null) return;
+    if (isStudentTrial || attemptStatus !== "ready" || deadlineAt === null) return;
     const timer = window.setInterval(
       () => setRemaining(Math.max(0, Math.ceil((deadlineAt - Date.now()) / 1000))),
       1000,
     );
     return () => window.clearInterval(timer);
-  }, [attemptStatus, deadlineAt]);
-
-  useEffect(() => {
-    if (attemptStatus !== "ready") {
-      setTimeWarningOpen(false);
-      return;
-    }
-    const alreadyShown = timeWarningShownForAttemptRef.current === warningAttemptKey;
-    if (shouldShowExamTimeWarning(remaining, timeWarningMinutes, alreadyShown)) {
-      timeWarningShownForAttemptRef.current = warningAttemptKey;
-      setTimeWarningOpen(true);
-    }
-  }, [attemptStatus, remaining, timeWarningMinutes, warningAttemptKey]);
+  }, [isStudentTrial, attemptStatus, deadlineAt]);
 
   function buildLiveAttemptAnswersPayload(answerSnapshot: Record<number, ExamAnswer> = answers): Record<string, unknown> {
     const payloadAnswers: Record<string, unknown> = {};
     const questions = liveRuntime?.exam?.questions ?? [];
     const planHasDifferentPartCounts = examPlan.sections.some((section) =>
-      questions.filter((question: any) => question.partId === section.id).length !== section.questionCount,
+      questions.filter((question: LiveQuestion) => question.partId === section.id).length !== section.questionCount,
     );
     const usePartKeys =
       Array.isArray(livePlanData?.parts) &&
@@ -1427,7 +1234,7 @@ function WebBExamMock({
     if (questions.length) {
       for (const [k, v] of Object.entries(answerSnapshot)) {
         const num = Number(k);
-        const q = questions.find((question: any, index: number) => getLiveAnswerIndex(question, index, questions) === num);
+        const q = questions.find((question: LiveQuestion, index: number) => getLiveAnswerIndex(question, index, questions) === num);
         if (q) {
           payloadAnswers[q.id] = toRuntimeAnswer(q, v);
         }
@@ -1533,75 +1340,69 @@ function WebBExamMock({
   }
 
   useEffect(() => {
-    if (remaining !== 0 || attemptStatus !== "ready") return;
-    if (previewMode) {
-      setConfirmSubmit(false);
-      setAttemptStatus("timeout");
-      void runPreviewAction("check");
-      return;
-    }
-    if (examType === "trial" && liveTrial.runtime) {
-      setConfirmSubmit(false);
-      setAttemptStatus("timeout");
-      void liveTrial.expire();
-      return;
-    }
-    if (examType === "trial") {
-      setAttemptStatus("timeout");
-      return;
-    }
-    const activeLiveAttemptId = resolvedAttemptId || attemptId;
-    if (activeLiveAttemptId) {
-      void (async () => {
+    if (isStudentTrial || deadlineAt === null || attemptStatus !== "ready") return;
+    const timer = window.setTimeout(onDeadline, Math.max(0, deadlineAt - Date.now()));
+    return () => window.clearTimeout(timer);
+    function onDeadline() {
+      if (previewMode) {
         setConfirmSubmit(false);
         setAttemptStatus("timeout");
-        try {
-          await liveAnswerSaveQueueRef.current;
-          const result = await liveExamApi.load(activeLiveAttemptId) as {
-            attempt?: { status?: string }; resultId?: string; serverNow?: string; exam?: { deadlineAt?: string };
-          };
-          if (result.attempt?.status === "submitted") {
-            submissionCompleteRef.current = true;
-            window.location.replace(result.resultId
-              ? `/webb/student?view=results&result=${encodeURIComponent(result.resultId)}`
-              : "/webb/student?view=results");
-            return;
-          }
-          if (result.attempt?.status === "in_progress" && result.exam?.deadlineAt && result.serverNow) {
-            const serverRemaining = Math.max(1, Math.ceil((Date.parse(result.exam.deadlineAt) - Date.parse(result.serverNow)) / 1000));
-            setDeadlineAt(Date.now() + serverRemaining * 1000);
-            setRemaining(serverRemaining);
-            setAttemptStatus("ready");
-            return;
-          }
-          setAttemptStatus("error");
-        } catch (err) {
-          if (isAttemptVersionReplacedError(err)) {
-            window.location.replace(`/webb/error?product=${encodeURIComponent(product.id)}&set=${encodeURIComponent(examSet)}&ref=${encodeURIComponent(purchaseRef || "")}&purchaseId=${encodeURIComponent(purchaseId || "")}&reason=version-updated`);
-            return;
-          }
-          console.warn("Live exam timeout submit fallback:", err);
-          setAttemptStatus("error");
-        }
-      })();
-      return;
-    }
-    if (isLiveWebbApi() && examType === "purchased") {
-      setAttemptStatus("error");
-      return;
-    }
-    void (async () => {
-      try {
-        await mockExamCommands.finish(commandContext, "timeout");
-      } catch {
-        setAttemptStatus("timeout");
+        void runPreviewAction("check");
         return;
       }
-      setConfirmSubmit(false);
-      setAttemptStatus("timeout");
-    })();
+      const activeLiveAttemptId = resolvedAttemptId || attemptId;
+      if (activeLiveAttemptId) {
+        void (async () => {
+          setConfirmSubmit(false);
+          setAttemptStatus("timeout");
+          try {
+            await liveAnswerSaveQueueRef.current;
+            const result = await liveExamApi.load(activeLiveAttemptId) as {
+              attempt?: { status?: string }; resultId?: string; serverNow?: string; exam?: { deadlineAt?: string };
+            };
+            if (result.attempt?.status === "submitted") {
+              submissionCompleteRef.current = true;
+              window.location.replace(result.resultId
+                ? `/webb/student?view=results&result=${encodeURIComponent(result.resultId)}`
+                : "/webb/student?view=results");
+              return;
+            }
+            if (result.attempt?.status === "in_progress" && result.exam?.deadlineAt && result.serverNow) {
+              const serverRemaining = Math.max(1, Math.ceil((Date.parse(result.exam.deadlineAt) - Date.parse(result.serverNow)) / 1000));
+              setDeadlineAt(Date.now() + serverRemaining * 1000);
+              setRemaining(serverRemaining);
+              setAttemptStatus("ready");
+              return;
+            }
+            setAttemptStatus("error");
+          } catch (err) {
+            if (isAttemptVersionReplacedError(err)) {
+              window.location.replace(`/webb/error?product=${encodeURIComponent(product.id)}&set=${encodeURIComponent(examSet)}&ref=${encodeURIComponent(purchaseRef || "")}&purchaseId=${encodeURIComponent(purchaseId || "")}&reason=version-updated`);
+              return;
+            }
+            console.warn("Live exam timeout submit fallback:", err);
+            setAttemptStatus("error");
+          }
+        })();
+        return;
+      }
+      if (isLiveWebbApi() && examType === "purchased") {
+        setAttemptStatus("error");
+        return;
+      }
+      void (async () => {
+        try {
+          await mockExamCommands.finish(commandContext, "timeout");
+        } catch {
+          setAttemptStatus("timeout");
+          return;
+        }
+        setConfirmSubmit(false);
+        setAttemptStatus("timeout");
+      })();
+    }
   }, [
-    remaining,
+    deadlineAt, isStudentTrial,
     attemptStatus,
     resultKey,
     product.id,
@@ -1632,7 +1433,7 @@ function WebBExamMock({
   function chooseAnswer(question: number, choice: number, responseType: ExamResponseType = "single") {
     if (attemptStatus !== "ready") return;
     if (examType === "trial" && hasTrialCatalogSections && (!trialRuntimeMatchesActiveSection || liveTrial.loading || activeTrialKey !== trialCatalogSections[activeSectionIndex]?.trialKey)) return;
-    const next = { ...answersRef.current };
+    const next = { ...(isStudentTrial ? answers : answersRef.current) };
     if (responseType === "multiple") {
       const currentChoices = Array.isArray(next[question])
         ? (next[question] as string[])
@@ -1649,7 +1450,7 @@ function WebBExamMock({
     } else {
       next[question] = String(choice);
     }
-    applyAnswers(next, true);
+    if (!isStudentTrial) applyAnswers(next, true);
 
     if (examType === "trial" && liveTrial.runtime) {
       const activeSection = trialCatalogSections.find((section) =>
@@ -1952,16 +1753,6 @@ function WebBExamMock({
         </div>
       )}
 
-      {/* {timeWarningOpen && attemptStatus === "ready" && (
-        <div className="wb-time-warning-backdrop">
-          <section className="wb-time-warning-dialog" role="alertdialog" aria-modal="true" aria-labelledby="wb-time-warning-title" aria-describedby="wb-time-warning-description">
-            <h2 id="wb-time-warning-title">เหลือเวลาอีก {timeWarningMinutes} นาที</h2>
-            <p id="wb-time-warning-description">กรุณาตรวจทานคำตอบและส่งก่อนหมดเวลา</p>
-            <button type="button" autoFocus onClick={() => setTimeWarningOpen(false)}>รับทราบ</button>
-          </section>
-        </div>
-      )} */}
-
       {((timeWarningMinutes > 0 && remaining <= timeWarningMinutes * 60 && remaining > 0) || attemptStatus === "timeout") && (
         <div className="wb-answer-alert-stack" role="status" aria-live="polite">
           <section className="wb-answer-warning">
@@ -2013,7 +1804,7 @@ function WebBExamMock({
             runtime={liveRuntime as LiveExamRuntime}
             answers={structuredAnswersById as LiveExamRuntime["answers"]}
             onAnswer={(questionId, answer) => {
-              const answerIndex = liveRuntime.exam.questions.findIndex((question: any) => question.id === questionId);
+              const answerIndex = liveRuntime.exam.questions.findIndex((question: LiveQuestion) => question.id === questionId);
               if (answerIndex < 0) return;
               const question = liveRuntime.exam.questions[answerIndex];
               const uiAnswerIndex = getLiveAnswerIndex(question, answerIndex, liveRuntime.exam.questions);
@@ -2178,7 +1969,7 @@ export default function WebBExam(props: WebBExamProps) {
     window.addEventListener("pageshow", onPageShow);
     return () => window.removeEventListener("pageshow", onPageShow);
   }, [restartsOnEntry]);
-  if (!props.previewMode) return <WebBExamMock key={restoredPage} {...props} />;
+  if (!props.previewMode) return <WebBExamMock key={JSON.stringify([restoredPage, props.examType, props.product.id, props.purchaseId, props.attemptId, props.examType === "trial" ? null : props.examSet])} {...props} />;
   if (!props.previewExamSetId) return <main className="wb-answer-page"><p role="alert">ไม่พบชุดข้อสอบจริงสำหรับเปิด Preview</p></main>;
   return <ServerExamPreview key={`${props.previewExamSetId}:${props.previewKind ?? "paid"}:${restoredPage}`}
     {...props} previewExamSetId={props.previewExamSetId} />;

@@ -116,7 +116,6 @@ Primary curated evidence: `qa/FINAL_SYSTEM_SECURITY_SEO_AUDIT.md` (committed wit
 
 - Production database writes
 - Deployment
-- Changing SEO keyword ownership without SEO gate
 - Manual Production schema edits
 
 ---
@@ -135,4 +134,4 @@ From this freeze onward, no feature/structural work begins without a Change Requ
 Next Change ID: CR-2026-001
 ```
 
-Workflow: Change Request → Requirements → Impact → Design (if needed) → Implementation → Testing → Security Gate → SEO Gate → Release Gate → Explicit Deploy Approval → Production Smoke → Close CR.
+Workflow: Change Request → Requirements → Impact → Design (if needed) → Implementation → Testing → Security Gate → Release Gate → Explicit Deploy Approval → Production Smoke → Close CR.

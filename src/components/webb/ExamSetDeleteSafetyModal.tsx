@@ -1,20 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import {
-  LuEyeOff,
-  LuFileText,
-  LuLayers,
-  LuLock,
-  LuPackage,
-  LuShieldAlert,
-  LuTrash2,
-  LuTriangleAlert,
-  LuUsers,
-  LuX,
-} from "react-icons/lu";
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
+import { useState } from "react";
+import { LuEyeOff, LuFileText, LuLayers, LuLock, LuPackage, LuShieldAlert, LuTrash2, LuTriangleAlert, LuX } from "react-icons/lu";
 import WebBModalPortal from "./WebBModalPortal";
-import { primaryButton, secondaryButton } from "./admin/catalog-styles";
+import { secondaryButton } from "./admin/catalog-styles";
 import type { CatalogFamily, CatalogSet, CatalogSubject } from "./webb-exam-catalog-data";
 
 export type ExamSetDeleteSafetyModalProps = {
@@ -40,13 +30,13 @@ export default function ExamSetDeleteSafetyModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
+  if (useInputsChanged(isOpen, set)) {
     if (isOpen) {
       setConfirmInput("");
       setError(null);
       setIsSubmitting(false);
     }
-  }, [isOpen, set]);
+  }
 
   if (!isOpen || !set) return null;
 

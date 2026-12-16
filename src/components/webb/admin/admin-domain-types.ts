@@ -24,7 +24,7 @@ export type DemoProduct = {
   examSetId?: string;
   examSetName?: string;
 };
-export type DemoExamSectionSetting = Pick<AdminExamPartSettings, "categories" | "categoryScoring" | "hideMultipleAnswerLabels"> & {
+export type DemoExamSectionSetting = Pick<AdminExamPartSettings, "scoringProfile" | "categories" | "categoryScoring" | "hideMultipleAnswerLabels"> & {
   id: string;
   title: string;
   questionCount: number;

@@ -58,7 +58,6 @@ From this freeze onward: **no feature or structural change without a Change Requ
 - Strategy: [TEST_STRATEGY.md](./04-testing/TEST_STRATEGY.md)
 - Mandatory gates for risk areas:
   - [SECURITY_GATE.md](./04-testing/SECURITY_GATE.md)
-  - [SEO_GATE.md](./04-testing/SEO_GATE.md)
 
 ### 5. RELEASE
 
@@ -83,7 +82,6 @@ Every change must explicitly assess:
 | --- | --- |
 | **SECURITY** | Security architecture + Security gate |
 | **DATABASE** | Database architecture + migration rules |
-| **SEO** | SEO architecture + SEO gate |
 | **CACHE** | Company SSOT ADR + Development standard (tags / `revalidatePath`) |
 
 ---
@@ -119,7 +117,6 @@ docs/sdlc/
 │   ├── SYSTEM_ARCHITECTURE.md
 │   ├── DATABASE_ARCHITECTURE.md
 │   ├── SECURITY_ARCHITECTURE.md
-│   ├── SEO_ARCHITECTURE.md
 │   └── adr/
 │       ├── ADR_TEMPLATE.md
 │       └── ADR-001-company-settings-ssot.md
@@ -133,7 +130,6 @@ docs/sdlc/
 │   ├── TEST_STRATEGY.md
 │   ├── TEST_CASE_TEMPLATE.md
 │   ├── SECURITY_GATE.md
-│   └── SEO_GATE.md
 │
 ├── 05-release/
 │   ├── RELEASE_CHECKLIST.md

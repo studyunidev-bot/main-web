@@ -14,7 +14,6 @@ Release **cannot proceed** unless all gates below are satisfied.
 [ ] P1 = 0
 
 [ ] Security gate PASS (if applicable; mandatory for security-risk changes)
-[ ] SEO gate PASS (if public-facing)
 
 [ ] Migration reviewed (if any)
 [ ] Backup considered (if Production DB touch)
@@ -31,7 +30,6 @@ Release **cannot proceed** unless all gates below are satisfied.
 [ ] Change Request completed with acceptance criteria
 [ ] Definition of Done checked
 [ ] Company SSOT / cache impact understood
-[ ] Keyword ownership unchanged OR explicitly approved
 [ ] Production authorization recorded (YES/NO)
 [ ] Deploy authorization recorded (YES/NO)
 ```

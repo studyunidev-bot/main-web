@@ -111,9 +111,22 @@ export function authoredPdfAnswerIssues(settings: AdminExamPartSettings): number
   });
 }
 
+// Used on publication only so existing attempts keep their original grading contract.
+export function unreachablePdfMaximums(settings: AdminExamPartSettings): number[] {
+  return (settings.answers ?? []).flatMap((answer, index) => {
+    const scoring = answer.scoring;
+    if (scoring?.mode === "weighted" && !Object.values(scoring.weightedScores).includes(answer.score)) return [index + 1];
+    if (scoring?.mode === "linked" && !scoring.acceptedPairs.some((pair) => pair.score === answer.score)) return [index + 1];
+    return [];
+  });
+}
+
 export function describeAuthoredPdfAnswerIssues(settings: AdminExamPartSettings): string | null {
   const ordinals = authoredPdfAnswerIssues(settings);
-  if (!ordinals.length) return null;
+  if (!ordinals.length) {
+    const missing = unreachablePdfMaximums(settings);
+    return missing.length ? `ไม่มีคำตอบที่ได้คะแนนเต็มในข้อ ${missing.map((ordinal) => settings.questionStart + ordinal - 1).join(", ")}` : null;
+  }
   const numbers = ordinals.slice(0, 5).map((ordinal) => settings.questionStart + ordinal - 1);
   return `ตรวจประเภทคำตอบ คู่คำตอบ หรือคะแนนของข้อ ${numbers.join(", ")}${ordinals.length > numbers.length ? ", …" : ""}`;
 }

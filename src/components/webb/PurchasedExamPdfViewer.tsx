@@ -1,5 +1,6 @@
 "use client";
 
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LuChevronDown, LuChevronUp } from "react-icons/lu";
 import { loadTrialPdfBytes } from "./student/trial-pdf-cache";
@@ -110,6 +111,14 @@ export default function PurchasedExamPdfViewer({
     });
   }, []);
 
+  if (useInputsChanged(src, pdfCache)) {
+    setPdf(null);
+    setPageCount(0);
+    setCurrentPage(1);
+    setZoom(100);
+    setPageSizes([]);
+    setError(false);
+  }
   useEffect(() => {
     let cancelled = false;
     let loadingTask: {
@@ -117,12 +126,7 @@ export default function PurchasedExamPdfViewer({
       destroy: () => Promise<void>;
     } | undefined;
 
-    setPdf(null);
-    setPageCount(0);
-    setCurrentPage(1);
-    setZoom(100);
-    setPageSizes([]);
-    setError(false);
+
 
     if (!src) return;
 

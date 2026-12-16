@@ -1,5 +1,6 @@
 "use client";
 
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
 import AdminSelect from "@/components/ui/AdminSelect";
 import { useEffect, useState } from "react";
 import { LuEye, LuX } from "react-icons/lu";
@@ -258,11 +259,14 @@ export default function WebBAdminResultsScreen({
   const [historyError, setHistoryError] = useState("");
   const canBrowseHistory = isLiveResultsScreen && activeScreen === "results";
   const showHistory = canBrowseHistory && resultScope === "history" && resultsView === "overview";
+  if (useInputsChanged(historyLimit, historyPage, resultDateFrom, resultDateTo, resultSearch, showHistory) && (showHistory)) {
+    setHistoryData(null);
+    setHistoryError("");
+  }
   useEffect(() => {
     if (!showHistory) return;
     let active = true;
-    setHistoryData(null);
-    setHistoryError("");
+
     const timer = window.setTimeout(() => {
       void fetchAdminResultsApi({
         scope: "history", page: historyPage, limit: historyLimit,
@@ -301,19 +305,15 @@ export default function WebBAdminResultsScreen({
   const [rankingRowsError, setLiveRankingError] = useState("");
   const liveRankingLoading = liveResultsPending || loadingRankingRows;
   const liveRankingError = liveResultsError || rankingRowsError;
-  useEffect(() => {
-    if (!isLiveResultsScreen || resultsView !== "ranking" || !rankingVersionId) {
-      setLiveRankingRows([]);
-      setLiveRankingSuppressed(false);
-      setLiveRankingError("");
-      setLiveRankingLoading(false);
-      return;
-    }
-    let active = true;
+  if (useInputsChanged(isLiveResultsScreen, rankingVersionId, resultsView)) {
     setLiveRankingRows([]);
     setLiveRankingSuppressed(false);
     setLiveRankingError("");
-    setLiveRankingLoading(true);
+    setLiveRankingLoading(Boolean(isLiveResultsScreen && resultsView === "ranking" && rankingVersionId));
+  }
+  useEffect(() => {
+    if (!isLiveResultsScreen || resultsView !== "ranking" || !rankingVersionId) return;
+    let active = true;
     void fetchAdminResultsRankingApi(rankingVersionId).then((result) => {
       if (!active) return;
       setLiveRankingRows(result.data);
@@ -1168,7 +1168,7 @@ export default function WebBAdminResultsScreen({
                     score={selectedReportPart.maxScore > 0 ? Math.round(selectedReportPart.score / selectedReportPart.maxScore * 1000) / 10 : null}
                     partResult={selectedReportPart.categoryScoring ? selectedReportPart : undefined}
                     previewQuestionScores={selectedReportPart.questions}
-                    countUnansweredAsWrong={!selectedReportPart.categoryScoring}
+
                     onBack={() => setSelectedResultPart(null)}
                   />
                 ) : (

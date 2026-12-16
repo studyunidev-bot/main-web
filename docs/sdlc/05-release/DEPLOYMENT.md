@@ -46,7 +46,7 @@ Default for agents and routine work: DO NOT DEPLOY.
 [ ] Draft/missing sample still 404 if tested on non-prod or safe fixture
 [ ] Admin sign-in works
 [ ] Company contact facts visible (phone/email) match CompanyInfo expectation
-[ ] Sitemap reachable
+[ ] Public navigation map at `/webb/sitemap` reachable
 ```
 
 Expand for shop/payment releases.
@@ -68,7 +68,6 @@ Expand for shop/payment releases.
 - Deploying with failing build/typecheck
 - Manual Production schema edits
 - Deploying with open P0/P1
-- Silent keyword-owner changes
 - Skipping rollback readiness for DB releases
 
 ---

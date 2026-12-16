@@ -1,5 +1,8 @@
 # Google Search Console — Request Indexing Instructions
 
+> บันทึกจากโครงการเดิม ข้อกำหนด SEO/AEO/GEO ในเอกสารนี้สิ้นสุดแล้ว สำหรับ Study Unith ให้ใช้ [กฎโครงการ](../AGENTS.md) ฉบับปัจจุบัน
+
+
 Property: **`https://thaibusinessmate.com`**
 
 Follow these steps to request indexing for a URL in Google Search Console (GSC):

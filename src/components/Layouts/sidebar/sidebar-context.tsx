@@ -1,7 +1,8 @@
 "use client";
 
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useContext, useState } from "react";
 
 type SidebarState = "expanded" | "collapsed";
 
@@ -33,13 +34,13 @@ export function SidebarProvider({
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const isMobile = useIsMobile();
 
-  useEffect(() => {
+  if (useInputsChanged(isMobile)) {
     if (isMobile) {
       setIsOpen(false);
     } else {
       setIsOpen(true);
     }
-  }, [isMobile]);
+  }
 
   function toggleSidebar() {
     setIsOpen((prev) => !prev);

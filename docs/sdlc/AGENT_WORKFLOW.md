@@ -21,7 +21,7 @@ History, prior chats, or “quick fixes” never bypass these steps.
    Routes, components, DB models, APIs / server actions
 
 5. Identify cross-cutting impact
-   DATABASE · SECURITY · SEO · CACHE
+   DATABASE · SECURITY · CACHE
 
 6. Implement locally only
    Follow DEVELOPMENT_STANDARD.md
@@ -29,11 +29,11 @@ History, prior chats, or “quick fixes” never bypass these steps.
    Do not deploy unless explicitly authorized in the user request
 
 7. Test
-   TEST_STRATEGY + SECURITY_GATE and/or SEO_GATE as risk requires
+   TEST_STRATEGY + SECURITY_GATE as risk requires
    Build + typecheck for code changes
 
 8. Update evidence
-   Prefer committed curated qa/seo paths; optional local dumps only if present
+   Prefer committed curated test paths; optional local dumps only if present
    (do not invent passes; see CURRENT_STATE.md)
 
 9. Report release readiness
@@ -52,7 +52,6 @@ History, prior chats, or “quick fixes” never bypass these steps.
 | --- | --- |
 | Production `DATABASE_URL` active accidentally | Stop; switch to local |
 | Change needs schema change without migration plan | Stop; design migration first |
-| SEO keyword ownership unclear | Stop; consult `seo/master-keyword-map.csv` + SEO gate |
 | Prisma 7 IDE says remove `datasource.url` | Stop; project is Prisma 6.19 — keep `url`; pin `prisma.pinToPrisma6`; trust CLI |
 | Company facts proposed in `SITE_CONFIG` / bootstrap as live overlay | Stop; use CompanyInfo SSOT |
 | User did not authorize commit / deploy | Do not commit / deploy |
@@ -81,7 +80,6 @@ Type:
 Files touched:
 DB impact:
 Security impact:
-SEO impact:
 Cache impact:
 Tests run:
 Build:

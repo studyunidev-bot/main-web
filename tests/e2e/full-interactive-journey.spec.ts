@@ -29,16 +29,16 @@ test.describe("WEBB Interactive Full Lifecycle Journeys", () => {
       data: {
         key: "homePage",
         value: {
-          studentCover: "/images/webb/hero.webp",
-          confidenceCover: "/images/webb/confidence.webp",
-          freeTrialCover: "/images/webb/trial.webp",
-          tcasMockCover: "/images/webb/tcas.webp",
+          studentCover: "/images/webb/student-hero.png",
+          confidenceCover: "/images/webb/product-cover-students.webp",
+          freeTrialCover: "/images/webb/exam-flow-both-types.webp",
+          tcasMockCover: "/images/webb/students-demo.png",
           benefits: [
             {
               id: "b-live",
               title: dynamicBenefit,
               detail: "ระบบจับเวลาเสมือนห้องสอบจริง",
-              image: "/images/webb/blueprint.webp",
+              image: "/images/webb/exam-menu-tgat-content.webp",
             },
           ],
         },

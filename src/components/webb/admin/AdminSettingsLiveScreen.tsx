@@ -44,21 +44,30 @@ export default function AdminSettingsLiveScreen({ settingsTabs, showReset }: { s
   const [notice, setNotice] = useState("");
   const paymentDemoEnabled = salesRuntime?.paymentDemoEnabled === true;
 
-  async function reload() {
-    setLoading(true); setError("");
-    try {
-      const { data, salesRuntime } = await fetchAdminSettingsApi();
-      const values = data as AdminWebbSettings;
+  function applySettings({ data, salesRuntime }: Awaited<ReturnType<typeof fetchAdminSettingsApi>>) {
+    const values = data as AdminWebbSettings;
       setSales(values.sales ?? { openSales: salesRuntime?.open ?? false });
       setSalesRuntime(salesRuntime);
       setSocial({ ...emptyWebBSocialSettings, ...values.social });
       setBranding(webbBrandingSettingsSchema.safeParse(values.branding).data ?? emptyWebBBrandingSettings);
       setHomePage(parseWebBHomeSettings(values.homePage) ?? defaultWebBHomeSettings);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "อ่านการตั้งค่าจากระบบไม่สำเร็จ"); }
+  }
+  function loadError(cause: unknown) {
+    setError(cause instanceof Error ? cause.message : "อ่านการตั้งค่าจากระบบไม่สำเร็จ");
+  }
+  async function reload() {
+    setLoading(true); setError("");
+    try { applySettings(await fetchAdminSettingsApi()); }
+    catch (cause) { loadError(cause); }
     finally { setLoading(false); }
   }
-
-  useEffect(() => { void reload(); }, []);
+  useEffect(() => {
+    let active = true;
+    void fetchAdminSettingsApi().then((data) => { if (active) applySettings(data); })
+      .catch((cause) => { if (active) loadError(cause); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
 
   async function save(key: keyof AdminWebbSettings) {
     setSaving(true); setError(""); setNotice("");

@@ -69,7 +69,11 @@ test("checkout keeps set details and the student's enrollment card groups paid T
   expect(secondPayment.status()).toBe(200);
 
   await page.goto(`${baseURL}/webb/student`, { waitUntil: "domcontentloaded" });
-  const familyName = "TGAT ความถนัดทั่วไป";
+  const families = await request.get(`${baseURL}/api/webb/home-catalog?family=TGAT`);
+  expect(families.ok()).toBe(true);
+  const family = (await families.json()).data.find((row: { code: string }) => row.code === examSet.familyCode);
+  expect(family?.name).toBeTruthy();
+  const familyName: string = family.name;
   const enrolled = page.locator(".wb-dashboard-enroll-card");
   await expect(enrolled.getByRole("button")).toHaveCount(1);
   await expect(enrolled.getByRole("button")).toHaveText(familyName);

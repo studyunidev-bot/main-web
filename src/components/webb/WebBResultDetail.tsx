@@ -1,9 +1,10 @@
 "use client";
 
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { PublicShell } from "./PublicShell";
-import { countTgat3ResultQuestions, formatResultAnswer, isTgat3ResultPart, type WeightedResultPart } from "./student/result-types";
+import { countResultQuestions, formatResultAnswer, type WeightedResultPart } from "./student/result-types";
 
 type ResultQuestion = {
   questionNumber?: string;
@@ -23,6 +24,8 @@ type ResultDetail = {
   purchase?: { subjectTitle?: string; setName?: string };
 };
 
+const points = new Intl.NumberFormat("th-TH", { maximumFractionDigits: 2 });
+
 type DetailState = "loading" | "ready" | "empty" | "error";
 
 export default function WebBResultDetail({ part }: { part: string }) {
@@ -30,12 +33,15 @@ export default function WebBResultDetail({ part }: { part: string }) {
   const [result, setResult] = useState<ResultDetail | null>(null);
   const [retryKey, setRetryKey] = useState(0);
 
+  if (useInputsChanged(part, retryKey)) {
+    setState("loading");
+    setResult(null);
+  }
   useEffect(() => {
     let active = true;
     const resultId = new URLSearchParams(window.location.search).get("result");
     const url = resultId ? `/api/webb/student/results?result=${encodeURIComponent(resultId)}` : "/api/webb/student/results";
-    setState("loading");
-    setResult(null);
+
     void fetch(url, { credentials: "same-origin", cache: "no-store" })
       .then(async (response) => ({ response, payload: await response.json().catch(() => null) }))
       .then(({ response, payload }) => {
@@ -58,9 +64,7 @@ export default function WebBResultDetail({ part }: { part: string }) {
   const examTitle = result?.exam?.productTitle || result?.purchase?.subjectTitle || "";
   const setName = result?.exam?.setName || result?.purchase?.setName || "";
   const questions = resultPart?.questions || [];
-  const tgat3Counts = resultPart && isTgat3ResultPart(resultPart) ? countTgat3ResultQuestions(questions) : null;
-  const correctCount = tgat3Counts?.correct ?? questions.filter((question) => question.correct).length;
-  const wrongCount = tgat3Counts?.wrong ?? questions.length - correctCount;
+  const counts = countResultQuestions(questions);
   const earned = questions.reduce((sum, question) => sum + question.earned, 0);
   const maximum = questions.reduce((sum, question) => sum + question.maximum, 0);
   const partPercent = resultPart && resultPart.maxScore > 0 ? Math.min(100, Math.max(0, resultPart.score / resultPart.maxScore * 100)) : 0;
@@ -89,22 +93,24 @@ export default function WebBResultDetail({ part }: { part: string }) {
                 <section className="webb-card webb-detail-score">
                   <span className="webb-kicker">{resultPart.title}</span>
                   <h2>{resultPart.title}</h2>
-                  <div className="webb-detail-score-number">{resultPart.score}<small>/{resultPart.maxScore}</small></div>
+                  <div className="webb-detail-score-number">{points.format(resultPart.score)}<small>/{resultPart.maxScore}</small></div>
                   <div className="webb-detail-progress"><span style={{ width: `${partPercent}%` }} /></div>
-                  <p>{questions.length ? `ตอบถูก ${correctCount} จาก ${questions.length} ข้อ` : "ไม่มีรายละเอียดคะแนนรายข้อในผลสอบนี้"}</p>
+                  <p>{questions.length ? `ตอบถูก ${counts.correct} จาก ${questions.length} ข้อ` : "ไม่มีรายละเอียดคะแนนรายข้อในผลสอบนี้"}</p>
                   <Link className="webb-button webb-button-primary" href="/webb/solutions">ดูเฉลยพาร์ทนี้</Link>
                 </section>
                 <section className="webb-card">
                   <div className="webb-card-heading">
-                    <div><h2>คะแนนพาร์ท</h2><p>{resultPart.score} / {resultPart.maxScore}</p></div>
+                    <div><h2>คะแนนพาร์ท</h2><p>{points.format(resultPart.score)} / {resultPart.maxScore}</p></div>
                     <span className="webb-detail-badge">ผลสอบที่เผยแพร่</span>
                   </div>
                   <div className="webb-skill-list">
-                    <div><div><b>ตอบถูก</b></div><strong>{correctCount}</strong></div>
-                    <div><div><b>{tgat3Counts ? "ตอบผิด" : "ตอบผิดหรือไม่ได้คะแนน"}</b></div><strong>{wrongCount}</strong></div>
-                    <div><div><b>{resultPart.categoryScoring ? "คะแนนดิบรวมรายข้อ" : "คะแนนรายข้อ"}</b></div><strong>{maximum ? `${earned} / ${maximum}` : "—"}</strong></div>
+                    <div><div><b>ตอบถูก</b></div><strong>{counts.correct}</strong></div>
+                    <div><div><b>ตอบผิด</b></div><strong>{counts.wrong}</strong></div>
+                    {counts.partial > 0 && <div><div><b>ถูกบางส่วน</b></div><strong>{counts.partial}</strong></div>}
+                    <div><div><b>ยังไม่ตอบ</b></div><strong>{counts.unanswered}</strong></div>
+                    <div><div><b>{resultPart.categoryScoring ? "คะแนนดิบรวมรายข้อ" : "คะแนนรายข้อ"}</b></div><strong>{maximum ? `${points.format(earned)} / ${points.format(maximum)}` : "—"}</strong></div>
                     {resultPart.categoryScoring && resultPart.categories?.map((category) => (
-                      <div key={category.categoryId}><div><b>{category.title}</b></div><strong>{category.score} / {category.maxScore}</strong></div>
+                      <div key={category.categoryId}><div><b>{category.title}</b></div><strong>{points.format(category.score)} / {category.maxScore}</strong></div>
                     ))}
                   </div>
                 </section>
@@ -120,10 +126,10 @@ export default function WebBResultDetail({ part }: { part: string }) {
                       <tr key={`${question.questionNumber || index}`}>
                         <td>{question.questionNumber || index + 1}</td>
                         <td>{formatResultAnswer(question.answer) ?? "—"}</td>
-                        <td>{question.earned} / {question.maximum}</td>
-                        <td>{question.correct ? "ถูก" : tgat3Counts && question.earned > 0
+                        <td>{points.format(question.earned)} / {points.format(question.maximum)}</td>
+                        <td>{formatResultAnswer(question.answer) === undefined ? "ยังไม่ตอบ" : question.correct ? "ถูก" : question.earned > 0
                           ? <span className="wb-badge-partial" role="img" aria-label="ถูกบางส่วน">ถูก<br />บางส่วน</span>
-                          : resultPart.categoryScoring && question.earned > 0 ? "ได้คะแนนบางส่วน" : "ไม่ได้คะแนน"}</td>
+                          : "ผิด"}</td>
                       </tr>
                     ))}</tbody>
                   </table></div>

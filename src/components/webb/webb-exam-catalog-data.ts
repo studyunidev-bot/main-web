@@ -18,7 +18,7 @@ export type CatalogOffer = {
   saleReadiness?: Pick<OfferReadiness, "purchasable" | "reasons">;
 };
 
-export type CatalogPartSettings = Pick<AdminExamPartSettings, "categories" | "categoryScoring" | "hideMultipleAnswerLabels"> & {
+export type CatalogPartSettings = Pick<AdminExamPartSettings, "scoringProfile" | "categories" | "categoryScoring" | "hideMultipleAnswerLabels"> & {
   questionCount?: number;
   questionStart?: number;
   durationMinutes?: number;

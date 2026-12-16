@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
+import { useState, type FormEvent } from "react";
 import { LuEye } from "react-icons/lu";
 import { toast } from "react-toastify";
 import WebBAdminInput from "../WebBAdminInput";
@@ -27,13 +28,13 @@ export default function CatalogSetSettingsForm({ set, canEdit, onSave, onPreview
   const [warningMinutes, setWarningMinutes] = useState(String(set.warningMinutes ?? 5));
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
+  if (useInputsChanged(set.id, set.durationMinutes, set.warningMinutes, offer?.id, offer?.name, offer?.price, offer?.payPrice)) {
     setName(offer?.name || "");
     setPrice(String(offer?.price ?? ""));
     setPayPrice(String(offer?.payPrice ?? offer?.price ?? ""));
     setDuration(String(set.durationMinutes ?? ""));
     setWarningMinutes(String(set.warningMinutes ?? 5));
-  }, [set.id, set.durationMinutes, set.warningMinutes, offer?.id, offer?.name, offer?.price, offer?.payPrice]);
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

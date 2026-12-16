@@ -1,5 +1,6 @@
 "use client";
 
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
 import { setStudentSignedIn } from "./mock-session";
 
 import Link from "next/link";
@@ -12,7 +13,7 @@ import { confirmWebBAction } from "../confirm";
 import { isLiveWebbApi } from "../webb-client-api";
 import { WebBImage } from "../WebBImage";
 import WebBSupportLinks from "../WebBSupportLinks";
-import { DEMO_AUTH_KEY, defaultWebBHomeSettings, readSocialSettings, readWebBHomeSettings, type SocialSettings } from "../demo-store";
+import { defaultWebBHomeSettings, readSocialSettings, readWebBHomeSettings, type SocialSettings } from "../demo-store";
 import { fetchPublicWebBHomeSettings } from "../homepage-settings-client";
 import { emptyWebBHomeSettings } from "../webb-home-settings-contract";
 import { fetchPublicWebBSocialSettings } from "../social-settings-client";
@@ -554,14 +555,12 @@ export function StudentOverview({
     void fetchPublicWebBSocialSettings().then((value) => { if (active) setSocialSettings(value); });
     return () => { active = false; };
   }, []);
-  useEffect(() => {
-    if (!isLiveWebbApi()) {
-      setLiveHistoryLoading(false);
-      return;
-    }
-    let active = true;
+  if (useInputsChanged(historyReloadKey)) {
     setLiveHistoryLoading(true);
     setLiveHistoryError("");
+  }
+  useEffect(() => {
+    let active = true;
     void studentHistoryApi.list().then((rows) => {
       if (!active) return;
       setLiveHistory(rows);

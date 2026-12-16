@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import type { LiveStudentResult } from "./student/StudentResults";
 import { LuArrowRight } from "react-icons/lu";
 import WebBModalPortal from "./WebBModalPortal";
 import {
@@ -15,7 +16,7 @@ import {
 } from "./student/student-fixtures";
 import { maskCitizenId, getSubResultQuestions } from "./student/result-model";
 import { StudentResultOverview } from "./student/StudentResultOverview";
-import { countTgat3ResultQuestions, formatResultAnswer, isTgat3ResultPart, RESULT_PART_COLORS, type ResultCategoryScore } from "./student/result-types";
+import { countResultQuestions, resultCountSummary, formatResultAnswer, RESULT_PART_COLORS, type ResultCategoryScore } from "./student/result-types";
 import { isLiveWebbApi } from "./webb-client-api";
 import { selectStudentResultRows } from "./student/student-results-state";
 
@@ -61,7 +62,7 @@ export type WebBFullAnalysisPdfReportProps = {
   rankPosition?: number | null;
   rankTotal?: number | null;
   parts?: AnalysisPdfPart[];
-  liveResult?: any;
+  liveResult?: Partial<LiveStudentResult> | null;
   isPreview?: boolean;
   onClose?: () => void;
 };
@@ -112,23 +113,23 @@ export default function WebBFullAnalysisPdfReport({
 
   const isSinglePart = resolvedSubjectTitle.toLowerCase().includes("tgat1") || (parts && parts.length === 1);
   const liveParts = Array.isArray(liveResult?.parts) ? liveResult.parts : [];
-  const reportParts = parts ?? liveParts.map((part: any, index: number) => ({
+  const reportParts = parts ?? liveParts.map((part, index: number) => ({
     id: part.partId,
     name: part.title,
     score: part.score,
     maxScore: part.maxScore,
     color: RESULT_PART_COLORS[index % RESULT_PART_COLORS.length],
   }));
-  const livePartSections = liveParts.flatMap((part: any) => {
+  const livePartSections = liveParts.flatMap((part) => {
     const questions = Array.isArray(part.questions) ? part.questions : [];
     const categories = Array.isArray(part.categories) ? part.categories : [];
-    const categoryGroups = categories.map((category: any) => ({
+    const categoryGroups = categories.map((category) => ({
       categoryId: category.categoryId,
       categoryTitle: category.title,
-      questions: questions.filter((question: any) => question.categoryId === category.categoryId),
-    })).filter((group: any) => group.questions.length > 0);
-    const categorizedIds = new Set(categoryGroups.map((group: any) => group.categoryId));
-    const uncategorized = questions.filter((question: any) => !categorizedIds.has(question.categoryId));
+      questions: questions.filter((question) => question.categoryId === category.categoryId),
+    })).filter((group) => group.questions.length > 0);
+    const categorizedIds = new Set<string | undefined>(categoryGroups.map((group) => group.categoryId));
+    const uncategorized = questions.filter((question) => !categorizedIds.has(question.categoryId));
     if (uncategorized.length > 0) categoryGroups.push({ categoryId: "__uncategorized", categoryTitle: "ไม่ระบุหมวด", questions: uncategorized });
     if (categoryGroups.length === 0) categoryGroups.push({ categoryId: "__uncategorized", categoryTitle: "ไม่ระบุหมวด", questions });
 
@@ -153,16 +154,17 @@ export default function WebBFullAnalysisPdfReport({
   })) : [];
   const tgat1AllQuestions = [...tgat1Q1to30, ...tgat1Q31to60];
 
-  const hasRealQuestions = Array.isArray(liveResult?.parts?.[0]?.questions) && liveResult.parts[0].questions.length > 0;
+  const firstQuestions = liveParts[0]?.questions;
+  const hasRealQuestions = Array.isArray(firstQuestions) && firstQuestions.length > 0;
   const persistedQuestions = hasRealQuestions
-    ? liveResult.parts[0].questions.map((q: any) => ({
+    ? firstQuestions.map((q) => ({
         no: Number(q.questionNumber || q.questionIndex + 1),
         ans: formatResultAnswer(q.answer) ?? "—",
         correct: Boolean(q.correct),
         score: typeof q.earned === "number" ? q.earned : (q.correct ? 1 : 0),
       }))
     : undefined;
-  const realQuestionsList = selectStudentResultRows(isLiveWebbApi(), persistedQuestions, tgat1AllQuestions);
+  const realQuestionsList = selectStudentResultRows<{ no: number; ans: string; correct: boolean; score: number | string }>(isLiveWebbApi(), persistedQuestions, tgat1AllQuestions);
 
   // TGAT2 questions 1-80 directly from getSubResultQuestions
   const tgat2Part = allowDemoReportData ? examPartReports.tgat2 : null;
@@ -428,23 +430,18 @@ export default function WebBFullAnalysisPdfReport({
 
         {isLiveWebbApi() && livePartSections.map(({ part, groups, isAnalysis }, index) => {
           const questions = Array.isArray(part.questions) ? part.questions : [];
-          const isTgat3 = isTgat3ResultPart(part);
-          const tgat3Counts = isTgat3 ? countTgat3ResultQuestions(questions, !isPreview) : null;
-          const showUnanswered = isPreview && !isTgat3;
-          const unansweredCount = showUnanswered ? questions.filter((question: any) => formatResultAnswer(question.answer) === undefined).length : 0;
-          const correctCount = tgat3Counts?.correct ?? questions.filter((question: any) => question.correct).length;
-          const wrongCount = tgat3Counts?.wrong ?? Math.max(0, questions.length - correctCount - unansweredCount);
+          const counts = countResultQuestions(questions);
           const partColor = reportParts.find((entry) => entry.id === part.partId)?.color || RESULT_PART_COLORS[0];
           const partLabel = typeof part.partCode === "string" ? part.partCode : "";
           const categories: ResultCategoryScore[] = Array.isArray(part.categories) ? part.categories : [];
           const weighted = part.categoryScoring === true;
           const analysisCategories = categories.map((category) => {
-            const rows = questions.filter((question: any) => question.categoryId === category.categoryId);
-            const earned = weighted ? category.score : rows.reduce((sum: number, question: any) => sum + Number(question.earned || 0), 0);
-            const maximum = weighted ? category.maxScore : rows.reduce((sum: number, question: any) => sum + Number(question.maximum || 0), 0);
+            const rows = questions.filter((question) => question.categoryId === category.categoryId);
+            const earned = weighted ? category.score : rows.reduce((sum: number, question) => sum + Number(question.earned || 0), 0);
+            const maximum = weighted ? category.maxScore : rows.reduce((sum: number, question) => sum + Number(question.maximum || 0), 0);
             return { id: category.categoryId, name: category.title, earned, maximum, pct: maximum > 0 ? earned / maximum * 100 : 0 };
           }).filter((category) => category.maximum > 0);
-          const hasChart = !weighted || analysisCategories.length === 2 || analysisCategories.length === 4;
+          const hasChart = analysisCategories.length === 2 || analysisCategories.length === 4;
           return (
             <section className="wb-print-sheet wb-report-sheet wb-report-detail-sheet" id={`wb-print-page-${index + 2}`} key={`${part.partId}-${isAnalysis ? "analysis" : "questions"}`}>
               <div className="wb-subresults-page">
@@ -455,22 +452,18 @@ export default function WebBFullAnalysisPdfReport({
                   </div>
                   <div className="wb-subresults-header-score">
                     <div className="wb-subresults-score-num"><strong>{Number(part.score || 0).toFixed(1)}</strong><span>/{part.maxScore || 100}</span></div>
-                    <div className="wb-subresults-meta-desktop">· ถูก {correctCount} · ผิด {wrongCount}{showUnanswered && ` · ยังไม่ตอบ ${unansweredCount}`} / {questions.length} ข้อ</div>
+                    <div className="wb-subresults-meta-desktop">{resultCountSummary(counts)} / {questions.length} ข้อ</div>
                   </div>
                 </header>
 
                 {groups.length > 0 && <div className={`wb-subresults-grid is-${groups.length}-skills`}>
-                  {groups.map((group: any) => {
+                  {groups.map((group) => {
                     const groupQuestions = group.questions;
-                    const tgat3GroupCounts = isTgat3 ? countTgat3ResultQuestions(groupQuestions, !isPreview) : null;
-                    const fullCreditCount = groupQuestions.filter((question: any) => question.correct).length;
-                    const groupCorrect = tgat3GroupCounts?.correct ?? fullCreditCount;
-                    const groupWrong = tgat3GroupCounts?.wrong ?? (isPreview
-                      ? groupQuestions.filter((question: any) => !question.correct && formatResultAnswer(question.answer) !== undefined).length
-                      : groupQuestions.length - groupCorrect);
+                    const groupCounts = countResultQuestions(groupQuestions);
+                    const fullCreditCount = groupCounts.correct;
                     const category = weighted ? analysisCategories.find((entry) => entry.id === group.categoryId) : undefined;
-                    const groupEarned = category?.earned ?? groupQuestions.reduce((sum: number, question: any) => sum + Number(question.earned || 0), 0);
-                    const groupMaximum = category?.maximum ?? groupQuestions.reduce((sum: number, question: any) => sum + Number(question.maximum || 0), 0);
+                    const groupEarned = category?.earned ?? groupQuestions.reduce((sum: number, question) => sum + Number(question.earned || 0), 0);
+                    const groupMaximum = category?.maximum ?? groupQuestions.reduce((sum: number, question) => sum + Number(question.maximum || 0), 0);
                     const groupCountText = `${groupQuestions.length} ข้อ · ${weighted ? groupMaximum : groupMaximum.toFixed(0)} คะแนน`;
                     const progress = category?.pct ?? (groupQuestions.length ? fullCreditCount / groupQuestions.length * 100 : 0);
                     return <div className="wb-subresults-card is-open" key={`${group.categoryId}-${group.categoryTitle}`}>
@@ -482,9 +475,11 @@ export default function WebBFullAnalysisPdfReport({
                         <div className="wb-subresults-count-row"><span className="wb-subresults-count-text">{groupCountText}</span></div>
                         <div className="wb-subresults-card-sub-row">
                           <div className="wb-subresults-skill-badges">
-                            <span className="wb-subresults-badge-correct"><ReportCheckIcon /><span>ถูก {groupCorrect}</span></span>
+                            <span className="wb-subresults-badge-correct"><ReportCheckIcon /><span>ถูก {groupCounts.correct}</span></span>
                             <span className="wb-subresults-dot">·</span>
-                            <span className="wb-subresults-badge-wrong"><ReportCrossIcon /><span>ผิด {groupWrong}</span></span>
+                            <span className="wb-subresults-badge-wrong"><ReportCrossIcon /><span>ผิด {groupCounts.wrong}</span></span>
+                            {groupCounts.partial > 0 && <span>ถูกบางส่วน {groupCounts.partial}</span>}
+                            {groupCounts.unanswered > 0 && <span>ยังไม่ตอบ {groupCounts.unanswered}</span>}
                           </div>
                           <div className="wb-subresults-card-score"><strong>{groupEarned.toFixed(1)}</strong><span>/{groupMaximum.toFixed(1)}</span></div>
                         </div>
@@ -493,14 +488,14 @@ export default function WebBFullAnalysisPdfReport({
                       <div className="wb-subresults-table-wrap is-open">
                         <table className="wb-subresults-table">
                           <thead><tr><th>ข้อ</th><th>คำตอบ</th><th>ผล</th><th>{weighted ? "คะแนนดิบ" : "คะแนน"}</th></tr></thead>
-                          <tbody>{group.questions.map((question: any, questionIndex: number) => {
+                          <tbody>{group.questions.map((question, questionIndex: number) => {
                             const earned = Number(question.earned || 0);
                             const maximum = Number(question.maximum || 0);
                             const scoreClass = earned === 0 ? "is-wrong-score" : earned < maximum ? "is-amber-score" : "is-correct-score";
                             return <tr key={`${question.questionNumber}-${questionIndex}`}>
                               <td className="wb-col-no">{question.questionNumber}</td>
                               <td className="wb-col-ans">{formatResultAnswer(question.answer) ?? "ไม่ได้ตอบ"}</td>
-                              <td className="wb-col-result">{question.correct ? <ReportCheckIcon /> : earned > 0 ? <span className="wb-badge-partial" role="img" aria-label="ถูกบางส่วน">ถูก<br />บางส่วน</span> : <ReportCrossIcon />}</td>
+                              <td className="wb-col-result">{formatResultAnswer(question.answer) === undefined ? "ยังไม่ตอบ" : question.correct ? <ReportCheckIcon /> : earned > 0 ? <span className="wb-badge-partial" role="img" aria-label="ถูกบางส่วน">ถูก<br />บางส่วน</span> : <ReportCrossIcon />}</td>
                               <td className={`wb-col-score ${scoreClass}`}><div className="wb-score-val">{earned.toFixed(2)} / {maximum.toFixed(2)}</div></td>
                             </tr>;
                           })}</tbody>
@@ -519,12 +514,12 @@ export default function WebBFullAnalysisPdfReport({
                   <div className={`wb-subresults-radar-layout${hasChart ? "" : " is-list-only"}`}>
                     {hasChart && <div className="wb-subresults-radar-chart-box">
                       {analysisCategories.length === 2 ? <div className="wb-subresults-vertical-axis">
-                        <div className="wb-axis-point-top"><span className="wb-axis-label">{analysisCategories[0].name}</span><strong className="wb-axis-val">{analysisCategories[0].earned.toFixed(1)}</strong></div>
+                        <div className="wb-axis-point-top"><span className="wb-axis-label">{analysisCategories[0].name}</span><strong className="wb-axis-val">{analysisCategories[0].pct.toFixed(2)}%</strong></div>
                         <div className="wb-axis-line-container"><svg width="24" height="110" viewBox="0 0 24 110" fill="none" aria-hidden="true">
                           <line x1="12" y1="12" x2="12" y2="98" stroke={partColor} strokeWidth="2.5" />
                           <circle cx="12" cy="12" r="5" fill={partColor} /><circle cx="12" cy="98" r="5" fill={partColor} />
                         </svg></div>
-                        <div className="wb-axis-point-bottom"><span className="wb-axis-label">{analysisCategories[1].name}</span><strong className="wb-axis-val">{analysisCategories[1].earned.toFixed(1)}</strong></div>
+                        <div className="wb-axis-point-bottom"><span className="wb-axis-label">{analysisCategories[1].name}</span><strong className="wb-axis-val">{analysisCategories[1].pct.toFixed(2)}%</strong></div>
                       </div> : (() => {
                         const scores = [0, 1, 2, 3].map((position) => analysisCategories[position]?.pct ?? 0);
                         const points = [
@@ -541,13 +536,13 @@ export default function WebBFullAnalysisPdfReport({
                           <polygon className="wb-radar-area" points={points.map(([x, y]) => `${x},${y}`).join(" ")} style={{ stroke: partColor, fill: `${partColor}20` }} />
                           {points.map(([x, y], pointIndex) => <circle key={pointIndex} cx={x} cy={y} r="5" style={{ fill: partColor }} />)}
                           <text x="230" y="18" textAnchor="middle" fontWeight="600">{analysisCategories[0]?.name}</text>
-                          <text x="230" y="32" textAnchor="middle" fontWeight="700">{analysisCategories[0]?.earned.toFixed(1)}</text>
+                          <text x="230" y="32" textAnchor="middle" fontWeight="700">{analysisCategories[0]?.pct.toFixed(2)}%</text>
                           <text x="360" y="130" textAnchor="start" fontWeight="600">{analysisCategories[1]?.name}</text>
-                          <text x="360" y="145" textAnchor="start" fontWeight="700">{analysisCategories[1]?.earned.toFixed(1)}</text>
+                          <text x="360" y="145" textAnchor="start" fontWeight="700">{analysisCategories[1]?.pct.toFixed(2)}%</text>
                           <text x="230" y="252" textAnchor="middle" fontWeight="600">{analysisCategories[2]?.name}</text>
-                          <text x="230" y="266" textAnchor="middle" fontWeight="700">{analysisCategories[2]?.earned.toFixed(1)}</text>
+                          <text x="230" y="266" textAnchor="middle" fontWeight="700">{analysisCategories[2]?.pct.toFixed(2)}%</text>
                           <text x="100" y="130" textAnchor="end" fontWeight="600">{analysisCategories[3]?.name}</text>
-                          <text x="100" y="145" textAnchor="end" fontWeight="700">{analysisCategories[3]?.earned.toFixed(1)}</text>
+                          <text x="100" y="145" textAnchor="end" fontWeight="700">{analysisCategories[3]?.pct.toFixed(2)}%</text>
                         </svg></div>;
                       })()}
                     </div>}

@@ -1143,6 +1143,7 @@ export default function WebBExamCatalog({
           scoreMaximum: settings.scoreMaximum ?? 100,
           responseMode: previous?.responseMode ?? "single" as const,
           categories: previous?.categories || [],
+          scoringProfile: previous?.scoringProfile,
           categoryScoring: previous?.categoryScoring,
           hideMultipleAnswerLabels: previous?.hideMultipleAnswerLabels,
           answers: (settings.answers?.length ? settings.answers : previous?.answers || []).map((answer, index) => ({ ...answer,

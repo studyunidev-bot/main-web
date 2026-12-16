@@ -1,5 +1,6 @@
 "use client";
 
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
 import AdminSelect from "@/components/ui/AdminSelect";
 import { useContext, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
@@ -21,6 +22,7 @@ import AdminExamVersionPanel from "./admin/AdminExamVersionPanel";
 import AdminTrialExamDraftFields, { type TrialDraftEditor } from "./admin/AdminTrialExamDraftFields";
 import AdminTrialExamEditorPanel, { AdminTrialExamNameField } from "./admin/AdminTrialExamEditorPanel";
 import { TrialExamEditorContext } from "./admin/TrialExamEditorContext";
+import { examScoringProfiles, isExamScoringProfile, requiresProfileCategories, type ExamScoringProfile } from "./admin/exam-scoring-profiles";
 import { adminExamResponseModes, describeCategoryScoringIssue, validateAdminExamPartSettings, type AdminExamPartAnswer, type AdminExamPartSettings } from "./admin/admin-exam-part-settings-contract";
 import { toAuthoredPdfAnswer, toAuthoredPdfAnswers } from "./admin/authored-pdf-answer";
 import { getExamVersion, publishExamVersionRecord, refreshExamVersionList, refreshExamVersions, type ExamVersionWarning } from "./admin/exam-version-store";
@@ -283,10 +285,13 @@ function WebBAdminContentEditor({ model, draft }: { model: WebBAdminContentScree
   const draftSavedLabel = `บันทึกฉบับร่าง${sectionSettingsDraft?.id === settingsPartId ? ` ${sectionSettingsDraft.title}` : ""}แล้ว`;
   const [savedDraftPdf, setSavedDraftPdf] = useState<{ scope: string; url: string } | null>(null);
   const draftPdfUrl = savedDraftPdf?.scope === partScope ? savedDraftPdf.url : "";
-  useEffect(() => {
-    let active = true;
+  if (useInputsChanged(selectedExamSet?.id, settingsPartId, partScope)) {
     setPartSaveStatus(null);
     setSavedDraftPdf(null);
+  }
+  useEffect(() => {
+    let active = true;
+
     if (isLiveWebbAdmin() && selectedExamSet?.id && settingsPartId) {
       void fetchAdminExamContentStatusApi(selectedExamSet.id, settingsPartId)
         .then((value) => {
@@ -300,6 +305,7 @@ function WebBAdminContentEditor({ model, draft }: { model: WebBAdminContentScree
   }, [selectedExamSet?.id, settingsPartId, partScope]);
   const [categoryModalOpen, setCategoryModalOpen] = useState(false);
   const [categoryModalDraft, setCategoryModalDraft] = useState<NonNullable<DemoExamSectionSetting["categories"]>>([]);
+  const [profileDraft, setProfileDraft] = useState<ExamScoringProfile>("authored");
   const [categoryScoringDraft, setCategoryScoringDraft] = useState(false);
   const [categoryAssignmentDraft, setCategoryAssignmentDraft] = useState<Array<string | undefined>>([]);
   const [categoryRange, setCategoryRange] = useState({ start: "", end: "", categoryId: "" });
@@ -343,19 +349,7 @@ function WebBAdminContentEditor({ model, draft }: { model: WebBAdminContentScree
     if (selectedExamSet) setTrialPreviewOpen(true);
   }
 
-  useEffect(() => {
-    if (!isLiveWebbAdmin() || !selectedExamSet || !selectedExamProduct || selectedExamSet.id.includes(":")) {
-      setLivePartDefinitions([]);
-      setLiveVersions([]);
-      setLivePartsError("");
-      setLiveVersionsError("");
-      setLiveVersionsLoading(false);
-      return;
-    }
-    let active = true;
-    setLivePartsError("");
-    setLiveVersionsError("");
-    const isProductInSet =
+  const isProductInSet = selectedExamProduct && selectedExamSet && (
       selectedExamSet.productId === selectedExamProduct.id ||
       selectedExamProduct.examSetId === selectedExamSet.id ||
       selectedExamSet.id === selectedExamProduct.id ||
@@ -365,35 +359,36 @@ function WebBAdminContentEditor({ model, draft }: { model: WebBAdminContentScree
           p.code?.toLowerCase() === selectedExamProduct.id.toLowerCase() ||
           selectedExamProduct.requiredPartIds?.includes(p.id) ||
           selectedExamProduct.sectionIds?.includes(p.code),
-      );
-
-    if (!isProductInSet) {
-      setLivePartDefinitions([]);
-      setLiveVersions([]);
-      setLiveVersionsError("Product และ Exam Set ที่เลือกไม่มีความสัมพันธ์ใน WebB Catalog");
-      setLiveVersionsLoading(false);
-      return;
-    }
-    setLiveVersionsLoading(true);
-    setLiveVersionsError("");
+      ));
+  const validSelection = Boolean(isProductInSet && selectedExamSet && !selectedExamSet.id.includes(":"));
+  if (useInputsChanged(selectedExamSet?.id, selectedExamProduct?.id, validSelection, activeScreen)) {
+    setLivePartsError("");
+    setLiveVersionsError(selectedExamSet && selectedExamProduct && !selectedExamSet.id.includes(":") && !isProductInSet
+      ? "Product และ Exam Set ที่เลือกไม่มีความสัมพันธ์ใน WebB Catalog" : "");
+    setLiveVersionsLoading(validSelection);
     setVersionDiagnostics(null);
     setSelectedVersionId("");
-    if (selectedExamSet.parts && selectedExamSet.parts.length > 0) {
-      setLivePartDefinitions(selectedExamSet.parts.map((part) => ({
-        ...part,
-        examSetId: selectedExamSet.id,
-        settings: part.settings ?? null,
-      })));
-    } else {
-      setLivePartDefinitions([]);
-      void fetchAdminExamPartsApi(selectedExamSet.id).then((parts) => {
+    setLiveVersions([]);
+  }
+  if (useInputsChanged(selectedExamSet?.id, selectedExamSet?.parts, validSelection)) {
+    setLivePartDefinitions(validSelection && selectedExamSet?.parts ? selectedExamSet.parts.map((part) => ({
+      ...part, examSetId: selectedExamSet.id, settings: part.settings ?? null,
+    })) : []);
+  }
+  const boundSetId = selectedExamSet?.id;
+  const boundProductId = selectedExamProduct?.id;
+  const hasCatalogParts = Boolean(selectedExamSet?.parts?.length);
+  useEffect(() => {
+    if (!validSelection || !boundSetId || !boundProductId) return;
+    let active = true;
+    if (!hasCatalogParts) {
+      void fetchAdminExamPartsApi(boundSetId).then((parts) => {
         if (active) setLivePartDefinitions(parts);
       }).catch((error) => {
         if (active) setLivePartsError(error instanceof Error ? error.message : "โหลดพาร์ทจาก WebB API ไม่สำเร็จ");
       });
     }
-    setLiveVersions([]);
-    void refreshExamVersionList(selectedExamSet.id, selectedExamProduct.id).then(({ versions, invalidVersions: invalid }) => {
+    void refreshExamVersionList(boundSetId, boundProductId).then(({ versions, invalidVersions: invalid }) => {
       if (active) {
         setLiveVersions(versions);
         setVersionDiagnostics({ scope: versionScope, warnings: invalid });
@@ -407,7 +402,7 @@ function WebBAdminContentEditor({ model, draft }: { model: WebBAdminContentScree
             reversed[0];
         if (preferredDraft) {
           setSelectedVersionId(preferredDraft.manifest.examVersionId);
-          if (selectedExamProduct.id === "tgat3" && preferredDraft.content?.tgat3Rules?.length) {
+          if (boundProductId === "tgat3" && preferredDraft.content?.tgat3Rules?.length) {
             setTgat3Rules([...preferredDraft.content.tgat3Rules]);
           }
         }
@@ -418,7 +413,7 @@ function WebBAdminContentEditor({ model, draft }: { model: WebBAdminContentScree
       if (active) setLiveVersionsLoading(false);
     });
     return () => { active = false; };
-  }, [selectedExamSet?.id, selectedExamProduct?.id]);
+  }, [boundSetId, boundProductId, validSelection, hasCatalogParts, activeScreen, versionScope, setTgat3Rules]);
 
   useEffect(() => {
     if (!selectedDocumentPartId || !liveUploadParts.some((part) => part.id === selectedDocumentPartId)) {
@@ -612,6 +607,7 @@ function WebBAdminContentEditor({ model, draft }: { model: WebBAdminContentScree
       scoreMaximum: draft.scoreMaximum || previous?.scoreMaximum || 0,
       responseMode: (draft.responseMode || previous?.responseMode || "single") as "single" | "multiple" | "linked",
       categories: draft.categories ?? previous?.categories ?? [],
+      scoringProfile: draft.scoringProfile ?? previous?.scoringProfile,
       categoryScoring: draft.categoryScoring ?? previous?.categoryScoring,
       hideMultipleAnswerLabels: draft.hideMultipleAnswerLabels ?? previous?.hideMultipleAnswerLabels,
       answers,
@@ -804,6 +800,7 @@ function WebBAdminContentEditor({ model, draft }: { model: WebBAdminContentScree
     if (!categorySettings) return;
     setCategoryTargetQuestionIndex(targetQuestionIndex);
     setCategoryModalDraft((categorySettings.categories || []).map((category) => ({ ...category })));
+    setProfileDraft(categorySettings.scoringProfile ?? "authored");
     setCategoryScoringDraft(categorySettings.categoryScoring === true);
     setCategoryAssignmentDraft(Array.from({ length: categoryQuestionCount }, (_, index) => answerScoringRules[index]?.categoryId));
     setCategoryRange({ start: "", end: "", categoryId: "" });
@@ -853,7 +850,7 @@ function WebBAdminContentEditor({ model, draft }: { model: WebBAdminContentScree
     const newlyAdded = categories.filter((category) => !previousIds.has(category.id));
     const latestAdded = newlyAdded[newlyAdded.length - 1];
     const validIds = new Set(categories.map((category) => category.id));
-    setSectionSettingsDraft({ ...categorySettings, categories, categoryScoring: categoryScoringDraft });
+    setSectionSettingsDraft({ ...categorySettings, categories, scoringProfile: profileDraft, categoryScoring: categoryScoringDraft });
     const assignments = categoryAssignmentDraft.map((id) => id && validIds.has(id) ? id : undefined);
     const targetIndex = categoryTargetQuestionIndex ?? (categoryScoringDraft ? -1 : assignments.findIndex((id) => !id));
     if (latestAdded && targetIndex >= 0 && targetIndex < assignments.length &&
@@ -1167,7 +1164,7 @@ function WebBAdminContentEditor({ model, draft }: { model: WebBAdminContentScree
                           ? "คลังข้อสอบและเฉลยคำตอบ"
                           : `ตั้งค่าโครงสร้าง ${settingsForDisplay.title}`}
                       </h3>
-                    
+
                     </div>
                     {usesCombinedSave && (
                       <div className="flex items-center gap-2">
@@ -1185,7 +1182,7 @@ function WebBAdminContentEditor({ model, draft }: { model: WebBAdminContentScree
                   {isLiveWebbAdmin() && settingsParts.length > 1 && (
                     embedded ? (
                       <div className="mt-3 flex items-center gap-2 text-xs">
-                      
+
                       </div>
                     ) : (
                       <label className="mt-3 grid gap-1 text-xs font-semibold">
@@ -1357,7 +1354,7 @@ function WebBAdminContentEditor({ model, draft }: { model: WebBAdminContentScree
                         </small>
                       )}
                     </label>
-                 
+
                     {isLiveWebbAdmin() && (selectedLiveVersion || draftPdfUrl) && (
                       <div className="space-y-2 " aria-label="ไฟล์ PDF ที่อ่านกลับจาก API">
                         {draftPdfUrl ? (
@@ -1679,7 +1676,7 @@ function WebBAdminContentEditor({ model, draft }: { model: WebBAdminContentScree
                         : saveStatus.state === "published" ? "เผยแพร่แล้ว" : saveStatus.reason}
                     </p>}
                   </div>
-             
+
                 </div>
 
                 {categoryScoringIssue && <p role="status" className="text-xs font-semibold text-amber-800">{categoryScoringIssue}</p>}
@@ -1986,9 +1983,20 @@ function WebBAdminContentEditor({ model, draft }: { model: WebBAdminContentScree
             </div>
             <div className="mt-4 max-h-[55vh] space-y-2 overflow-y-auto p-1">
               {isLiveWebbAdmin() && <label className="mb-3 flex items-center gap-2 text-sm font-semibold">
-                <WebBAdminInput type="checkbox" checked={categoryScoringDraft}
+                <WebBAdminInput type="checkbox" disabled={requiresProfileCategories(profileDraft)} checked={categoryScoringDraft}
                   onChange={(event) => setCategoryScoringDraft(event.target.checked)} />
                 คิดคะแนนตามคะแนนเต็มของหมวด
+              </label>}
+              {isLiveWebbAdmin() && <label className="mb-3 block text-sm font-semibold">
+                เกณฑ์ตรวจชุดจำลองก่อนเผยแพร่
+                <AdminSelect ariaLabel="เกณฑ์ตรวจชุดจำลองก่อนเผยแพร่" value={profileDraft}
+                  options={[{ value: "authored", label: "ตามค่าที่กำหนดในชุดสอบ" },
+                    ...Object.entries(examScoringProfiles).map(([value, profile]) => ({ value, label: profile.label }))]}
+                  onChange={(value) => {
+                    if (!isExamScoringProfile(value)) return;
+                    setProfileDraft(value);
+                    if (requiresProfileCategories(value)) setCategoryScoringDraft(true);
+                  }} />
               </label>}
               {categoryModalDraft.length === 0 && <p className="rounded-lg bg-slate-50 px-3 py-4 text-sm text-slate-600">ยังไม่มีหมวด เพิ่มชื่อหมวดตามโครงสร้างจริงของข้อสอบนี้</p>}
               {categoryModalDraft.map((category, index) => (

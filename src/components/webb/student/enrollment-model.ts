@@ -1,5 +1,6 @@
 "use client";
 
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
 import { migrateLegacyExamState } from "./mock-exam-state";
 
 import { useEffect, useState } from "react";
@@ -126,35 +127,27 @@ export function useEnrolledExamState() {
   const [loading, setLoading] = useState<boolean>(isLiveWebbApi());
   const [error, setError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
+  if (useInputsChanged(reloadKey) && (isLiveWebbApi())) {
+    setLoading(true);
+    setError("");
+  }
   useEffect(() => {
-    if (isLiveWebbApi()) {
-      let active = true;
-      setLoading(true);
-      setError("");
-      void fetchWebbEntitlementsApi()
-        .then((rows) => {
-          if (!active) return;
-          if (rows === null) throw new Error("ไม่สามารถโหลดสิทธิ์สอบได้");
-          setItems(mapWebbEntitlements(rows));
-          setLoading(false);
-        })
-        .catch((cause: unknown) => {
-          if (!active) return;
-          setItems([]);
-          setError(cause instanceof Error ? cause.message : "ไม่สามารถโหลดรายการสอบได้ กรุณาลองใหม่อีกครั้ง");
-          setLoading(false);
-        });
-      return () => { active = false; };
-    }
-    const refresh = () => setItems(readEnrolledExams());
-    refresh();
-    setLoading(false);
-    window.addEventListener("storage", refresh);
-    window.addEventListener("webb-demo-purchases-updated", refresh);
-    return () => {
-      window.removeEventListener("storage", refresh);
-      window.removeEventListener("webb-demo-purchases-updated", refresh);
-    };
+    let active = true;
+
+    void fetchWebbEntitlementsApi()
+      .then((rows) => {
+        if (!active) return;
+        if (rows === null) throw new Error("ไม่สามารถโหลดสิทธิ์สอบได้");
+        setItems(mapWebbEntitlements(rows));
+        setLoading(false);
+      })
+      .catch((cause: unknown) => {
+        if (!active) return;
+        setItems([]);
+        setError(cause instanceof Error ? cause.message : "ไม่สามารถโหลดรายการสอบได้ กรุณาลองใหม่อีกครั้ง");
+        setLoading(false);
+      });
+    return () => { active = false; };
   }, [reloadKey]);
   return { items, loading, error, reload: () => setReloadKey((value) => value + 1) };
 }

@@ -28,6 +28,7 @@ export function validateDraftScoringEntries(
     }
     if (!rule) continue;
     const allowed = response.type === "numeric" ? ["exact-match", "numeric-tolerance"]
+      : response.type === "linked" && response.config.responseIds.length === 3 ? ["exact-match", "three-statement"]
       : response.type === "multiple-choice" ? ["exact-match", "weighted-multiple"] : ["exact-match"];
     if (typeof rule.algorithm !== "string" || !allowed.includes(rule.algorithm) || rule.algorithmVersion !== 1 ||
       typeof rule.maxScore !== "number" || !Number.isFinite(rule.maxScore) || rule.maxScore <= 0) {
@@ -38,6 +39,6 @@ export function validateDraftScoringEntries(
       algorithm: rule.algorithm, version: 1, response: normalizedKey?.valid ? normalizedKey.normalized : key.value,
       answerKey: key.value, maxScore: rule.maxScore, config: rule.config,
     });
-    if (probe.status !== "scored") throw new TypeError(`Scoring rule for ${question.id} is invalid`);
+    if (probe.status !== "scored" || probe.score !== rule.maxScore) throw new TypeError(`Scoring rule for ${question.id} is invalid`);
   }
 }

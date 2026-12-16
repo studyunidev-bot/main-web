@@ -2,9 +2,9 @@
 
 สำหรับ Tester ที่ตรวจ WebB หลังบ้าน ↔ หน้าบ้านบน `npm run dev` ให้เริ่มจาก [แผน UAT E2E WebB v3](WEBB_ADMIN_STUDENT_E2E_PLAN_V3.md) และ [วิธีรัน Playwright ในเครื่อง](../03-development/WEBB_E2E_LOCAL_RUN.md) ใช้ PostgreSQL, Live API และเกณฑ์เลือกทดสอบตามความเสี่ยงของ `AGENTS.md`
 
-**Evidence roots (committed):** curated `qa/` + `seo/` maps, `cleanup-audit/`, `docs/sdlc/`  
+**Evidence roots (committed):** curated `qa/`, `cleanup-audit/`, `docs/sdlc/`
 **Baseline plan reference:** `qa/TEST_PLAN.md`, `qa/TEST_CASES.md`, `qa/TEST_RESULTS.md`  
-**Optional local dumps:** `qa/_evidence/`, `qa/_raw/`, `seo/_raw/` (see CURRENT_STATE.md)
+**Optional local dumps:** `qa/_evidence/`, `qa/_raw/` (see CURRENT_STATE.md)
 
 ---
 
@@ -30,7 +30,6 @@ unless such tests are actually present and maintained.
 | Integration | Actions ↔ DB ↔ UI paths | Admin save → frontend/metadata observation | Partial scripts |
 | Regression | Prior money pages / URLs still correct | URL crawl CSVs, keyword checks | Scripted crawl |
 | Database | Schema drift, migrations, integrity | `prisma migrate`, `migrate diff`, integrity notes | CLI + docs |
-| SEO | HTTP/title/H1/canonical/sitemap/schema/owners | SEO gate checklist + seo/ maps | Scripted + manual |
 | Security | AuthN/Z, validation, upload, headers | Security gate + baseline audit probes | Manual/scripted probes |
 | Build | Production build succeeds | `npm run build` | Automated command |
 | Typecheck | TS correctness | `npx tsc --noEmit` | Automated command |
@@ -56,7 +55,7 @@ Hard gate: do not run destructive CMS/DB experiments against Production.
 1. Typecheck PASS  
 2. Build PASS  
 3. Functional checks for touched acceptance criteria  
-4. Security and/or SEO gate when risk applies  
+4. Security gate when risk applies
 
 ---
 
@@ -73,4 +72,3 @@ Hard gate: do not run destructive CMS/DB experiments against Production.
 
 - [TEST_CASE_TEMPLATE.md](./TEST_CASE_TEMPLATE.md)
 - [SECURITY_GATE.md](./SECURITY_GATE.md)
-- [SEO_GATE.md](./SEO_GATE.md)

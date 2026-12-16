@@ -44,7 +44,7 @@ test("authored scores use both linked selections once and the configured number 
   assert.deepEqual(grade(0, ["6", "3"]), { earned: 0, maximum: 2 });
   assert.deepEqual(grade(0, ["6"]), { earned: 0, maximum: 2 });
   assert.deepEqual(grade(2, [null, null, "3"]), { earned: 0.5, maximum: 1 });
-  assert.deepEqual(grade(3, [null, null, null, ["1", "6", "3"]]), { earned: 0.8333, maximum: 1 });
+  assert.deepEqual(grade(3, [null, null, null, ["1", "6", "3"]]), { earned: 5 / 6, maximum: 1 });
   assert.deepEqual(grade(3, [null, null, null, []]), { earned: 0, maximum: 1 });
   assert.equal(gradeAuthoredPdfAnswer({ value: "1", score: 1 }, "1", 4, () => "1"), null);
 });
@@ -107,4 +107,12 @@ test("resaving TGAT3 cleans identical linked pairs and serializes their locked c
   rules[0].acceptedPairs!.push({ ...pair, score: 1 });
   const conflict = { ...fixed, answers: toAuthoredPdfAnswers(rules, []) };
   assert.equal(describeAuthoredPdfAnswerIssues(conflict), "ตรวจประเภทคำตอบ คู่คำตอบ หรือคะแนนของข้อ 141");
+});
+
+test("a PDF rule must have an attainable full score before publication; old snapshots remain readable", () => {
+  const parsed = validateAdminExamPartSettings(settings)!;
+  parsed.answers![2].scoring = { mode: "weighted", weightedScores: { "3": 0.5 } };
+  assert.deepEqual(validatePdfVersionPart(part(parsed)), []);
+  assert.ok(validatePdfVersionPart(part(parsed), { forPublication: true }).includes("pdf-full-score-unreachable:new-part:3"));
+  assert.match(describeAuthoredPdfAnswerIssues(parsed)!, /143/);
 });

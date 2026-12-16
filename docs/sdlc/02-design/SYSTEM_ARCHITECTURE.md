@@ -113,4 +113,3 @@ ADR: [adr/ADR-001-company-settings-ssot.md](./adr/ADR-001-company-settings-ssot.
 
 - [DATABASE_ARCHITECTURE.md](./DATABASE_ARCHITECTURE.md)
 - [SECURITY_ARCHITECTURE.md](./SECURITY_ARCHITECTURE.md)
-- [SEO_ARCHITECTURE.md](./SEO_ARCHITECTURE.md)

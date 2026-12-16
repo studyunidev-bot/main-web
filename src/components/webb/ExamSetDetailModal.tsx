@@ -3,15 +3,7 @@
 import { useContext, useEffect, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import Link from "next/link";
 import { toast } from "react-toastify";
-import {
-  LuDownload,
-  LuEye,
-  LuPencil,
-  LuPlus,
-  LuTags,
-  LuTrash2,
-  LuX,
-} from "react-icons/lu";
+import { LuDownload, LuPencil, LuPlus, LuTags, LuTrash2, LuX } from "react-icons/lu";
 import AdminSelect from "@/components/ui/AdminSelect";
 import WebBModalPortal from "./WebBModalPortal";
 import { confirmWebBAction } from "./confirm";
@@ -19,11 +11,7 @@ import { AdminSwitch } from "./WebBAdminPrimitives";
 import { fetchAdminExamPartControlsApi, setAdminExamPartAvailabilityApi, type AdminExamPartControls } from "./admin/webb-admin-api";
 import { safeRandomUUID } from "@/lib/safe-uuid";
 import { inputClass, primaryButton, secondaryButton } from "./admin/catalog-styles";
-import { getCatalogSetOffer, isCatalogSetOnSale, type CatalogFamily,
-  type CatalogSet,
-  type CatalogSubject,
-  type CatalogPartSettings,
-} from "./webb-exam-catalog-data";
+import { getCatalogSetOffer, isCatalogSetOnSale, type CatalogFamily, type CatalogSet, type CatalogSubject } from "./webb-exam-catalog-data";
 import type { SetManagementTab } from "./admin/catalog-view-model";
 import CatalogSetSettingsForm, { type CatalogSetSettingsInput } from "./admin/CatalogSetSettingsForm";
 import CatalogSubjectNames from "./admin/CatalogSubjectNames";
@@ -47,7 +35,7 @@ export type ExamSetDetailModalModel = {
   closeModal: () => void;
   openFamilyContentEditor: (family: CatalogFamily) => void;
   canEdit: boolean;
-  flowText: (flow: any) => string;
+  flowText: (flow: CatalogFamily["flow"]) => string;
   setSubjectId: Dispatch<SetStateAction<string>>;
   setSetId: Dispatch<SetStateAction<string>>;
   sets: CatalogSet[];

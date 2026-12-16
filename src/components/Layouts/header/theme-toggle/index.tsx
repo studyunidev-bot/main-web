@@ -1,6 +1,6 @@
+import { useHydrated } from "@/hooks/use-hydrated";
 import { cn } from "@/lib/utils";
 import { useTheme } from "@wrksz/themes/client";
-import { useEffect, useState } from "react";
 import { Moon, Sun } from "./icons";
 
 const THEMES = [
@@ -16,11 +16,9 @@ const THEMES = [
 
 export function ThemeToggleSwitch() {
   const { setTheme, theme } = useTheme();
-  const [mounted, setMounted] = useState(false);
+  const mounted = useHydrated();
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+
 
   if (!mounted) {
     return null;

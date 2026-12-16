@@ -49,7 +49,7 @@ export function buildExamSaveSnapshot(input: {
     if (part.contentMode === "PDF") {
       const pdfIssues = validatePdfVersionPart({
         partId, contentMode: "PDF", metadataSnapshot: settings, answerSlots: part.slots,
-      });
+      }, { forPublication: true });
       issues.push(...pdfIssues.map((issue) => ({ partId, code: issue.split(":")[0] })));
       if (artifacts.length !== 1) {
         issues.push({ partId, code: artifacts.length ? "pdf-artifact-ambiguous" : "pdf-artifact-missing" });

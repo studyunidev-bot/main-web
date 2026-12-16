@@ -47,17 +47,23 @@ export function isTgat3ResultPart(part: { partId: string; partCode?: string | nu
   return /^tgat[\s_-]*3(?:-part)?$/i.test(part.partId) || /^tgat[\s_-]*3(?:\s|$)/i.test(part.title?.trim() ?? "");
 }
 
-export function countTgat3ResultQuestions(
-  questions: readonly { earned: number; answer?: unknown }[],
-  countUnansweredAsWrong = true,
-) {
-  let correct = 0;
-  let wrong = 0;
-  for (const question of questions) {
-    if (question.earned > 0) correct++;
-    else if (countUnansweredAsWrong || formatResultAnswer(question.answer) !== undefined) wrong++;
-  }
-  return { correct, wrong };
+type GradedResponse = { answer?: unknown; correct: boolean; earned: number };
+
+export function resultQuestionStatus(question: GradedResponse) {
+  if (formatResultAnswer(question.answer) === undefined) return "unanswered";
+  if (question.correct) return "correct";
+  return question.earned > 0 ? "partial" : "wrong";
+}
+
+export function countResultQuestions(questions: readonly GradedResponse[]) {
+  const counts = { correct: 0, wrong: 0, unanswered: 0, partial: 0 };
+  for (const question of questions) counts[resultQuestionStatus(question)]++;
+  return counts;
+}
+
+export function resultCountSummary(counts: ReturnType<typeof countResultQuestions>) {
+  const partial = counts.partial ? ` · ถูกบางส่วน ${counts.partial}` : "";
+  return `· ถูก ${counts.correct} · ผิด ${counts.wrong}${partial} · ยังไม่ตอบ ${counts.unanswered}`;
 }
 
 export type PreviewResultPart = WeightedResultPart & {

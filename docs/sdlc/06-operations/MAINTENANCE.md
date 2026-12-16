@@ -10,7 +10,7 @@ Recommended recurring operations for ThaiBusinessMate. Adjust cadence to team ca
 | --- | --- |
 | Weekly | Broken link spot-check on money pages; 404 spike awareness |
 | Monthly | Dependency review (security advisories); SEO owner/money page sample; backup verification |
-| Quarterly | Security review vs SECURITY_ARCHITECTURE debt; full SEO gate sample; performance pass on home + key services |
+| Quarterly | Security review vs SECURITY_ARCHITECTURE debt; performance pass on home + key services |
 | Per release | Release checklist; changelog |
 | After incidents | Prevention items into backlog + ADR/SRS updates if needed |
 

@@ -8,7 +8,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { FaFacebookF, FaInstagram, FaLine, FaTiktok, FaYoutube } from "react-icons/fa6";
 import { LuMail, LuMessageCircle, LuX } from "react-icons/lu";
-import { DEMO_AUTH_KEY, defaultSocialSettings, readDemoAccount, readSocialSettings, type SocialSettings } from "./demo-store";
+import { defaultSocialSettings, readDemoAccount, readSocialSettings, type SocialSettings } from "./demo-store";
 import { fetchPublicWebBSiteSettings } from "./social-settings-client";
 import { emptyWebBBrandingSettings, emptyWebBSocialSettings, getWebBSupportChannels, type WebBBrandingSettings } from "./webb-social-settings-contract";
 import { WebBImage } from "./WebBImage";
@@ -271,7 +271,7 @@ export function PublicShell({ children, onStudentSessionChange }: {
     return () => document.removeEventListener("pointerdown", closeOnOutsideClick);
   }, [socialOpen]);
 
-  function SignupAction({ mobile = false }: { mobile?: boolean }) {
+  function renderSignupAction(mobile = false) {
     if (studentLoggedIn) {
       return <Link className="wb-pill-button wb-pill-yellow" href="/webb/products" onClick={() => mobile && setMenuOpen(false)}>สมัครสอบ</Link>;
     }
@@ -283,7 +283,7 @@ export function PublicShell({ children, onStudentSessionChange }: {
     );
   }
 
-  function AccountAction({ mobile = false }: { mobile?: boolean }) {
+  function renderAccountAction(mobile = false) {
     if (!studentLoggedIn) return null;
     return (
       <Link
@@ -311,8 +311,8 @@ export function PublicShell({ children, onStudentSessionChange }: {
             ))}
           </nav>
           <div className="wb-header-actions">
-            <SignupAction />
-            <AccountAction />
+            {renderSignupAction()}
+            {renderAccountAction()}
           </div>
           <button
             className="wb-menu-toggle"
@@ -362,8 +362,8 @@ export function PublicShell({ children, onStudentSessionChange }: {
                 ))}
               </div>
               <div className="wb-mobile-actions">
-                {studentLoggedIn && <AccountAction mobile />}
-                <SignupAction mobile />
+                {studentLoggedIn && renderAccountAction(true)}
+                {renderSignupAction(true)}
                 <button className="wb-header-help" type="button" onClick={() => { setMenuOpen(false); setHelpOpen(true); }}>ขอความช่วยเหลือ</button>
               </div>
             </div>

@@ -23,6 +23,8 @@ function isolatedDatabaseUrl() {
 }
 
 test('Paid attempt resumes after reload, and retry approval clears the previous round', async ({ request, page }) => {
+  // This journey crosses checkout, the exam room, student requests and Admin approval on a cold dev server.
+  test.setTimeout(90_000);
   const db = new Client({ connectionString: isolatedDatabaseUrl() });
   await db.connect();
   try {

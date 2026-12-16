@@ -1,30 +1,25 @@
 "use client";
 
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
 import { createCanonicalRetryRequest, rejectCanonicalRetryRequest } from "./demo-store";
 import { newMockId } from "./student/canonical-identity";
 import { readAdminPermissions } from "./admin/mock-access";
 
 import Link from "next/link";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
-import { WEBB_PRODUCTS, formatThaiDateTime, formatThaiDateTimeValue } from "./data";
-import {
-  productsOverlap,
-  approveCanonicalRetryRequest,
-  readDemoPurchases,
-  safeRead,
-  type DemoPurchase,
-} from "./demo-store";
+import { WEBB_PRODUCTS, formatThaiDateTimeValue } from "./data";
+import { productsOverlap, approveCanonicalRetryRequest, readDemoPurchases, safeRead } from "./demo-store";
 import { WebBAdminRoleContext } from "./WebBAdminAccess";
 import { toast } from "react-toastify";
 import AdminSelect from "@/components/ui/AdminSelect";
-import { LuPlus, LuCheck, LuX, LuMessageSquare, LuImage, LuUpload, LuTrash2 } from "react-icons/lu";
+import { LuPlus, LuX, LuImage, LuUpload, LuTrash2 } from "react-icons/lu";
 import WebBModalPortal from "./WebBModalPortal";
 import WebBAdminInput from "./WebBAdminInput";
 import WebBAdminTable, {
   adminTableCellClass as td,
   adminTableHeadClass as th,
 } from "./WebBAdminTable";
-import { adminMockKey, readAdminMockPurchases, writeAdminMockPurchases, WEBB_ADMIN_MOCK_UPDATED } from "./webb-admin-mock-store";
+import { adminMockKey, readAdminMockPurchases, WEBB_ADMIN_MOCK_UPDATED } from "./webb-admin-mock-store";
 import { approvalScreenStatus, isPendingExamRequest, type MockExamRequestStatus } from "./admin/request-model";
 import { approveLegacyApproval, createLegacyApproval, rejectLegacyApproval } from "./admin/fixture-approval-operations";
 import { createAdminRetryCaseApi, decideAdminRetryRequestApi, fetchAdminApprovalsApi, isLiveWebbAdmin, searchAdminRetryCaseCandidatesApi, WEBB_ADMIN_RETRY_REQUESTS_UPDATED, type AdminRetryCaseCandidate } from "./admin/webb-admin-api";
@@ -101,10 +96,13 @@ export default function WebBExamApprovals({
   const [caseImage, setCaseImage] = useState("");
   const [initialDecision, setInitialDecision] = useState<"approve" | "pending">("approve");
 
+  if (useInputsChanged(isCreateCaseOpen, caseStudentQuery) && (!isCreateCaseOpen || !isLiveWebbAdmin() || caseStudentQuery.trim().length < 2)) {
+    setCaseCandidates([]);
+    setCaseCandidateLoading(false);
+  }
   useEffect(() => {
     if (!isCreateCaseOpen || !isLiveWebbAdmin() || caseStudentQuery.trim().length < 2) {
-      setCaseCandidates([]);
-      setCaseCandidateLoading(false);
+
       return;
     }
     let active = true;
@@ -149,61 +147,49 @@ export default function WebBExamApprovals({
     };
   }, [role]);
 
-  useEffect(() => {
-    if (isLiveWebbAdmin()) {
-      let active = true;
-      const requestId = ++approvalRequestRef.current;
-      setLiveLoading(true);
-      setLiveError("");
-      void fetchAdminApprovalsApi({
-        ...(liveServerFilters ? {
-          q: approvalQuery.trim() || undefined,
-          status: statusFilter as "ทั้งหมด" | "รอตรวจ" | "อนุมัติ" | "ไม่อนุมัติ",
-          page: approvalPage + 1,
-          limit: approvalPageSize,
-        } : { page: 1, limit: 50 }),
-      }).then((result) => {
-        if (!active || requestId !== approvalRequestRef.current) return;
-        const mapped: Ticket[] = result.data.map((request) => ({
-          id: request.requestRef,
-          student: `${request.student.firstName} ${request.student.lastName}`.trim(),
-          username: request.student.account?.username,
-          product: request.purchase?.subjectTitle || request.purchase?.productId || "",
-          productId: request.purchase?.productId,
-          purchaseRef: request.purchase?.order.orderRef,
-          examSet: request.purchase?.setName,
-          reason: request.reason,
-          date: request.createdAt,
-          status: request.status === "APPROVED" ? "อนุมัติ" : request.status === "REJECTED" ? "ไม่อนุมัติ" : "รอตรวจ",
-        }));
-        setTickets(mapped);
-        setApprovalPagination(liveServerFilters ? result.pagination : null);
-        setLiveError("");
-      }).catch((error) => {
-        if (!active || requestId !== approvalRequestRef.current) return;
-        const message = error instanceof Error ? error.message : "โหลดคำร้องจาก WebB ไม่สำเร็จ";
-        setTickets([]);
-        setApprovalPagination(null);
-        setLiveError(message);
-        toast.error(message);
-      }).finally(() => {
-        if (active && requestId === approvalRequestRef.current) setLiveLoading(false);
-      });
-      return () => { active = false; };
-    }
-    setLiveLoading(false);
+  if (useInputsChanged(approvalPage, approvalPageSize, approvalQuery, liveServerFilters, productId, examSet, statusFilter, decisionVersion) && (isLiveWebbAdmin())) {
+    setLiveLoading(true);
     setLiveError("");
-    const refresh = () => {
-      const nextTickets = readExamRequests();
-      setTickets(nextTickets);
-    };
-    refresh();
-    window.addEventListener("storage", refresh);
-    window.addEventListener(WEBB_ADMIN_MOCK_UPDATED, refresh);
-    return () => {
-      window.removeEventListener("storage", refresh);
-      window.removeEventListener(WEBB_ADMIN_MOCK_UPDATED, refresh);
-    };
+  }
+  useEffect(() => {
+    let active = true;
+    const requestId = ++approvalRequestRef.current;
+
+    void fetchAdminApprovalsApi({
+      ...(liveServerFilters ? {
+        q: approvalQuery.trim() || undefined,
+        status: statusFilter as "ทั้งหมด" | "รอตรวจ" | "อนุมัติ" | "ไม่อนุมัติ",
+        page: approvalPage + 1,
+        limit: approvalPageSize,
+      } : { page: 1, limit: 50 }),
+    }).then((result) => {
+      if (!active || requestId !== approvalRequestRef.current) return;
+      const mapped: Ticket[] = result.data.map((request) => ({
+        id: request.requestRef,
+        student: `${request.student.firstName} ${request.student.lastName}`.trim(),
+        username: request.student.account?.username,
+        product: request.purchase?.subjectTitle || request.purchase?.productId || "",
+        productId: request.purchase?.productId,
+        purchaseRef: request.purchase?.order.orderRef,
+        examSet: request.purchase?.setName,
+        reason: request.reason,
+        date: request.createdAt,
+        status: request.status === "APPROVED" ? "อนุมัติ" : request.status === "REJECTED" ? "ไม่อนุมัติ" : "รอตรวจ",
+      }));
+      setTickets(mapped);
+      setApprovalPagination(liveServerFilters ? result.pagination : null);
+      setLiveError("");
+    }).catch((error) => {
+      if (!active || requestId !== approvalRequestRef.current) return;
+      const message = error instanceof Error ? error.message : "โหลดคำร้องจาก WebB ไม่สำเร็จ";
+      setTickets([]);
+      setApprovalPagination(null);
+      setLiveError(message);
+      toast.error(message);
+    }).finally(() => {
+      if (active && requestId === approvalRequestRef.current) setLiveLoading(false);
+    });
+    return () => { active = false; };
   }, [approvalPage, approvalPageSize, approvalQuery, liveServerFilters, productId, examSet, statusFilter, decisionVersion]);
 
   const visibleTickets = useMemo(

@@ -273,27 +273,22 @@ test('Trial Save All persists edited content and retries only the name if renami
       const guestExamUrl = guest.url();
       await guest.goBack({ waitUntil: 'domcontentloaded' });
       await expect(guest).toHaveURL(/\/webb\/rules/);
-      const reopenedTrial = guest.waitForResponse((entry) => entry.url().endsWith('/api/webb/exam/trial/attempts') && entry.request().method() === 'POST');
+      const attemptId = new URL(guestExamUrl).searchParams.get('trialAttempt');
+      expect(attemptId).toBeTruthy();
+      const restored = guest.waitForResponse((res) => res.request().method() === 'GET' &&
+        new URL(res.url()).pathname === `/api/webb/exam/trial/attempts/${attemptId}`);
       await guest.goto(guestExamUrl);
-      const reopenedResponse = await reopenedTrial;
-      const newTrial = (await reopenedResponse.json()).data;
-      const oldTrialId = new URL(guestExamUrl).searchParams.get('trialAttempt');
-      expect(newTrial.attempt.id).not.toBe(oldTrialId);
-      expect(newTrial.answers).toEqual({});
-      expect(newTrial.attempt.durationSeconds).toBe(duration * 60);
-      expect(Date.parse(newTrial.attempt.deadlineAt) - Date.parse(newTrial.attempt.startedAt)).toBe(newTrial.attempt.durationSeconds * 1000);
-      await expect(guest.locator('#wb-answer-row-1')).toBeVisible();
-      await expect(guest.locator('#wb-answer-row-1 [aria-pressed="true"]')).toHaveCount(0);
-      const oldTrial = await db.query('select status, "answersJson" from webb_trial_attempts where id = $1', [oldTrialId]);
-      expect(oldTrial.rows[0].status).toBe('superseded');
-      expect(Object.values(oldTrial.rows[0].answersJson)).toEqual([['1', '2', '3', '4']]);
-      const replay = await guest.request.post('/api/webb/exam/trial/attempts', {
-        headers: { origin }, data: reopenedResponse.request().postDataJSON(),
-      });
-      expect((await replay.json()).data.attempt).toMatchObject({ id: newTrial.attempt.id, deadlineAt: newTrial.attempt.deadlineAt });
+      const resumed = (await (await restored).json()).data;
+      expect(resumed.attempt.id).toBe(attemptId);
+      expect(Object.values(resumed.answers)).toEqual([['1', '2', '3', '4']]);
+      expect(resumed.attempt.durationSeconds).toBe(duration * 60);
+      expect(Date.parse(resumed.attempt.deadlineAt) - Date.parse(resumed.attempt.startedAt)).toBe(duration * 60_000);
+      await expect(guest.locator('#wb-answer-row-1 [aria-pressed="true"]')).toHaveCount(4);
+      const persisted = await db.query('select status, "answersJson" from webb_trial_attempts where id = $1', [attemptId]);
+      expect(persisted.rows).toEqual([{ status: 'in_progress', answersJson: resumed.answers }]);
       await guest.context().setOffline(true);
       await guest.context().setOffline(false);
-      expect(new URL(guest.url()).searchParams.get('trialAttempt')).toBe(newTrial.attempt.id);
+      expect(new URL(guest.url()).searchParams.get('trialAttempt')).toBe(attemptId);
       await guest.getByRole('button', { name: 'ส่งคำตอบ', exact: true }).click();
       await guest.getByRole('button', { name: 'ยืนยันส่งคำตอบ', exact: true }).click();
       await guest.waitForURL(`${baseURL}/webb`);
@@ -615,14 +610,15 @@ test('publishing a new trial Version preserves an active round and applies to th
         const saved = pageA.waitForResponse((entry) => entry.url().endsWith(`/trial/attempts/${guestANewAttemptId}`) && entry.request().method() === 'PATCH');
         await selected.click();
         expect((await saved).status()).toBe(200);
-        const reentry = pageA.waitForResponse((entry) => entry.url() === startPath && entry.request().method() === 'POST');
+        const reentry = pageA.waitForResponse((entry) => new URL(entry.url()).pathname === `/api/webb/exam/trial/attempts/${guestANewAttemptId}` && entry.request().method() === 'GET');
         await pageA.reload();
         const refreshed = await reentry;
-        expect(refreshed.status()).toBe(201);
+        expect(refreshed.status()).toBe(200);
         const fresh = (await refreshed.json()).data;
-        expect(fresh.attempt.id).not.toBe(guestANewAttemptId);
-        expect(fresh.answers).toEqual({});
-        await expect(selected).toHaveAttribute('aria-pressed', 'false');
+        expect(fresh.attempt.id).toBe(guestANewAttemptId);
+        expect(fresh.attempt.deadlineAt).toBe(sameGuest.attempt.deadlineAt);
+        expect(Object.keys(fresh.answers)).toHaveLength(1);
+        await expect(selected).toHaveAttribute('aria-pressed', 'true');
       } finally {
         await guestABrowser.close();
       }

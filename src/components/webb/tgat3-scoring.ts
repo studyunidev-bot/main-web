@@ -152,7 +152,7 @@ export function gradeMultipleResponse(rule: TGAT3AnswerRule, studentAnswer: unkn
     }
   }
 
-  return Number(((correctCount * rule.maxScore) / choiceCount).toFixed(4));
+  return correctCount * rule.maxScore / choiceCount;
 }
 
 /**
@@ -324,9 +324,9 @@ export function calculateTGAT3Summary(
       totalMaxRawScore > 0 ? (part.rawScore / totalMaxRawScore) * 100 : 0;
     return {
       ...part,
-      rawScore: Number(part.rawScore.toFixed(2)),
-      maxRawScore: Number(part.maxRawScore.toFixed(2)),
-      scaledScore: Number(scaled.toFixed(2)),
+      rawScore: part.rawScore,
+      maxRawScore: part.maxRawScore,
+      scaledScore: scaled,
     };
   });
 
@@ -336,8 +336,8 @@ export function calculateTGAT3Summary(
 
   return {
     totalQuestions: rules.length,
-    rawTotalScore: Number(totalRaw.toFixed(2)),
-    scaledTotalScore: Number(scaledTotal.toFixed(2)),
+    rawTotalScore: totalRaw,
+    scaledTotalScore: scaledTotal,
     questionScores,
     sections,
   };

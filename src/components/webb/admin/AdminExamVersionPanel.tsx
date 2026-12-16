@@ -1,5 +1,6 @@
 "use client";
 
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
 import { useEffect, useState } from "react";
 import { safeRandomUUID } from "@/lib/safe-uuid";
 import { toast } from "react-toastify";
@@ -15,16 +16,7 @@ import { requireAuthoredQuestionRefs } from "../exam-documents";
 import type { TGAT3AnswerRule } from "../tgat3-scoring";
 import { commitAdminQuestionImportApi, createAdminAnswerSlotApi, deleteAllAdminAnswerSlotsApi, deleteAdminAnswerSlotApi, fetchAdminAnswerSlotsApi, fetchAdminExamPartsApi, fetchAdminExamQuestionsApi, isLiveWebbAdmin, previewAdminQuestionImportApi, reviewAdminExamVersionApi, saveAdminExamQuestionsApi, updateAdminAnswerSlotApi, uploadAdminExamArtifactApi, type AdminAnswerSlot, type AdminAnswerSlotInput, type AdminStructuredQuestion, type AdminStructuredQuestionImport } from "./webb-admin-api";
 import { buildAdminArtifactPreviewUrl } from "./admin-artifact-preview-url";
-import {
-  createExamVersionDraft,
-  getLiveAdminUserId,
-  getExamVersion,
-  listExamVersions,
-  saveExamVersionDraftContent,
-  refreshExamVersions,
-  updateExamVersionDraft,
-  type StoredExamVersion,
-} from "./exam-version-store";
+import { createExamVersionDraft, getLiveAdminUserId, listExamVersions, saveExamVersionDraftContent, refreshExamVersions, updateExamVersionDraft, type StoredExamVersion } from "./exam-version-store";
 
 type Props = {
   product: DemoProduct;
@@ -100,11 +92,14 @@ export default function AdminExamVersionPanel({ product, set, plan, documents, a
     ? (liveReviewerId ? [{ id: liveReviewerId, name: "ผู้ดูแลที่เข้าสู่ระบบ", role: activeRole, status: "ใช้งาน" as const }] : [])
     : admins.filter((admin) => admin.status === "ใช้งาน" && admin.role === activeRole);
 
+  if (useInputsChanged(product.id, set.id) && (isLiveWebbAdmin())) {
+    setPartsLoading(true);
+    setPartsError("");
+  }
   useEffect(() => {
     if (!isLiveWebbAdmin()) return;
     let active = true;
-    setPartsLoading(true);
-    setPartsError("");
+
     void fetchAdminExamPartsApi(set.id).then((next) => {
       if (active) setParts(next);
     }).catch((error) => {
@@ -115,24 +110,19 @@ export default function AdminExamVersionPanel({ product, set, plan, documents, a
     return () => { active = false; };
   }, [product.id, set.id]);
 
-  useEffect(() => {
-    if (!selectedPdfPartIds.includes(answerSlotPartId)) setAnswerSlotPartId(selectedPdfPartIds[0] || "");
-  }, [selectedVersionId, selectedPdfPartKey, answerSlotPartId]);
+  if (answerSlotPartId !== (selectedPdfPartIds[0] || "") && !selectedPdfPartIds.includes(answerSlotPartId)) setAnswerSlotPartId(selectedPdfPartIds[0] || "");
 
-  useEffect(() => {
-    if (!selectedPdfPartIds.includes(pdfPartId)) setPdfPartId(selectedPdfPartIds[0] || "");
-  }, [selectedVersionId, selectedPdfPartKey, pdfPartId]);
+  if (pdfPartId !== (selectedPdfPartIds[0] || "") && !selectedPdfPartIds.includes(pdfPartId)) setPdfPartId(selectedPdfPartIds[0] || "");
 
-  useEffect(() => {
-    if (!isLiveWebbAdmin() || selected?.manifest.status !== "draft" || !selectedPdfPartIds.includes(answerSlotPartId)) {
-      setAnswerSlots([]);
-      setAnswerSlotsError("");
-      setAnswerSlotsLoading(false);
-      return;
-    }
-    let active = true;
-    setAnswerSlotsLoading(true);
+  if (useInputsChanged(selected?.manifest.examVersionId, selected?.manifest.status, selectedPdfPartKey, answerSlotPartId)) {
+    const editable = isLiveWebbAdmin() && selected?.manifest.status === "draft" && selectedPdfPartIds.includes(answerSlotPartId);
+    if (!editable) setAnswerSlots([]);
     setAnswerSlotsError("");
+    setAnswerSlotsLoading(editable);
+  }
+  useEffect(() => {
+    if (!isLiveWebbAdmin() || selected?.manifest.status !== "draft" || !selectedPdfPartIds.includes(answerSlotPartId)) return;
+    let active = true;
     void fetchAdminAnswerSlotsApi(selected.manifest.examVersionId, answerSlotPartId).then((next) => {
       if (active) setAnswerSlots(next);
     }).catch((error) => {
@@ -225,8 +215,8 @@ export default function AdminExamVersionPanel({ product, set, plan, documents, a
     }
   }
 
-  useEffect(() => { setLabel(selected?.manifest.versionLabel || ""); }, [selected?.manifest.versionLabel]);
-  useEffect(() => {
+  if (useInputsChanged(selected?.manifest.versionLabel)) setLabel(selected?.manifest.versionLabel || "");
+  if (useInputsChanged(selectedVersionId, selected?.manifest.contentHash, selected?.manifest.manifestHash, authoredQuestions)) {
     const key = new Map(selected?.content?.answerKey.entries.map((entry) => [entry.questionId, entry.value]));
     const rules = new Map(selected?.content?.scoring.entries.map((entry) => [entry.questionId, entry]));
     const dynamicIds = new Set(authoredQuestions.filter((question) => question.content.schemaVersion === 2).map((question) => question.id));
@@ -242,15 +232,15 @@ export default function AdminExamVersionPanel({ product, set, plan, documents, a
       config: rules.get(question.questionId)?.config === undefined ? "" : JSON.stringify(rules.get(question.questionId)?.config),
       categoryId: rules.get(question.questionId)?.categoryId || "",
     })) || []);
-  }, [selectedVersionId, selected?.manifest.contentHash, selected?.manifest.manifestHash, authoredQuestions]);
+  }
 
+  if (useInputsChanged(selectedVersionId, selected?.manifest.status)) {
+    if (!isLiveWebbAdmin() || selected?.manifest.status !== "draft") setAuthoredQuestions([]);
+    else setQuestionError("");
+  }
   useEffect(() => {
-    if (!isLiveWebbAdmin() || !selected || selected.manifest.status !== "draft") {
-      setAuthoredQuestions([]);
-      return;
-    }
+    if (!isLiveWebbAdmin() || selected?.manifest.status !== "draft") return;
     let active = true;
-    setQuestionError("");
     void fetchAdminExamQuestionsApi(selected.manifest.examVersionId).then((questions) => {
       if (active) setAuthoredQuestions(questions);
     }).catch((error) => {
@@ -259,7 +249,7 @@ export default function AdminExamVersionPanel({ product, set, plan, documents, a
       setQuestionError(error instanceof Error ? error.message : "โหลด Questions ไม่สำเร็จ");
     });
     return () => { active = false; };
-  }, [selectedVersionId, selected?.manifest.status]);
+  }, [selectedVersionId, selected?.manifest.status, selected?.manifest.examVersionId]);
 
   function select(id: string) {
     const url = new URL(window.location.href);
@@ -678,6 +668,7 @@ export default function AdminExamVersionPanel({ product, set, plan, documents, a
               const authored = authoredQuestions.find((item) => item.id === question.questionId);
               const dynamic = authored?.content.schemaVersion === 2;
               const response = authored?.content.schemaVersion === 2 ? authored.content.response : undefined;
+              const responseIds = (response?.config as { responseIds?: unknown } | undefined)?.responseIds;
               const manual = response?.type === "manual";
               const categories = selected.partCategories?.[question.partId] || [];
               return <tr key={question.questionId}><td className={adminTableCellClass}>{question.partId.toUpperCase()} · {question.ordinal}</td>
@@ -691,6 +682,7 @@ export default function AdminExamVersionPanel({ product, set, plan, documents, a
                   ? manual ? <span>Manual ยังไม่รองรับ</span>
                     : <AdminSelect ariaLabel={`วิธีคิดคะแนน ${question.questionId}`} value={row?.algorithm || "exact-match"} disabled={!canEdit} onChange={(value) => editDraftRow(question.questionId, { algorithm: value })} options={[
                       { value: "exact-match", label: "ตรงทั้งหมด" },
+                      ...(response?.type === "linked" && Array.isArray(responseIds) && responseIds.length === 3 ? [{ value: "three-statement", label: "3 ข้อย่อย · ถูก 2 ได้ครึ่งคะแนน ถูก 3 ได้เต็ม" }] : []),
                       ...(response?.type === "numeric" ? [{ value: "numeric-tolerance", label: "ช่วงคลาดเคลื่อน" }] : []),
                       ...(response?.type === "multiple-choice" ? [{ value: "weighted-multiple", label: "ถ่วงน้ำหนัก" }] : []),
                     ]} />

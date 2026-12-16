@@ -1,5 +1,6 @@
 "use client";
 
+import { useLayoutEffect } from "react";
 import { useEffect, useRef, useState } from "react";
 import { adminMockKey, WEBB_ADMIN_MOCK_UPDATED } from "../webb-admin-mock-store";
 import { readMockValue, writeMockValue } from "../mock-storage";
@@ -99,8 +100,8 @@ export function useAdminMockData<T>(
   const valueRef = useRef(value);
   const seedRef = useRef(seed);
   const normalizeRef = useRef(normalize);
-  seedRef.current = seed;
-  normalizeRef.current = normalize;
+  useLayoutEffect(() => { seedRef.current = seed; }, [seed]);
+  useLayoutEffect(() => { normalizeRef.current = normalize; }, [normalize]);
   const [loadedKey, setLoadedKey] = useState(
     liveWithoutMockStorage ? key : "",
   );

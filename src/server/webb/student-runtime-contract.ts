@@ -1,3 +1,4 @@
+import type { StudentQuestionAnswerContract } from "./student-answer-contract";
 import { parseExamVersionManifest, validatePersistedQuestionBindings, verifyExamVersionManifestHash } from "@/components/webb/student/exam-version-contract";
 import { parseStructuredQuestion, type StructuredQuestionInput } from "@/server/webb/exam-authoring-contract";
 import { validateStudentAnswerSnapshot } from "@/server/webb/student-answer-contract";
@@ -52,7 +53,8 @@ export async function buildStudentExamRuntime(attempt: AttemptRuntimeRecord, ver
   if (manifest.contentHashVersion === 2 && manifest.questionMap.some((reference) =>
     !manifest.parts?.some((part) => part.partId === reference.partId))) throw new Error("STUDENT_CONTENT_INVALID");
   const questionById = new Map(version.questions.map((row) => [row.id, row]));
-  const questions = manifest.contentHashVersion === 2 ? manifest.parts.flatMap((snapshot) => {
+  type StudentQuestion = StudentQuestionAnswerContract & { partId: string; ordinal: number };
+  const questions = manifest.contentHashVersion === 2 ? manifest.parts.flatMap<StudentQuestion>((snapshot) => {
     const part = versionParts.find((row) => row.partId === snapshot.partId)!;
     const references = manifest.questionMap.filter((reference) => reference.partId === snapshot.partId);
     if (snapshot.contentMode === "pdf") {
@@ -66,7 +68,7 @@ export async function buildStudentExamRuntime(attempt: AttemptRuntimeRecord, ver
       try {
         return parseStructuredQuestion({ id: row.id, partId: row.partId, ordinal: reference.ordinal, content: row.content });
       } catch {
-        return { id: row.id, partId: row.partId, ordinal: reference.ordinal, content: row.content as any };
+        return { id: row.id, partId: row.partId, ordinal: reference.ordinal, content: row.content as StudentQuestion["content"] };
       }
     });
   }) : manifest.questionMap.map((reference) => {
@@ -75,7 +77,7 @@ export async function buildStudentExamRuntime(attempt: AttemptRuntimeRecord, ver
     try {
       return parseStructuredQuestion({ id: row.id, partId: row.partId, ordinal: reference.ordinal, content: row.content });
     } catch {
-      return { id: row.id, partId: row.partId, ordinal: reference.ordinal, content: row.content as any };
+      return { id: row.id, partId: row.partId, ordinal: reference.ordinal, content: row.content as StudentQuestion["content"] };
     }
   });
   const scopedQuestions = purchasedPartIds ? questions.filter((question) => purchasedPartIds.has(question.partId)) : questions;

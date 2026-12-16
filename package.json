@@ -9,6 +9,7 @@
     "postinstall": "node scripts/prisma-generate.mjs",
     "start": "node scripts/start-next.mjs",
     "lint": "eslint src",
+    "check:dev": "WEBB_E2E_BASE_URL=${WEBB_E2E_BASE_URL:-http://localhost:3001} playwright test dev-readonly.spec.ts --workers=1 --retries=0 --reporter=list --output=test-results/dev-readonly",
     "prisma:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "exam:sweep": "node scripts/webb-exam-sweep-worker.mjs",

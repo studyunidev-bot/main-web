@@ -1,6 +1,7 @@
 "use client";
 
-import { isStudentSignedIn, setStudentSignedIn } from "./student/mock-session";
+import { useLayoutEffect } from "react";
+import { setStudentSignedIn } from "./student/mock-session";
 import { newMockId } from "./student/canonical-identity";
 
 import Link from "next/link";
@@ -9,20 +10,11 @@ import { WebBBrand } from "./PublicShell";
 import WebBSubjectPurchaseFlow from "./WebBSubjectPurchaseFlow";
 import WebBProvinceSelect from "./WebBProvinceSelect";
 import WebBSelect from "./WebBSelect";
-import { loadRegistrationDraft, saveRegistrationDraft, saveIntendedSubject } from "./student/mock-registration";
+import { saveRegistrationDraft, saveIntendedSubject } from "./student/mock-registration";
 import { parseRegistrationStep } from "./student/registration-route-model";
 import { fetchWebbStudentSession, isLiveWebbApi } from "./webb-client-api";
 import WebBPolicyDocuments from "./WebBPolicyDocuments";
-import {
-  addDemoEmail,
-  DEMO_ACCOUNT_KEY,
-  DEMO_AUTH_KEY,
-  DEMO_PROFILE_KEY,
-  readDemoAccount,
-  saveDemoStudent,
-  type DemoStudentProfile,
-  safeWrite,
-} from "./demo-store";
+import { addDemoEmail, DEMO_ACCOUNT_KEY, DEMO_PROFILE_KEY, readDemoAccount, saveDemoStudent, type DemoStudentProfile, safeWrite } from "./demo-store";
 
 type Registration = DemoStudentProfile & { confirmPassword: string };
 const educationOptions = [
@@ -77,11 +69,11 @@ export default function WebBRegistrationFlow({ initialStep = 1 }: { initialStep?
   const initialFlowStep = initialStep >= 3 ? 3 : initialStep === 2 ? 2 : 1;
   const [step, setStep] = useState(initialFlowStep);
   const stepRef = useRef(step);
-  stepRef.current = step;
+  useLayoutEffect(() => { stepRef.current = step; }, [step]);
   const [progressPercent, setProgressPercent] = useState(initialFlowStep * 25);
   const [registration, setRegistration] = useState(emptyRegistration);
   const registrationRef = useRef(registration);
-  registrationRef.current = registration;
+  useLayoutEffect(() => { registrationRef.current = registration; }, [registration]);
   const [notice, setNotice] = useState("");
   const [accountAttempted, setAccountAttempted] = useState(false);
   const [usernameError, setUsernameError] = useState("");
@@ -123,25 +115,14 @@ export default function WebBRegistrationFlow({ initialStep = 1 }: { initialStep?
   );
 
   useEffect(() => {
-    if (isLiveWebbApi()) {
       let active = true;
       fetchWebbStudentSession()
         .then((response) => { if (active && response.ok) window.location.replace("/webb/student?view=overview"); else if (active) setAuthChecked(true); })
         .catch(() => { if (active) setAuthChecked(true); });
       return () => { active = false; };
-    }
-    if (isStudentSignedIn()) {
-      window.location.replace("/webb/student?view=overview");
-      return;
-    }
-    setAuthChecked(true);
   }, []);
 
-  useEffect(() => {
-    if (isLiveWebbApi()) return;
-    const saved = loadRegistrationDraft<Registration>();
-    if (saved) setRegistration({ ...emptyRegistration, ...saved });
-  }, []);
+
 
   useEffect(() => {
     setProfileFormValid(step === 2 && (profileFormRef.current?.checkValidity() ?? false));

@@ -1,5 +1,6 @@
 "use client";
 
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
 import { useEffect, useState } from "react";
 import { LuX } from "react-icons/lu";
 import Select from "react-select";
@@ -42,14 +43,17 @@ export default function Ranking({
   const [period, setPeriod] = useState("");
   const [rankState, setRankState] = useState<{ key: string; data: RankingData | null } | null>(null);
 
+  if (useInputsChanged(previewMode, resultId) && (!previewMode)) {
+    setResult(null);
+    setResultMessage("กำลังโหลดผลสอบ…");
+  }
   useEffect(() => {
     if (previewMode) return;
     const controller = new AbortController();
     const url = resultId
       ? `/api/webb/student/results?result=${encodeURIComponent(resultId)}`
       : "/api/webb/student/results";
-    setResult(null);
-    setResultMessage("กำลังโหลดผลสอบ…");
+
     void fetch(url, { credentials: "same-origin", cache: "no-store", signal: controller.signal })
       .then(async (response) => {
         const payload = await response.json();
@@ -79,7 +83,6 @@ export default function Ranking({
   useEffect(() => {
     if (!rankingQuery) return;
     const controller = new AbortController();
-    setRankState(null);
     void fetch(`/api/webb/student/ranking?${rankingQuery}`, {
       credentials: "same-origin", cache: "no-store", signal: controller.signal,
     })

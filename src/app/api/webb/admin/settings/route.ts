@@ -1,5 +1,7 @@
 import { z } from "zod";
 import sharp from "sharp";
+import { realpath } from "node:fs/promises";
+import { join, sep } from "node:path";
 import { authorizeWebbAdmin } from "@/server/webb/permissions";
 import { hasWebbSameOrigin } from "@/server/webb/request-security";
 import { webbPrisma } from "@/server/webb/prisma";
@@ -24,10 +26,20 @@ async function findUnreadableImage(settings: z.infer<typeof mutation>) {
 
   const prefix = "data:image/webp;base64,";
   for (const { field, source } of images) {
-    if (!source.startsWith(prefix)) continue;
+    if (!source) continue;
     try {
-      const image = sharp(Buffer.from(source.slice(prefix.length), "base64"), { failOn: "warning" });
-      if ((await image.metadata()).format !== "webp") return field;
+      let input: string | Buffer;
+      if (source.startsWith(prefix)) {
+        input = Buffer.from(source.slice(prefix.length), "base64");
+      } else {
+        const path = decodeURIComponent(new URL(source, "http://localhost").pathname);
+        if (!path.startsWith("/images/webb/")) return field;
+        const directory = await realpath(join(process.cwd(), "public", "images", "webb"));
+        input = await realpath(join(directory, path.slice("/images/webb/".length)));
+        if (!input.startsWith(directory + sep)) return field;
+      }
+      const image = sharp(input, { failOn: "warning" });
+      if (Buffer.isBuffer(input) && (await image.metadata()).format !== "webp") return field;
       await image.stats();
     } catch {
       return field;

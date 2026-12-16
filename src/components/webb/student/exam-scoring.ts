@@ -20,7 +20,7 @@ export function calculatePreviewSectionScore(
 ) {
   const count = questionCount > 0 ? questionCount : Math.max(answerKey.length, 60);
   const rawMax = scoreMaximum && scoreMaximum > 0 ? scoreMaximum : 100;
-  const defaultPerQuestionScore = Number((rawMax / count).toFixed(2));
+  const defaultPerQuestionScore = rawMax / count;
 
   const answerRows = Array.from({ length: count }, (_, index) => {
     const existing = answerKey[index];
@@ -85,7 +85,7 @@ export function calculatePreviewSectionScore(
       rawMaximum > 0
         ? Math.min(
             100,
-            Math.round((earned / rawMaximum) * reportedMaximum * 10) / 10,
+            earned / rawMaximum * reportedMaximum,
           )
         : 0,
     keyStatus: answerRows.every((item) => Boolean(item.value)) ? "ready" as const : "incomplete" as const,

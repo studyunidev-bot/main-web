@@ -345,3 +345,30 @@ test('an expired next trial waits for an explicit restart and preserves the old 
     await db.end();
   }
 });
+
+test('an answer pressed just after the deadline reaches the expired trial state', async ({ page }) => {
+  const isolated = dotenv.parse(fs.readFileSync('.env.e2e.local', 'utf8')).DATABASE_URL;
+  const local = dotenv.parse(fs.readFileSync('.env.local', 'utf8')).DATABASE_URL;
+  const database = new URL(isolated);
+  test.skip(isolated !== local || database.hostname !== 'localhost' ||
+    database.pathname.slice(1) !== expectedWebbE2eDatabaseName(), 'Requires a disposable local WebB test database');
+  const db = new Client({ connectionString: isolated });
+  await db.connect();
+  try {
+    const open = page.waitForResponse((r) => r.url().endsWith('/api/webb/exam/trial/attempts') && r.request().method() === 'POST');
+    await page.goto('/webb/exam?type=trial');
+    const { data } = await (await open).json();
+    const choice = page.locator('#wb-answer-row-1').getByRole('button').first();
+    await expect(choice).toBeVisible();
+    await db.query(`update webb_trial_attempts set "deadlineAt" = (now() at time zone 'UTC') - interval '1 second' where id = $1`, [data.attempt.id]);
+    // Move the wall clock between ticks and press the visible answer in the same browser task.
+    await choice.evaluate((button, deadline) => {
+      const now = Date.now;
+      Date.now = () => Math.max(now(), deadline + 60_000);
+      (button as HTMLButtonElement).click();
+    }, Date.parse(data.attempt.deadlineAt));
+    await expect(page.getByRole('heading', { name: 'หมดเวลาสอบทดลองแล้ว' })).toBeVisible();
+    const result = await db.query('select status, "answersJson" from webb_trial_attempts where id = $1', [data.attempt.id]);
+    expect(result.rows[0]).toMatchObject({ status: 'expired', answersJson: {} });
+  } finally { await db.end(); }
+});

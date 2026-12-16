@@ -213,6 +213,7 @@ async function readCatalog(filters: CatalogFilters = {}) {
     return {
       ...(raw ?? {}),
       hideMultipleAnswerLabels: versionPart?.contentMode === "PDF" && artifact && versionSettings?.hideMultipleAnswerLabels ? true : undefined,
+      scoringProfile: versionSettings?.scoringProfile,
       categoryScoring: versionSettings?.categoryScoring,
       questionCount,
       questionStart,

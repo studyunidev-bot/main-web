@@ -1,14 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { LuDownload, LuPlay } from "react-icons/lu";
 import { getProduct } from "../data";
-import { WebBImage } from "../WebBImage";
 import { matchesLegacySolutionProduct } from "../demo-store";
-import { readManagedSolutions, WEBB_ADMIN_MOCK_UPDATED, type ManagedSolution } from "./mock-admin-content";
 import { getExamPlan } from "../exam-documents";
-import { confirmWebBAction } from "../confirm";
 import { isLiveWebbApi } from "../webb-client-api";
 
 import { useStudentSolutions } from "./useStudentSolutions";
@@ -67,9 +64,7 @@ export default function StudentSolutions({
   const selectedSolutionAvailable = !liveMode || (selectedSolution && eligiblePurchases.some((purchase) =>
     purchase.purchaseId === selectedSolution.purchaseId) && managedSolutions.some((solution) =>
     solution.id === selectedSolution.id && solution.purchaseId === selectedSolution.purchaseId && solution.videoUrl));
-  useEffect(() => {
-    if (!selectedSolutionAvailable) setSelectedSolution(null);
-  }, [selectedSolutionAvailable]);
+  if (selectedSolution && !selectedSolutionAvailable) setSelectedSolution(null);
 
   return (
     <div className="wb-dashboard-view">

@@ -1,18 +1,17 @@
 "use client";
 
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
 import { readAdminPermissions } from "@/components/webb/admin/mock-access";
 
-import { Logo } from "@/components/logo";
 import { cn, handleLogout } from "@/lib/utils";
 import { LogOutIcon } from "@/components/Layouts/header/user-info/icons";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useContext, useEffect, useState } from "react";
 import { NAV_DATA } from "./data";
-import { ArrowLeftIcon, ChevronUp } from "./icons";
+import { ChevronUp } from "./icons";
 import { MenuItem, MenuItemList } from "./menu-item";
 import { useSidebarContext } from "./sidebar-context";
-import { DotIcon } from "@/assets/icons";
 import { useSession } from "next-auth/react";
 import { WebBAdminPermissionsContext, WebBAdminRoleContext, WebBAdminRoleKeyContext } from "@/components/webb/WebBAdminAccess";
 import { canViewLiveWebbMenu } from "@/components/webb/admin/webb-menu-permissions";
@@ -61,7 +60,7 @@ export function Sidebar({ demoSite }: { demoSite?: "webb" }) {
     };
   }, [demoSite]);
 
-  useEffect(() => {
+  if (useInputsChanged(pathname, demoSite)) {
     const section =
       demoSite === "webb" ? "ระบบรับสมัคร Web B" : "ระบบสมัครสอบ Web A";
     if (
@@ -72,7 +71,7 @@ export function Sidebar({ demoSite }: { demoSite?: "webb" }) {
         current.includes(section) ? current : [...current, section],
       );
     }
-  }, [pathname, demoSite]);
+  }
 
   const toggleExpanded = (title: string) => {
     setExpandedItems((prev) => (prev.includes(title) ? [] : [title]));

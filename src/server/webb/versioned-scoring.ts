@@ -121,18 +121,24 @@ export function scoreWebbVersionedAnswers(input: {
       !isValidTgat3ScoringRule(rule) || rule.questionNumber !== input.questions[index].ordinal)) {
       throw new Error("TGAT3_SCORING_REVISION_INVALID");
     }
-    const normalizedAnswers: Record<number, unknown> = {};
-    for (const question of questions) normalizedAnswers[question.ordinal - 1] = selected(input.answers[question.questionId]);
-    const ordinals = new Set(questions.map((question) => question.ordinal));
-    const scopedRules = input.partIds ? tgat3Rules.filter((rule) => ordinals.has(Number(rule.questionNumber))) : tgat3Rules;
+    const questionByOrdinal = new Map(questions.map((question) => [question.ordinal, question]));
+    const scopedRules = tgat3Rules.filter((rule) => questionByOrdinal.has(Number(rule.questionNumber)));
+    const normalizedAnswers = Object.fromEntries(scopedRules.map((rule, index) => {
+      const question = questionByOrdinal.get(Number(rule.questionNumber))!;
+      return [index, selected(input.answers[question.questionId])];
+    }));
     const summary = calculateTGAT3Summary(scopedRules as never, normalizedAnswers);
     if (!Number.isFinite(summary.scaledTotalScore)) throw new Error("SCORING_RESULT_INVALID");
-    const questionByOrdinal = new Map(questions.map((question) => [question.ordinal, question]));
     const ruleByOrdinal = new Map(tgat3Rules.map((rule) => [Number(rule.questionNumber), rule]));
-    const questionScores: Array<(typeof summary.questionScores)[number] & { categoryId?: string; categoryTitle?: string }> = summary.questionScores.map((row) => {
-      const question = questionByOrdinal.get(row.questionNumber);
-      const rule = ruleByOrdinal.get(row.questionNumber);
-      return question && rule ? { ...row, ...categoryFieldsFor(question, rule) } : row;
+    const questionScores: Array<(typeof summary.questionScores)[number] & { categoryId?: string; categoryTitle?: string }> = summary.questionScores.flatMap((row) => {
+      const ordinals = row.pairedQuestionNumber ? [row.questionNumber, row.pairedQuestionNumber] : [row.questionNumber];
+      return ordinals.map((ordinal) => {
+        const question = questionByOrdinal.get(ordinal);
+        const rule = ruleByOrdinal.get(ordinal);
+        if (!question || !rule) throw new Error("TGAT3_SCORING_REVISION_INVALID");
+        return { partId: row.partId, questionNumber: ordinal, rawScore: row.rawScore / ordinals.length,
+          maxRawScore: row.maxRawScore / ordinals.length, ...categoryFieldsFor(question, rule) };
+      });
     });
     const totalsByPart = new Map<string, Map<string, { earned: number; possible: number; count: number }>>();
     for (const row of questionScores) {
@@ -145,12 +151,12 @@ export function scoreWebbVersionedAnswers(input: {
       categories.set(row.categoryId, total);
       totalsByPart.set(row.partId, categories);
     }
-    const sections = summary.sections.map((section) => {
+    const sections = summary.sections.filter((section) => section.questionCount > 0).map((section) => {
       const totals = totalsByPart.get(section.partId);
       const categories = [...(totals?.entries() || [])].map(([categoryId, total]) => ({
         categoryId,
         title: categoryNames.get(categoryId) || categoryId,
-        score: total.possible > 0 ? Math.round(total.earned / total.possible * 1000) / 10 : 0,
+        score: total.possible > 0 ? total.earned / total.possible * 100 : 0,
         maxScore: 100,
         questionCount: total.count,
       }));
@@ -279,12 +285,12 @@ export function scoreWebbVersionedAnswers(input: {
         if (categorized.length === 0) return null;
         const earned = categorized.reduce((sum, question) => sum + question.earned, 0);
         const possible = categorized.reduce((sum, question) => sum + question.maximum, 0);
-        return { categoryId: category.id, title: category.name, score: possible > 0 ? Math.round(earned / possible * 1000) / 10 : 0,
+        return { categoryId: category.id, title: category.name, score: possible > 0 ? earned / possible * 100 : 0,
           maxScore: 100, questionCount: categorized.length };
       }).filter((category): category is NonNullable<typeof category> => category !== null);
     return {
       partId: part.partId,
-      score: target === undefined ? part.score : Math.round(part.score / part.maxScore * target * 10) / 10,
+      score: target === undefined ? part.score : part.score / part.maxScore * target,
       maxScore: target === undefined ? part.maxScore : target,
       ...(categories.length ? { categories } : {}),
       questions: partQuestions,
@@ -293,7 +299,7 @@ export function scoreWebbVersionedAnswers(input: {
   const configuredMaximum = configured ? parts.reduce((sum, part) => sum + part.maxScore, 0) : 100;
   const configuredEarned = configured ? parts.reduce((sum, part) => sum + part.score, 0) : maximum > 0 ? earned / maximum * 100 : 0;
   return {
-    totalScore: Math.min(configuredMaximum, Math.round(configuredEarned * 10) / 10),
+    totalScore: Math.min(configuredMaximum, configuredEarned),
     maxScore: configuredMaximum,
     parts,
     questions: questionResults,

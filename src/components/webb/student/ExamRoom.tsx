@@ -1,5 +1,6 @@
 "use client";
 
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
 import { withMockBusinessLock } from "../mock-business-lock";
 import { clearExamState } from "./mock-exam-state";
 
@@ -23,11 +24,14 @@ export default function ExamRoom({ onOpenResult, enrollmentGroup }: { onOpenResu
   const [trialCatalogError, setTrialCatalogError] = useState("");
   const [trialCatalogReload, setTrialCatalogReload] = useState(0);
 
+  if (useInputsChanged(trialCatalogReload) && (isLiveWebbApi())) {
+    setTrialCatalogLoading(true);
+    setTrialCatalogError("");
+  }
   useEffect(() => {
     if (!isLiveWebbApi()) return;
     let active = true;
-    setTrialCatalogLoading(true);
-    setTrialCatalogError("");
+
     void fetchWebbTrialCatalogApi().then((items) => {
       if (!active) return;
       setTrialOfferings(sortWebbTrialOfferings(items));

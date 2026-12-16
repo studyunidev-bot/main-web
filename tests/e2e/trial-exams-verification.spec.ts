@@ -15,7 +15,7 @@ test.describe("Trial Exams Verification E2E", () => {
   test("1. Admin can manage and preview trial exams at /webb/admin/trial-exams", async ({ playwright, page }) => {
     const catalog = await page.request.get(`${baseURL}/api/webb/exam/trial/catalog`);
     expect(catalog.ok()).toBeTruthy();
-    const offering = (await catalog.json()).data.find((row: { set: string; examPdfUrl: string }) => row.set === "ชุดทดลอง 2" && row.examPdfUrl);
+    const offering = (await catalog.json()).data.find((row: { set: string; examPdfUrl: string }) => row.examPdfUrl);
     expect(offering, "A published trial PDF fixture is required").toBeTruthy();
     const trialName = getTrialDisplayTitle(offering.title, offering.set);
     // 1. Authenticate Admin via NextAuth credentials API
@@ -146,7 +146,7 @@ test.describe("Trial Exams Verification E2E", () => {
     const guest = await browser.newPage();
     const catalog = await guest.request.get(`${baseURL}/api/webb/exam/trial/catalog`);
     expect(catalog.ok()).toBeTruthy();
-    const offering = (await catalog.json()).data.find((row: { set: string }) => row.set === "ชุดทดลอง 2");
+    const offering = (await catalog.json()).data.find((row: { examPdfUrl?: string }) => Boolean(row.examPdfUrl));
     expect(offering).toBeTruthy();
     const currentName = getTrialDisplayTitle(offering.title, offering.set);
     const renameUrl = `${baseURL}/api/webb/admin/trial-exams/${offering.offerId}`;

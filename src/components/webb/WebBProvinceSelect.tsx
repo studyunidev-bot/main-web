@@ -1,7 +1,8 @@
 "use client";
 
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
 import Select from "react-select";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 type ProvinceOption = { value: string; label: string };
 
@@ -54,11 +55,11 @@ export default function WebBProvinceSelect({
 }) {
   const [internalValue, setInternalValue] = useState(defaultValue ?? "");
 
-  useEffect(() => {
+  if (useInputsChanged(defaultValue)) {
     if (defaultValue !== undefined) {
       setInternalValue(defaultValue);
     }
-  }, [defaultValue]);
+  }
 
   const currentValue = value !== undefined ? value : internalValue;
   return (

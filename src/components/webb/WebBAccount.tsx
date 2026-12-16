@@ -5,7 +5,7 @@ import { isStudentSignedIn, setStudentSignedIn } from "./student/mock-session";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { WebBBrand } from "./PublicShell";
-import { DEMO_AUTH_KEY, isDemoStudentSuspended, readDemoAccount } from "./demo-store";
+import { isDemoStudentSuspended, readDemoAccount } from "./demo-store";
 import { fetchWebbStudentSession, isLiveWebbApi } from "./webb-client-api";
 
 const invalidCredentials = "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง";
@@ -26,7 +26,7 @@ export default function WebBAccount() {
   const [resetBusy, setResetBusy] = useState(false);
   const [resetResendAt, setResetResendAt] = useState(0);
   const [resetExpiresAt, setResetExpiresAt] = useState(0);
-  const [resetNow, setResetNow] = useState(Date.now());
+  const [resetNow, setResetNow] = useState(Date.now);
 
   useEffect(() => {
     if (!resetStage) return;

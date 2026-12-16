@@ -157,7 +157,14 @@ export function useLiveExamRuntime({ enabled = true, attemptId, trialProductId, 
     }
   }, [enabled, trialProductId, trialSet, attemptId, applyPayload, entryIdForSet, resumeTrialAttemptId]);
 
-  useEffect(() => { void reload(); }, [reload]);
+  useEffect(() => {
+    // A trial load can create an attempt. Drop a superseded mount before sending it.
+    const start = window.setTimeout(() => { void reload(); }, 0);
+    return () => {
+      window.clearTimeout(start);
+      reloadRevisionRef.current += 1;
+    };
+  }, [reload]);
 
   const restart = useCallback(async () => {
     if (!trialProductId || !terminal || loading) return;
@@ -284,14 +291,18 @@ export function useLiveExamRuntime({ enabled = true, attemptId, trialProductId, 
   }, [trialProductId, applyPayload]);
 
   useEffect(() => {
-    if (!enabled || !runtime || remaining <= 0 || submitting) return;
-    const interval = window.setInterval(() => {
-      const seconds = Math.max(0, Math.ceil((clientDeadlineRef.current - Date.now()) / 1000));
-      setRemaining(seconds);
-      if (seconds === 0) void expire();
-    }, 1000);
-    return () => window.clearInterval(interval);
-  }, [enabled, runtime, remaining, submitting, expire]);
+    if (!enabled || !runtime || submitting) return;
+    // Keep expiry scheduled even when a late answer updates the displayed count to zero.
+    let timer: number;
+    function tick() {
+      const milliseconds = Math.max(0, clientDeadlineRef.current - Date.now());
+      setRemaining(Math.ceil(milliseconds / 1000));
+      if (milliseconds === 0) { void expire(); return; }
+      timer = window.setTimeout(tick, Math.min(milliseconds, 1000));
+    }
+    timer = window.setTimeout(tick, Math.max(0, Math.min(1000, clientDeadlineRef.current - Date.now())));
+    return () => window.clearTimeout(timer);
+  }, [enabled, runtime, submitting, expire]);
 
   const submit = useCallback(async () => {
     const active = runtimeRef.current;
@@ -367,7 +378,7 @@ export function LiveQuestionResponse({ question, value, disabled, onChange }: {
     const responseIds = legacy ? [] : response.config.responseIds as string[];
     const values = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, string | string[]> : {};
     if (!responseIds.length) return <p role="alert">รูปแบบคำตอบ Linked รุ่นนี้ยังไม่รองรับ</p>;
-    return <div className="grid gap-2">{responseIds.map((id) => <label key={id} className="grid gap-1">{id}<input disabled={disabled} value={typeof values[id] === "string" ? values[id] as string : ""} onChange={(event) => onChange({ ...values, [id]: event.target.value })} /></label>)}</div>;
+    return <div className="grid gap-2">{responseIds.map((id) => <label key={id} className="grid gap-1">{id}<input disabled={disabled} value={typeof values[id] === "string" ? values[id] as string : ""} onChange={(event) => onChange(Object.fromEntries(responseIds.map((key) => [key, key === id ? event.target.value : values[key] ?? ""])))} /></label>)}</div>;
   }
   return <p role="alert">ระบบไม่รองรับ Response Type นี้ จึงไม่สามารถส่งข้อสอบได้</p>;
 }

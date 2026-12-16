@@ -111,7 +111,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         const count = manifest.questionMap.filter((reference) => reference.partId === partId).length;
         return part.contentMode === "STRUCTURED" ? count === 0 : count !== 0;
       })) return Response.json({ ok: false, error: "Question Map does not match the required Structured/PDF Parts" }, { status: 422 });
-      if (requiredPdfParts.some((part) => validatePdfVersionPart(part).length > 0)) {
+      if (requiredPdfParts.some((part) => validatePdfVersionPart(part, { forPublication: true }).length > 0)) {
         return Response.json({ ok: false, error: "PDF Part answers or Answer Slots do not match the saved Version settings" }, { status: 422 });
       }
     } else if (!questionIds.length || new Set(questionIds).size !== questionIds.length || questionRows.size !== questionIds.length || questionIds.some((questionId) => {

@@ -59,7 +59,7 @@ export function useStudentSolutions() {
             throw new Error(typeof entPayload?.error === "string" ? entPayload.error : "โหลดสิทธิ์สอบไม่สำเร็จ");
           }
 
-          const livePurchases = entPayload.data as any[];
+          const livePurchases: Array<{ id: string; solutionsEligible?: boolean; productId?: string; setName?: string; subjectTitle?: string; order?: { orderRef?: string }; examVersion?: { revision?: number }; family?: { id: string }; subjectId?: string }> = entPayload.data;
           const submitted = livePurchases.filter((purchase) => purchase.solutionsEligible === true);
 
           if (!active) return;

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { examScoringProfiles, isExamScoringProfile, requiresProfileCategories, type ExamScoringProfile } from "./exam-scoring-profiles.ts";
 
 const authoredScoringSchema = z.discriminatedUnion("mode", [
   z.object({ mode: z.literal("single") }).strict(),
@@ -35,6 +36,7 @@ export type AdminExamPartSettings = {
   responseMode: AdminExamResponseMode;
   categories?: Array<{ id: string; name: string; position: number; maxScore?: number }>;
   categoryScoring?: boolean;
+  scoringProfile?: ExamScoringProfile;
   hideMultipleAnswerLabels?: boolean;
   answers?: AdminExamPartAnswer[];
   examFileName?: string;
@@ -82,6 +84,7 @@ const schema = z.object({
   responseMode: z.enum(["single", "multiple", "linked"]),
   categories: categoriesSchema.optional(),
   categoryScoring: z.boolean().optional(),
+  scoringProfile: z.custom<ExamScoringProfile>(isExamScoringProfile).optional(),
   hideMultipleAnswerLabels: z.boolean().optional(),
   answers: z.array(answerEntrySchema).optional(),
   examFileName: z.string().optional(),
@@ -95,6 +98,35 @@ export function validateAdminExamPartSettings(value: unknown): AdminExamPartSett
 }
 
 export function describeCategoryScoringIssue(settings: AdminExamPartSettings): string | null {
+  const profileId = settings.scoringProfile;
+  if (profileId === "tgat2-v1" || profileId === "tpat2-component-v1") {
+    const expectedCount = profileId === "tgat2-v1" ? 80 : 50;
+    if (settings.questionCount !== expectedCount || settings.scoreMaximum !== 100) return examScoringProfiles[profileId].label;
+  }
+  if (profileId && profileId !== "authored" && requiresProfileCategories(profileId)) {
+    const profile = examScoringProfiles[profileId];
+    const groups = (settings.categories ?? []).filter((row) => row.maxScore !== undefined)
+      .sort((a, b) => a.position - b.position);
+    const expectedCount = profile.sections.reduce((sum, [count]) => sum + count, 0);
+    if (!settings.categoryScoring || settings.questionCount !== expectedCount || settings.scoreMaximum !== 100 ||
+      settings.answers?.length !== expectedCount || groups.length !== profile.sections.length) {
+      return `${profile.label} ต้องมี ${expectedCount} ข้อ ${profile.sections.length} หมวด รวม 100 คะแนน`;
+    }
+    let offset = 0;
+    for (const [index, [count, points]] of profile.sections.entries()) {
+      const group = groups[index];
+      if (group.maxScore !== points || settings.answers.slice(offset, offset + count).some((a) => a.categoryId !== group.id)) {
+        return `${profile.label} · หมวดที่ ${index + 1} ต้องมี ${count} ข้อตามลำดับ เต็ม ${points} คะแนน`;
+      }
+      offset += count;
+    }
+    if (settings.scoringProfile === "tgat1-equal-v1") {
+      const invalid = settings.answers.findIndex((answer) => answer.score !== 1 ||
+        (answer.type ?? settings.responseMode) !== "single" || (answer.scoring && answer.scoring.mode !== "single") ||
+        !/^[1-4]$/.test(answer.value.trim()));
+      if (invalid >= 0) return `TGAT1 ข้อ ${settings.questionStart + invalid} ต้องเป็นข้อเลือกตอบเดียว เฉลย 1–4 น้ำหนัก 1`;
+    }
+  }
   if (!settings.categoryScoring) return null;
   const categories = new Map((settings.categories ?? []).map((category) => [category.id, category]));
   const used = new Set<string>();

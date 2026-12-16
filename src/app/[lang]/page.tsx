@@ -1,3 +1,11 @@
+import { LOCALES } from "@/lib/locales";
+
+export const dynamicParams = false;
+
+export function generateStaticParams() {
+  return LOCALES.map((lang) => ({ lang }));
+}
+
 export default function HomePage() {
   return (
     <main className="flex min-h-screen items-center justify-center p-8">

@@ -1,8 +1,9 @@
 "use client";
 
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
 import { useEffect, useState } from "react";
 import { LuArrowLeft, LuChevronDown, LuChevronUp } from "react-icons/lu";
-import { countTgat3ResultQuestions, formatResultAnswer, isTgat3ResultPart, RESULT_PART_COLORS, type PreviewQuestionScore, type WeightedResultPart } from "./result-types";
+import { countResultQuestions, resultCountSummary, resultQuestionStatus, formatResultAnswer, isTgat3ResultPart, RESULT_PART_COLORS, type PreviewQuestionScore, type WeightedResultPart } from "./result-types";
 import type { LiveStudentResult } from "./StudentResults";
 import { selectStudentResult } from "./student-results-state";
 
@@ -56,7 +57,6 @@ export function ExamPartDetails({
   score,
   previewQuestionScores,
   partResult,
-  countUnansweredAsWrong = true,
   onBack,
   backLabel = "กลับใบวิเคราะห์รวม",
 }: {
@@ -66,7 +66,6 @@ export function ExamPartDetails({
   score?: number | null;
   previewQuestionScores?: PreviewQuestionScore[];
   partResult?: WeightedResultPart & { score: number; maxScore?: number };
-  countUnansweredAsWrong?: boolean;
   onBack: () => void;
   backLabel?: string;
 }) {
@@ -75,12 +74,15 @@ export function ExamPartDetails({
   const [openSkills, setOpenSkills] = useState<Record<string, boolean>>({});
   const isPreview = previewQuestionScores !== undefined;
 
-  useEffect(() => {
-    if (isPreview) return;
-    const controller = new AbortController();
+  if (useInputsChanged(isPreview, partId, resultId) && (!isPreview)) {
     setLivePart(null);
     setLiveLoadState("loading");
     setOpenSkills({});
+  }
+  useEffect(() => {
+    if (isPreview) return;
+    const controller = new AbortController();
+
     const url = resultId
       ? `/api/webb/student/results?result=${encodeURIComponent(resultId)}`
       : "/api/webb/student/results";
@@ -126,14 +128,7 @@ export function ExamPartDetails({
     );
   }
 
-  const hasAnswer = (question: PreviewQuestionScore) => question.answer !== "—";
-  const isTgat3 = livePart !== null && isTgat3ResultPart(livePart);
-  function countQuestions(questions: PreviewQuestionScore[]) {
-    if (isTgat3) return countTgat3ResultQuestions(questions, countUnansweredAsWrong);
-    const correct = questions.filter((question) => question.correct).length;
-    const counted = countUnansweredAsWrong ? questions.length : questions.filter(hasAnswer).length;
-    return { correct, wrong: counted - correct };
-  }
+  const isTgat3 = isTgat3ResultPart(livePart ?? { partId, title: productName });
   const rawEarned = activeQuestions.reduce((sum, question) => sum + question.earned, 0);
   const rawMax = activeQuestions.reduce((sum, question) => sum + question.maximum, 0);
   const resultScoring = partResult ?? livePart;
@@ -145,12 +140,10 @@ export function ExamPartDetails({
     color: "#0066a7",
     score: (categoryScoring ? resultScoring.score : score ?? livePart?.score ?? (rawMax > 0 ? rawEarned / rawMax * 100 : 0)).toFixed(1),
     maxScore: resultScoring?.maxScore ?? 100,
-    ...countQuestions(activeQuestions),
+    ...countResultQuestions(activeQuestions),
     total: activeQuestions.length,
   };
-  const showUnanswered = !isTgat3 && !countUnansweredAsWrong;
-  const unansweredCount = showUnanswered ? part.total - activeQuestions.filter(hasAnswer).length : 0;
-  const summary = `· ถูก ${part.correct} · ผิด ${part.wrong}${showUnanswered ? ` · ยังไม่ตอบ ${unansweredCount}` : ""} / ${part.total} ข้อ`;
+  const summary = `${resultCountSummary(part)} / ${part.total} ข้อ`;
 
   const grouped = new Map<string, { name: string; questions: PreviewQuestionScore[] }>(
     weightedCategories.map(({ categoryId, title }) => [categoryId, { name: title, questions: [] }]),
@@ -165,8 +158,8 @@ export function ExamPartDetails({
     const weighted = weightedCategories.find((category) => category.categoryId === id);
     const earnedScore = weighted?.score ?? group.questions.reduce((sum, question) => sum + question.earned, 0);
     const maxScore = weighted?.maxScore ?? group.questions.reduce((sum, question) => sum + question.maximum, 0);
-    const counts = countQuestions(group.questions);
-    const fullCreditCount = isTgat3 && !categoryScoring ? group.questions.filter((question) => question.correct).length : counts.correct;
+    const counts = countResultQuestions(group.questions);
+    const fullCreditCount = counts.correct;
     return {
       id, ...group, earnedScore, maxScore, ...counts, fullCreditCount,
       pct: maxScore > 0 ? Math.min(100, Math.max(0, earnedScore / maxScore * 100)) : 0,
@@ -277,6 +270,8 @@ export function ExamPartDetails({
                       <SubResultCrossIcon />
                       <span>ผิด {skill.wrong}</span>
                     </span>
+                    {skill.partial > 0 && <span>ถูกบางส่วน {skill.partial}</span>}
+                    {skill.unanswered > 0 && <span>ยังไม่ตอบ {skill.unanswered}</span>}
                   </div>
                   <div className="wb-subresults-card-score">
                     <strong>{skill.earnedScore.toFixed(1)}</strong>
@@ -316,19 +311,12 @@ export function ExamPartDetails({
                         <td className="wb-col-no">{question.questionNumber}</td>
                         <td className="wb-col-ans">{question.answer}</td>
                         <td className="wb-col-result">
-                          {question.correct ? (
+                          {resultQuestionStatus(question) === "unanswered" ? "ยังไม่ตอบ" : question.correct ? (
                             <SubResultCheckIcon />
                           ) : question.earned > 0 ? (
-                            isTgat3 ? (
-                              <span className="wb-result-partial-text">ถูกบางส่วน</span>
-                            ) : isPreview ? (
-                              <span className="wb-badge-partial" role="img" aria-label="ถูกบางส่วน">ถูก<br />บางส่วน</span>
-                            ) : (
-                              <span role="img" aria-label="ถูกบางส่วน"><SubResultCheckIcon /></span>
-                            )
-                          ) : (
-                            <SubResultCrossIcon />
-                          )}
+                            isTgat3 ? <span className="wb-result-partial-text">ถูกบางส่วน</span>
+                              : <span className="wb-badge-partial" role="img" aria-label="ถูกบางส่วน">ถูก<br />บางส่วน</span>
+                          ) : <SubResultCrossIcon />}
                         </td>
                         <td className={`wb-col-score ${question.earned === 0 ? "is-wrong-score" : question.correct ? "is-correct-score" : "is-amber-score"}`}>
                           <div className="wb-score-val">{question.earned.toFixed(2)} / {question.maximum.toFixed(2)}</div>
@@ -356,7 +344,7 @@ export function ExamPartDetails({
                 <div className="wb-axis-point-top">
                   <span className="wb-axis-label">{dynamicSkills[0]?.name}</span>
                   <strong className="wb-axis-val">
-                    {dynamicSkills[0]?.earnedScore.toFixed(1)}
+                    {dynamicSkills[0]?.pct.toFixed(2)}%
                   </strong>
                 </div>
                 <div className="wb-axis-line-container">
@@ -376,7 +364,7 @@ export function ExamPartDetails({
                 <div className="wb-axis-point-bottom">
                   <span className="wb-axis-label">{dynamicSkills[1]?.name}</span>
                   <strong className="wb-axis-val">
-                    {dynamicSkills[1]?.earnedScore.toFixed(1)}
+                    {dynamicSkills[1]?.pct.toFixed(2)}%
                   </strong>
                 </div>
               </div>
@@ -432,7 +420,7 @@ export function ExamPartDetails({
                     fontWeight="700"
                     fill="#0f172a"
                   >
-                    {dynamicSkills[0]?.earnedScore.toFixed(1)}
+                    {dynamicSkills[0]?.pct.toFixed(2)}%
                   </text>
 
                   <text x="360" y="130" textAnchor="start" fontWeight="600">
@@ -445,7 +433,7 @@ export function ExamPartDetails({
                     fontWeight="700"
                     fill="#0f172a"
                   >
-                    {dynamicSkills[1]?.earnedScore.toFixed(1)}
+                    {dynamicSkills[1]?.pct.toFixed(2)}%
                   </text>
 
                   <text x="230" y="252" textAnchor="middle" fontWeight="600">
@@ -458,7 +446,7 @@ export function ExamPartDetails({
                     fontWeight="700"
                     fill="#0f172a"
                   >
-                    {dynamicSkills[2]?.earnedScore.toFixed(1)}
+                    {dynamicSkills[2]?.pct.toFixed(2)}%
                   </text>
 
                   <text x="100" y="130" textAnchor="end" fontWeight="600">
@@ -471,7 +459,7 @@ export function ExamPartDetails({
                     fontWeight="700"
                     fill="#0f172a"
                   >
-                    {dynamicSkills[3]?.earnedScore.toFixed(1)}
+                    {dynamicSkills[3]?.pct.toFixed(2)}%
                   </text>
                 </svg>
               </div>

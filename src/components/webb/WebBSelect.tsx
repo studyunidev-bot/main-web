@@ -1,7 +1,8 @@
 "use client";
 
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
 import Select from "react-select";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { WEBB_SELECT_STYLES } from "./WebBProvinceSelect";
 
 export type WebBSelectOption = {
@@ -42,11 +43,11 @@ export default function WebBSelect({
 }: WebBSelectProps) {
   const [internalValue, setInternalValue] = useState(defaultValue ?? "");
 
-  useEffect(() => {
+  if (useInputsChanged(defaultValue)) {
     if (defaultValue !== undefined) {
       setInternalValue(defaultValue);
     }
-  }, [defaultValue]);
+  }
 
   const currentValue = value !== undefined ? value : internalValue;
   const currentOption = options.find((opt) => opt.value === currentValue) || null;

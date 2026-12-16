@@ -19,11 +19,11 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 - ทุกงาน WebB ต้องรักษา UX/UI และการทำงานเดิมที่ใช้งานได้ รวมถึง routes, เนื้อหา, defaults, labels, validation, permissions และผลลัพธ์ของ action เว้นแต่ผู้ใช้ระบุหรืออนุมัติให้เปลี่ยน; ตรวจ user flows ที่ได้รับผลกระทบ หากจำเป็นต้องเปลี่ยนนอกขอบเขตที่อนุมัติ ให้ขออนุญาตผู้ใช้ก่อน
 - หากงาน WebB จะเปลี่ยนหน้าตาหรือการจัดวาง UI ให้แจ้งผู้ใช้ก่อนแก้ พร้อมระบุหน้าที่ได้รับผลกระทบ; การแจ้งไม่ใช่การขออนุญาตซ้ำสำหรับการเปลี่ยนที่ผู้ใช้ออนุมัติแล้ว
-- ทุกฟีเจอร์ Admin/Student ต้องใช้ Live Server API + Prisma + PostgreSQL; ห้ามใช้ Mock/Demo business data หรือ fallback ใน production. Payment Simulator เป็นข้อยกเว้นเดียวสำหรับผล `success`, `failed`, `cancelled` และ `timeout` (หมดเวลา); ผลและ audit trail ต้องบันทึกผ่าน API/Prisma/PostgreSQL จริง และใช้ได้เฉพาะตาม policy ของ Development/Test เท่านั้น ห้ามแสดงว่าเป็นการชำระเงินจริง
+- ทุกฟีเจอร์ Admin/Student ใช้ Live Server API + Prisma + PostgreSQL ตามสิทธิ์ของผู้ใช้ ผลการชำระเงิน Demo เปิดให้ลูกค้าทดลองบน Production ได้ โดยระบุชัดว่าไม่มีการตัดเงินจริง รองรับ `success`, `failed`, `cancelled` และ `timeout` บันทึกผล สิทธิ์สอบ และ audit trail ผ่าน API/Prisma/PostgreSQL แยกยอด Demo ออกจากรายได้จริง ฟีเจอร์อื่นยังคงห้ามใช้ข้อมูลธุรกิจจำลองหรือ fallback ใน production
 - ฟีเจอร์ที่ต้องใช้ session ต้องตรวจ Authentication ฝั่ง server; ทุก API write ต้องตรวจ Authorization, role และ permission รวมถึง validate ข้อมูลที่ trust boundary
 - คง Data Integrity, ownership และความสัมพันธ์ Student/Admin ด้วยการบันทึกที่ปลอดภัยต่อการ retry/ซ้ำ และตรวจว่าข้อมูลยังถูกต้องหลัง Save/Reload
 - **ปุ่ม Preview ข้อสอบ**: ต้องเปิดหน้าสอบทั้งชุดด้วยพาร์ทและเนื้อหาจริงจาก Version ที่ระบบใช้ (PDF จริงสำหรับพาร์ท PDF); ไม่เปิดไฟล์แรกหรือพาร์ทเดียวแยกต่างหาก ไม่ใช้ mock alert และไม่สร้างหรือบันทึก Attempt จริง
-- **WebBAdminDemo.tsx**: ให้ปล่อยคงสภาพไว้ ไม่ต้องแตะต้องหรือ refactor เพื่อป้องกันความเสี่ยงต่อ UI baseline
+- **WebBAdminDemo.tsx** ยังเป็น entry component ของหลายหน้า Admin รวม Dashboard, Orders, Finance และ Audit ตรวจ route ที่ import และเส้นทางข้อมูล live ก่อนแก้หรือประเมินการเลิกใช้ แก้บั๊กในไฟล์นี้ได้ตามขอบเขตงานและทวนหน้าที่เรียกใช้ รักษา UI ข้อความ และพฤติกรรมหน้าบ้านที่ตรวจรับแล้วตามกฎ WebB ข้างต้น
 
 ## WebB Exam และ PDF
 
@@ -35,6 +35,11 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 - ทดลองสอบต้องเข้าได้โดยไม่บังคับ Login แต่ Attempt ของผู้เข้าทดลองต้องแยกเจ้าของด้วย guest session ฝั่ง server; ข้อสอบจริงยังคงตรวจสิทธิ์ตามเดิม และ Preview หลังบ้านต้องตรวจสิทธิ์ Admin
 - ใช้เส้นทางข้อมูลและพฤติกรรมเดียวกันใน Dev/Prod; ตรวจ PDF/Version/สิทธิ์ผ่าน API จริง และตรวจการตั้งค่าที่เก็บไฟล์ให้ใช้งานได้ในสภาพแวดล้อมที่ deploy จริง
 - เมื่อแก้หน้าสอบหรือ PDF ให้ตรวจอย่างน้อยการเปิดเอกสารจริง เลื่อนไป/กลับข้ามพาร์ท การตามตำแหน่งของกระดาษคำตอบ สถานะโหลด/ไฟล์ผิดพลาด และจำนวน request/การ render ที่ไม่พุ่งเมื่อเลื่อน; ตรวจทั้งโหมดที่ได้รับผลกระทบและระบุข้อที่ยังทดสอบจริงไม่ได้
+
+## เส้นทางสาธารณะ
+
+- เปิดให้เครื่องมือค้นหาค้นพบหน้าสาธารณะตามปกติ โครงการยุติระบบ SEO/AEO/GEO ตามการตัดสินใจของเจ้าของเมื่อ 16 ธันวาคม 2026
+- รักษาหน้าแผนผังสำหรับผู้ใช้ `/webb/sitemap` ภาษาที่รองรับมาจาก `LOCALES` และ URL ที่ไม่มีหน้าจริงต้องตอบ HTTP 404 รักษา robots สำหรับเส้นทางภายในและ noindex เฉพาะหน้าทดสอบ
 
 ## การตรวจสอบและเอกสาร
 

@@ -272,12 +272,12 @@ export class ImportsService {
   private readonly importConcurrency = readPositiveIntEnv('IMPORT_CONCURRENCY', 3, 1, 12);
   private readonly logger = console;
 
-  private prisma: any = scopedPrisma(gatpatPrisma, GATPATA_SITE_ID);
+  private prisma: Prisma.TransactionClient = scopedPrisma(gatpatPrisma, GATPATA_SITE_ID);
 
   async importExcelFiles(
     request: ImportRequest,
     preserveFiles = false,
-    database: any = gatpatPrisma,
+    database: Prisma.TransactionClient = gatpatPrisma,
     capture: ImportMutationCapture = { rows: [] },
     persistJournal = true,
   ) {
@@ -2786,7 +2786,7 @@ export class ImportsService {
     for (let attempt = 0; attempt < BARCODE_MAX_GENERATION_ATTEMPTS; attempt += 1) {
       const barcode = String(randomInt(0, 10 ** BARCODE_LENGTH)).padStart(BARCODE_LENGTH, '0');
       const existing = await this.prisma.enrollment.findUnique({
-        where: { barcode },
+        where: { siteId_barcode: { siteId: GATPATA_SITE_ID, barcode } },
         select: { id: true },
       });
 

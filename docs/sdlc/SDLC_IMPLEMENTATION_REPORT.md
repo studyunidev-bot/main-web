@@ -1,5 +1,8 @@
 # SDLC Implementation Report
 
+> บันทึกจากโครงการเดิม ข้อกำหนด SEO/AEO/GEO ในเอกสารนี้สิ้นสุดแล้ว สำหรับ Study Unith ให้ใช้ [กฎโครงการ](../../AGENTS.md) ฉบับปัจจุบัน
+
+
 **Date:** 2026-09-21  
 **Scope:** Documentation + process + governance (plus curated evidence retention)  
 **Freeze:** See `BASELINE.md` and git history

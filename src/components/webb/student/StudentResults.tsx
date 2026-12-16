@@ -48,7 +48,7 @@ export type LiveStudentResult = {
     submittedAt?: string | null;
     durationSeconds?: number | null;
     timeSpentText?: string;
-    answers?: any;
+    answers?: Record<string, unknown>;
   };
   examStats?: {
     totalQuestions: number | null;
@@ -66,7 +66,6 @@ function useStudentResult(resultId?: string) {
 
   useEffect(() => {
     const controller = new AbortController();
-    setState(null);
     const url = resultId
       ? `/api/webb/student/results?result=${encodeURIComponent(resultId)}`
       : "/api/webb/student/results";
@@ -399,7 +398,7 @@ export function WebBPreviewResultReport({
               score={selectedPreviewPart.score}
               partResult={selectedPreviewPart}
               previewQuestionScores={selectedPreviewPart.questionScores}
-              countUnansweredAsWrong={false}
+
               onBack={() => setSelectedPreviewPartId(null)}
               backLabel="กลับภาพรวมผลสอบ"
             />
@@ -410,7 +409,7 @@ export function WebBPreviewResultReport({
               score={score}
               partResult={previewParts[0]}
               previewQuestionScores={questionScores}
-              countUnansweredAsWrong={false}
+
               onBack={() => setShowDetails(false)}
             />
           ) : (

@@ -1,5 +1,5 @@
 import { describeCategoryScoringIssue, validateAdminExamPartSettings } from "../../components/webb/admin/admin-exam-part-settings-contract.ts";
-import { authoredPdfAnswerIssues } from "../../components/webb/admin/authored-pdf-answer";
+import { authoredPdfAnswerIssues, unreachablePdfMaximums } from "../../components/webb/admin/authored-pdf-answer";
 import { computeExamVersionContentHash } from "../../components/webb/student/exam-version-contract.ts";
 import type { ExamVersionManifest } from "../../components/webb/student/exam-version-contract.ts";
 
@@ -154,13 +154,16 @@ export function validatePublishedPartSettings(parts: readonly Part[], questions:
 }
 
 /** Validates the saved PDF answer key and its persisted slots without manufacturing Question rows. */
-export function validatePdfVersionPart(part: PdfVersionPartSnapshot): string[] {
+export function validatePdfVersionPart(part: PdfVersionPartSnapshot, options?: { forPublication: boolean }): string[] {
   const issues: string[] = [];
   if (part.contentMode.toUpperCase() !== "PDF") return [`pdf-part-mode-invalid:${part.partId}`];
 
   const settings = validateAdminExamPartSettings(part.metadataSnapshot);
   if (!settings) return [`pdf-settings-invalid:${part.partId}`];
   if (describeCategoryScoringIssue(settings)) return [`category-scoring-invalid:${part.partId}`];
+  if (options?.forPublication) {
+    issues.push(...unreachablePdfMaximums(settings).map((ordinal) => `pdf-full-score-unreachable:${part.partId}:${ordinal}`));
+  }
   const answers = settings.answers || [];
   const categories = settings.categories || [];
   const categoryIds = new Set(categories.map((category) => category.id));

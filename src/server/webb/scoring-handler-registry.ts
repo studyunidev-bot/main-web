@@ -57,6 +57,18 @@ const handlers = {
     return { status: "scored", score: Math.abs(input.response - input.answerKey) <= input.config.tolerance ? input.maxScore : 0,
       maxScore: input.maxScore, algorithm: input.algorithm, algorithmVersion: input.version };
   },
+  // Three linked statements: one correct earns zero, two half, and three full credit.
+  "three-statement": (input: ScoringAlgorithmInput): ScoringAlgorithmResult => {
+    const { response, answerKey } = input;
+    if (!validMaxScore(input.maxScore) || !isRecord(answerKey) || !isRecord(response)) return { status: "invalid-rule" };
+    const ids = Object.keys(answerKey);
+    if (ids.length !== 3 || Object.keys(response).length !== 3 || ids.some((id) =>
+      typeof answerKey[id] !== "string" || !answerKey[id].trim() ||
+      !Object.hasOwn(response, id) || typeof response[id] !== "string")) return { status: "invalid-rule" };
+    const matches = ids.filter((id) => answerKey[id] === response[id]).length;
+    const score = matches === 3 ? input.maxScore : matches === 2 ? input.maxScore / 2 : 0;
+    return { status: "scored", score, maxScore: input.maxScore, algorithm: input.algorithm, algorithmVersion: input.version };
+  },
   "weighted-multiple": (input: ScoringAlgorithmInput): ScoringAlgorithmResult => {
     if (!validMaxScore(input.maxScore) || !Array.isArray(input.answerKey) || !input.answerKey.every((id) => typeof id === "string") || new Set(input.answerKey).size !== input.answerKey.length ||
       !Array.isArray(input.response) || !input.response.every((id) => typeof id === "string") || new Set(input.response).size !== input.response.length ||

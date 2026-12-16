@@ -1,6 +1,6 @@
 "use client";
 
-import { getAdminRole, setAdminRole, isAdminSignedIn } from "./admin/mock-access";
+import { setAdminRole } from "./admin/mock-access";
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
@@ -53,62 +53,52 @@ let cachedAdminSession: CachedAdminSession | null = null;
 
 export default function WebBAdminAccess({ children }: { children: ReactNode }) {
   const router = useRouter();
-  const [allowed, setAllowed] = useState(() => Boolean(cachedAdminSession));
-  const [role, setRole] = useState(() => cachedAdminSession?.role || "Super Admin");
-  const [roleKey, setRoleKey] = useState<string | null>(() => cachedAdminSession?.roleKey ?? null);
-  const [permissions, setPermissions] = useState<Record<string, Record<string, boolean>>>(() => cachedAdminSession?.permissions || {});
+  const [initialSession] = useState(() =>
+    cachedAdminSession && Date.now() - cachedAdminSession.verifiedAt < 60_000 ? cachedAdminSession : null);
+  const [allowed, setAllowed] = useState(Boolean(initialSession));
+  const [role, setRole] = useState(initialSession?.role || "Super Admin");
+  const [roleKey, setRoleKey] = useState<string | null>(initialSession?.roleKey ?? null);
+  const [permissions, setPermissions] = useState<Record<string, Record<string, boolean>>>(initialSession?.permissions || {});
   const [bootstrap, setBootstrap] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
-    if (isLiveWebbAdmin()) {
-      if (cachedAdminSession && Date.now() - cachedAdminSession.verifiedAt < 60_000) {
-        setRole(cachedAdminSession.role);
-        setRoleKey(cachedAdminSession.roleKey);
-        setPermissions(cachedAdminSession.permissions);
-        setAllowed(true);
+    if (initialSession) return;
+    const controller = new AbortController();
+    const callbackUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    fetch("/api/webb/admin/session", { credentials: "same-origin", signal: controller.signal }).then(async (response) => {
+      if (controller.signal.aborted) return;
+      if (response.status === 401) {
+        cachedAdminSession = null;
+        setAllowed(false);
+        router.replace(`/auth/sign-in?${new URLSearchParams({ callbackUrl }).toString()}`);
         return;
       }
-      const callbackUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-      fetch("/api/webb/admin/session", { credentials: "same-origin" }).then(async (response) => {
-        if (response.status === 401) {
-          cachedAdminSession = null;
-          setAllowed(false);
-          router.replace(`/auth/sign-in?${new URLSearchParams({ callbackUrl }).toString()}`);
-          return;
-        }
-        const result = await response.json().catch(() => null);
-        if (!response.ok) { setError(result?.error || "ตรวจสอบสิทธิ์ผู้ดูแลไม่สำเร็จ"); return; }
-        if (result.role) {
-          const nextRole = result.role;
-          const nextRoleKey = typeof result.roleKey === "string" ? result.roleKey : null;
-          const nextPermissions = result.permissions && typeof result.permissions === "object" && !Array.isArray(result.permissions) ? result.permissions : {};
-          cachedAdminSession = {
-            role: nextRole,
-            roleKey: nextRoleKey,
-            permissions: nextPermissions,
-            verifiedAt: Date.now(),
-          };
-          setRole(nextRole);
-          setRoleKey(nextRoleKey);
-          setPermissions(nextPermissions);
-          setAllowed(true);
-        }
-        else if (result.canBootstrap) { cachedAdminSession = null; setAllowed(false); setBootstrap(true); }
-        else { cachedAdminSession = null; setAllowed(false); setError("บัญชีนี้ยังไม่มีสิทธิ์ผู้ดูแล WebB กรุณาติดต่อผู้ดูแลระบบ"); }
-      }).catch(() => {
-        if (!cachedAdminSession) setError("ไม่สามารถเชื่อมต่อระบบสิทธิ์ผู้ดูแล WebB ได้");
-      });
-      return;
-    }
-    setRole(getAdminRole());
-    if (isAdminSignedIn()) {
-      setAllowed(true);
-      return;
-    }
-    const callbackUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-    router.replace(`/auth/sign-in?${new URLSearchParams({ callbackUrl }).toString()}`);
-  }, [router]);
+      const result = await response.json().catch(() => null);
+      if (controller.signal.aborted) return;
+      if (!response.ok) { setError(result?.error || "ตรวจสอบสิทธิ์ผู้ดูแลไม่สำเร็จ"); return; }
+      if (result.role) {
+        const nextRole = result.role;
+        const nextRoleKey = typeof result.roleKey === "string" ? result.roleKey : null;
+        const nextPermissions = result.permissions && typeof result.permissions === "object" && !Array.isArray(result.permissions) ? result.permissions : {};
+        cachedAdminSession = {
+          role: nextRole,
+          roleKey: nextRoleKey,
+          permissions: nextPermissions,
+          verifiedAt: Date.now(),
+        };
+        setRole(nextRole);
+        setRoleKey(nextRoleKey);
+        setPermissions(nextPermissions);
+        setAllowed(true);
+      }
+      else if (result.canBootstrap) { cachedAdminSession = null; setAllowed(false); setBootstrap(true); }
+      else { cachedAdminSession = null; setAllowed(false); setError("บัญชีนี้ยังไม่มีสิทธิ์ผู้ดูแล WebB กรุณาติดต่อผู้ดูแลระบบ"); }
+    }).catch(() => {
+      if (!controller.signal.aborted) setError("ไม่สามารถเชื่อมต่อระบบสิทธิ์ผู้ดูแล WebB ได้");
+    });
+    return () => controller.abort();
+  }, [router, initialSession]);
   async function bootstrapWebbAdmin() {
     if (busy) return;
     setBusy(true); setError("");

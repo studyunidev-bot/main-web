@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useHydrated } from "@/hooks/use-hydrated";
+import { useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { lockBodyScroll, unlockBodyScroll } from "./scroll-lock";
 
@@ -13,11 +14,10 @@ export default function WebBModalPortal({
   enabled?: boolean;
   lockScroll?: boolean;
 }) {
-  const [mounted, setMounted] = useState(false);
+  const mounted = useHydrated();
 
   useEffect(() => {
     if (!enabled) return;
-    setMounted(true);
     if (!lockScroll) return;
     lockBodyScroll();
     return () => {

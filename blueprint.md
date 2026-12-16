@@ -1,3 +1,37 @@
+# โครงสร้างระบบ Study Unith
+
+ตรวจจาก working tree ของ `main-web` เมื่อ 16 ธันวาคม 2026 กฎการแก้ระบบอยู่ใน [AGENTS.md](AGENTS.md) สถานะก่อนส่งมอบอยู่ใน [ผลตรวจ Dev](docs/sdlc/04-testing/DEV_RELEASE_GATE_2026-12-16.md)
+
+| ระบบ | หน้าเว็บและ API | แหล่งข้อมูลและขอบเขต |
+|---|---|---|
+| หน้ารวม | `src/app/page.tsx` | ทางเข้าสู่หน้าค้นใบสมัคร WebA และระบบข้อสอบ WebB |
+| WebA · GAT/PAT | `/gatpat/*`, `/api/gatpat/*`, `src/server/gatpat` | ค้นใบสมัคร นำเข้าไฟล์ เช็คอิน สละสิทธิ์ เจ้าหน้าที่ใช้ NextAuth v4 และสิทธิ์ตาม site |
+| WebB · ระบบข้อสอบ | `/webb/*`, `/api/webb/*`, `src/server/webb` | Admin จัดการชุดและ Version นักเรียนใช้สิทธิ์สอบกับ Attempt ของตน การทดลองโดย Guest ใช้ session ฝั่งเซิร์ฟเวอร์ เก็บไฟล์ข้อสอบและเฉลยใน storage ตาม environment |
+| ข้อมูลร่วม | `src/server/prisma.ts`, `prisma/schema.prisma`, `prisma/migrations` | Next.js App Router เรียก Prisma 7 ผ่าน PostgreSQL แยกสมาชิกและสิทธิ์ Admin ของ WebA กับ WebB |
+
+WebB ใช้ข้อมูล live เสมอ หน้า Admin 10 route files ยัง import `WebBAdminDemo.tsx` ระบบลูกค้าเปิด Payment Demo ได้ตามนโยบายที่ยืนยัน โดยบอกว่าไม่มีการตัดเงินจริงและบันทึกผลผ่าน API การแก้ flow ต้องรักษา UI ข้อความ และผลการกระทำที่ตรวจรับไว้ รายละเอียดการทดสอบอ่านได้ใน [คู่มือ Dev](docs/sdlc/03-development/WEBB_E2E_LOCAL_RUN.md)
+
+## รายการตรวจลดขนาด
+
+ตัวเลขเป็นขนาดบนเครื่อง Dev ณ วันที่ตรวจ ขนาดไฟล์ปลายทางหลังบีบอัดจะแตกต่างกัน รายการในตารางยังเก็บไว้ในโปรเจกต์
+
+| ลำดับ | รายการ | หลักฐานและข้อพิจารณา |
+|---|---|---|
+| 1 | `public/images/site/motion-section-1` ถึง `motion-section-5` รวมประมาณ 113 MB | 1,320 เฟรมใน Git ค้นชื่อโฟลเดอร์ใน src/scripts/tests และค่า WebB system settings บน Dev แล้วไม่พบการอ้างถึง เป็นรายการแรกที่ควรตรวจ URL จากเนื้อหาในฐานและผู้เรียกภายนอกก่อนย้ายออก ทั้ง `public/` ถูกคัดลอกเข้าชุด VPS ปัจจุบัน |
+| 2 | `src/lib/cms-figure-html.ts`, `quill-caption-image.ts`, `format-message-time.ts`, `format-number.ts`, `rate-limit.ts` และ `src/js/us-aea-en.js` | ค้นไฟล์และชื่อฟังก์ชันตัวอย่างใน source, scripts และ tests แล้วไม่พบผู้เรียกภายนอกโมดูล พิจารณารื้อเป็นกลุ่มเล็ก พร้อม type-check และ build |
+| 3 | dependencies `@gsap/react` และ `@headlessui/react` | ไม่พบชื่อแพ็กเกจใน source, scripts, tests หรือไฟล์ config ที่ตรวจ ส่วน `quill` พบในโมดูล caption image ข้างต้น ตรวจ dependency tree ก่อนถอด |
+| 4 | `backups/db_tbm_local_20260921_002545.sql` และ `cleanup-audit/` | สำรองฐานจากระบบเดิมประมาณ 628 KB และหลักฐาน cleanup ประมาณ 140 KB เหมาะสำหรับเก็บประวัติแยกหลังยืนยันผู้ดูแลและอายุเก็บ |
+| 5 | `e2e/` และ `tsconfig.tsbuildinfo` | โฟลเดอร์แรกว่าง Playwright ใช้ `tests/e2e` ส่วนไฟล์หลังเป็น cache ที่ Git ติดตามอยู่ แม้ `.gitignore` ระบุไว้ |
+| 6 | `.next/` ประมาณ 4.7 GB, `node_modules/` ประมาณ 1.1 GB และ `graphify-out/` ประมาณ 20 MB | สองรายการแรกใช้ระหว่าง Dev/build ส่วนรายการหลังเป็นดัชนีวิเคราะห์เสริม แยกออกจากการประเมินขนาด source และชุด VPS |
+| 7 | `Figma/` 16 MB, `.local/` 231 MB, `.data/` 13 MB และพื้นที่ไฟล์นอก repo | Figma เก็บต้นแบบที่ใช้อ้างอิง UI ที่เก็บในเครื่องอาจเป็น fallback ของไฟล์จริง ให้ตรวจ config และสำรองก่อนย้าย ส่วน environment รอบนี้ชี้ PDF ข้อสอบ PDF เฉลย และวิดีโอไปยังพื้นที่นอก repo |
+
+`public/images/site/home/logo.png` มีผู้เรียกใน source จึงแยกออกจากกลุ่มเฟรมภาพด้านบน Admin หลาย route ใช้ `WebBAdminDemo.tsx` ในโหมด live ส่วนหน้าแรก `[lang]` ใช้เฉพาะภาษาที่ประกาศใน `src/lib/locales.ts` หน้าแผนผังสำหรับผู้ใช้คือ `/webb/sitemap`
+
+## ประวัติการย้ายระบบ
+
+<details>
+<summary>บันทึกวันที่ 5 ตุลาคม 2026 รวมโครงสร้างต้นทางและการตัดสินใจในช่วงย้ายระบบ</summary>
+
 # Blueprint ระบบสมัครสอบ GAT/PAT
 
 เอกสารนี้บันทึกผลสำรวจ Frontend/Backend เดิมและความคืบหน้าการย้ายเว็บ A เข้าสู่ `main-web` โดยตรวจ source ภายใน `/studyunith` เท่านั้น อ้างอิงสถานะ workspace วันที่ 5 ตุลาคม 2026
@@ -445,3 +479,5 @@ OWASP จัดการขาด object-level authorization, การเปิ
 - Frontend: `../demo-app-register-gat-pat/app`, `../demo-app-register-gat-pat/auth.ts`, `../demo-app-register-gat-pat/proxy.ts`, `../demo-app-register-gat-pat/lib/backend-api.ts`
 - Backend: `../demo-app-register-gat-pat-api/src/main.ts`, `src/app.module.ts`, controllers/services ตามโดเมน, `schema.prisma`, `prisma/migrations`
 - Target: `src/app`, `src/server/auth-options.ts`, `package.json`, `docs/sdlc/02-design`
+
+</details>

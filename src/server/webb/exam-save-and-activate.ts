@@ -188,7 +188,12 @@ export async function saveAndActivateExamSet(input: SaveInput, actorId: string, 
       if (part.id === input.partId && draft && JSON.stringify(saved) !== JSON.stringify(settings)) fail("ข้อมูลพาร์ทเปลี่ยนไประหว่างบันทึก กรุณาโหลดหน้าใหม่");
       if (!saved && initialTrialDraft) throw new TrialDraftIncompleteError(`${part.title}: ยังไม่มีการตั้งค่าพาร์ทที่สมบูรณ์`);
       if (!saved) fail(`${part.title}: ยังไม่มีการตั้งค่าพาร์ทที่สมบูรณ์`);
-      const categoryIssue = describeCategoryScoringIssue(saved!);
+      // Older editors omit the profile. Only an explicitly selected profile can replace it.
+      if (saved.scoringProfile === undefined) {
+        const previous = validateAdminExamPartSettings(current?.parts.find((item) => item.partId === part.id)?.metadataSnapshot);
+        if (previous?.scoringProfile) saved.scoringProfile = previous.scoringProfile;
+      }
+      const categoryIssue = describeCategoryScoringIssue(saved);
       if (categoryIssue) fail(`${part.title}: ${categoryIssue}`);
       const mode = partContentModes.get(part.id) ?? "PDF";
       const slots = mode === "PDF"

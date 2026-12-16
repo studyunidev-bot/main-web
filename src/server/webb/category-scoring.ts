@@ -63,3 +63,8 @@ export function applyWebbCategoryScoring<T extends { score: number; maxScore: nu
   return { ...part, categoryScoring: true as const, questions, categories: weighted,
     score: weighted.reduce((sum, category) => sum + category.score, 0), maxScore: settings.scoreMaximum };
 }
+
+export function meanWebbPartPercentage(parts: readonly { score: number; maxScore: number }[]) {
+  if (!parts.length) return 0;
+  return parts.reduce((sum, part) => sum + (part.maxScore > 0 ? part.score / part.maxScore * 100 : 0), 0) / parts.length;
+}

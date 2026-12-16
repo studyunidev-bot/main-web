@@ -1,5 +1,6 @@
 "use client";
 
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
 import Link from "next/link";
 import { FormEvent, useEffect, useState } from "react";
 import { enrollmentStatusLabel } from "../application-display";
@@ -90,47 +91,57 @@ export default function StudentSearchClient({
     "/images/student-search-baner.jpeg";
   const isPortalClosed = !settings.isUserPortalOpen;
 
-  async function runSearch(rawIdentifier: string) {
-    const identifier = rawIdentifier.trim();
-    if (!identifier || busy) return;
+  const [search, setSearch] = useState({ identifier: initialIdentifier.trim() });
+  if (useInputsChanged(initialIdentifier)) {
+    setSearch({ identifier: initialIdentifier.trim() });
+    setBusy(Boolean(initialIdentifier.trim()));
+    setSearched(Boolean(initialIdentifier.trim()));
+    setError("");
+    setResult(null);
+  }
+
+  useEffect(() => {
+    const { identifier } = search;
+    if (!identifier) return;
+    const controller = new AbortController();
+    async function load() {
+      try {
+        const response = await fetch("/api/gatpat/portal/search", {
+          signal: controller.signal,
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ identifier }),
+        });
+        const payload = await response.json();
+        if (!response.ok)
+          throw new Error(
+            payload.message ||
+              "ไม่พบข้อมูลนักเรียน กรุณาตรวจสอบรหัสผู้สมัคร/เลขบัตรอีกครั้ง",
+          );
+        if (!controller.signal.aborted) setResult(payload);
+      } catch (caught) {
+        if (!controller.signal.aborted) setError(
+          caught instanceof Error
+            ? caught.message
+            : "ไม่พบข้อมูลนักเรียน กรุณาตรวจสอบรหัสผู้สมัคร/เลขบัตรอีกครั้ง",
+        );
+      } finally {
+        if (!controller.signal.aborted) setBusy(false);
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [search]);
+
+  function handleSearch(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!nationalId.trim() || busy) return;
     setBusy(true);
     setError("");
     setResult(null);
     setSearched(true);
-    try {
-      const response = await fetch("/api/gatpat/portal/search", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ identifier }),
-      });
-      const payload = await response.json();
-      if (!response.ok)
-        throw new Error(
-          payload.message ||
-            "ไม่พบข้อมูลนักเรียน กรุณาตรวจสอบรหัสผู้สมัคร/เลขบัตรอีกครั้ง",
-        );
-      setResult(payload);
-    } catch (caught) {
-      setError(
-        caught instanceof Error
-          ? caught.message
-          : "ไม่พบข้อมูลนักเรียน กรุณาตรวจสอบรหัสผู้สมัคร/เลขบัตรอีกครั้ง",
-      );
-    } finally {
-      setBusy(false);
-    }
+    setSearch({ identifier: nationalId.trim() });
   }
-
-  async function handleSearch(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    await runSearch(nationalId);
-  }
-
-  useEffect(() => {
-    if (initialIdentifier) void runSearch(initialIdentifier);
-    // Only execute when opening a deep link; form submissions call runSearch directly.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialIdentifier]);
 
   return (
     <div className="min-h-screen bg-[#fcfaf7] pb-20">

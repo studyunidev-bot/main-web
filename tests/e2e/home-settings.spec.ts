@@ -95,16 +95,16 @@ test.describe("Task 11: Home settings, social settings, public pages E2E", () =>
       data: {
         key: "homePage",
         value: {
-          studentCover: "/images/webb/hero.webp",
-          confidenceCover: "/images/webb/confidence.webp",
-          freeTrialCover: "/images/webb/trial.webp",
-          tcasMockCover: "/images/webb/tcas.webp",
+          studentCover: "/images/webb/student-hero.png",
+          confidenceCover: "/images/webb/product-cover-students.webp",
+          freeTrialCover: "/images/webb/exam-flow-both-types.webp",
+          tcasMockCover: "/images/webb/students-demo.png",
           benefits: [
             {
               id: "b-1",
               title: "ข้อสอบตรงตาม Blueprint",
               detail: "ครอบคลุมทุกเนื้อหาตามโครงสร้าง TCAS ล่าสุด",
-              image: "/images/webb/blueprint.webp",
+              image: "/images/webb/exam-menu-tgat-content.webp",
             },
           ],
         },
@@ -118,7 +118,7 @@ test.describe("Task 11: Home settings, social settings, public pages E2E", () =>
     expect(reHomeRes.status()).toBe(200);
     const reHomeBody = await reHomeRes.json();
     expect(reHomeBody.ok).toBe(true);
-    expect(reHomeBody.data.studentCover).toBe("/images/webb/hero.webp");
+    expect(reHomeBody.data.studentCover).toBe("/images/webb/student-hero.png");
     expect(reHomeBody.data.benefits.length).toBe(1);
     console.log("Public home settings verified updated:", reHomeBody.data.studentCover);
   });

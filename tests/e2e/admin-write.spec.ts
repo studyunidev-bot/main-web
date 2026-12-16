@@ -55,14 +55,19 @@ test.describe('Task 2: Admin Write Journeys E2E', () => {
         value: { openSales: true },
       },
     });
-    expect(patchSalesRes.status()).toBe(200);
-    const patchSalesBody = await patchSalesRes.json();
-    expect(patchSalesBody.ok).toBe(true);
-
-    // Verify GET settings reflects sales update
+    const publicDemo = settingsGetBody.salesRuntime.paymentDemoEnabled;
+    expect(typeof publicDemo).toBe('boolean');
+    expect(patchSalesRes.status()).toBe(publicDemo ? 409 : 200);
+    expect((await patchSalesRes.json()).ok).toBe(!publicDemo);
     const verifySalesRes = await request.get(`${baseURL}/api/webb/admin/settings`);
+    expect(verifySalesRes.status()).toBe(200);
     const verifySalesBody = await verifySalesRes.json();
-    expect(verifySalesBody.data.sales?.openSales).toBe(true);
+    if (publicDemo) {
+      expect(verifySalesBody.data.sales).toEqual(settingsGetBody.data.sales);
+      expect(verifySalesBody.salesRuntime.open).toBe(true);
+    } else {
+      expect(verifySalesBody.data.sales?.openSales).toBe(true);
+    }
 
     // Step 5: Admin Settings PATCH social
     const patchSocialRes = await request.patch(`${baseURL}/api/webb/admin/settings`, {

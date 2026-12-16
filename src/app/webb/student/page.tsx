@@ -17,10 +17,7 @@ export default async function Page({
     "exam",
     "detail",
     "subresults",
-  ];
-  const mode =
-    view && validModes.includes(view)
-      ? (view as any)
-      : "student";
+  ] as const;
+  const mode = validModes.find((candidate) => candidate === view) ?? "student";
   return <WebBStudentArea mode={mode} initialPart={part} initialResultId={typeof result === "string" ? result : undefined} />;
 }

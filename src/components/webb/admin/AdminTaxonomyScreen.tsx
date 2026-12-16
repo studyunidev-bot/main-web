@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { toast } from "react-toastify";
 import { LuBookOpenCheck, LuPencil, LuPlus } from "react-icons/lu";
 import AdminSelect from "@/components/ui/AdminSelect";
@@ -29,18 +29,27 @@ export default function AdminTaxonomyScreen({ focusFamilyId }: { focusFamilyId?:
   const [seedingBlueprints, setSeedingBlueprints] = useState(false);
   const [filterFamilyId, setFilterFamilyId] = useState(focusFamilyId || "");
 
-  const reload = useCallback(async () => {
-    setLoading(true);
-    try {
-      const result = await fetchAdminTaxonomyApi();
-      setFamilies(result.data);
+  function applySettings(result: Awaited<ReturnType<typeof fetchAdminTaxonomyApi>>) {
+    setFamilies(result.data);
       setError("");
-    } catch (cause) {
-      setFamilies([]);
+  }
+  function loadError(cause: unknown) {
+    setFamilies([]);
       setError(cause instanceof Error ? cause.message : "โหลดข้อมูลหมวดข้อสอบไม่สำเร็จ");
-    } finally { setLoading(false); }
+  }
+  async function reload() {
+    setLoading(true);
+    try { applySettings(await fetchAdminTaxonomyApi()); }
+    catch (cause) { loadError(cause); }
+    finally { setLoading(false); }
+  }
+  useEffect(() => {
+    let active = true;
+    void fetchAdminTaxonomyApi().then((data) => { if (active) applySettings(data); })
+      .catch((cause) => { if (active) loadError(cause); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, []);
-  useEffect(() => { void reload(); }, [reload]);
 
   const familyOptions = useMemo(() => families.map((row) => ({ value: row.id, label: `${row.name} (${row.code})` })), [families]);
   const groups = useMemo(() => families.flatMap((family) => (family.groups || []).map((group) => ({ ...group, familyId: family.id, familyName: family.name }))), [families]);

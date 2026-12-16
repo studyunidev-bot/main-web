@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
+import { useMemo, useState, type ReactNode } from "react";
 import { LuDownload } from "react-icons/lu";
 import WebBAdminInput from "./WebBAdminInput";
 import WebBAdminPagination from "./WebBAdminPagination";
@@ -168,7 +169,7 @@ export default function WebBAdminTable<T>({
     downloadCsvData(filename, headers, dataRows);
   };
 
-  useEffect(() => setPage(0), [activeQuery, pageSize, resetKey]);
+  if (useInputsChanged(activeQuery, pageSize, resetKey)) setPage(0);
 
   return (
     <section aria-label={ariaLabel} className="space-y-3">

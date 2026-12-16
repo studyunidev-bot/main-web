@@ -1,7 +1,8 @@
 "use client";
 
+import { useHydrated } from "@/hooks/use-hydrated";
 import Select from "react-select";
-import { useEffect, useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
 
 export type AdminSelectOption = { value: string; label: string };
 
@@ -30,9 +31,9 @@ export default function AdminSelect({
   menuPortalZIndex = 10000,
   formatOptionLabel,
 }: AdminSelectProps) {
-  const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
+  const portalTarget = useHydrated() ? document.body : null;
 
-  useEffect(() => setPortalTarget(document.body), []);
+
 
   return (
     <Select<AdminSelectOption, false>

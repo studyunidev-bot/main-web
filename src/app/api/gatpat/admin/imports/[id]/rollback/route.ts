@@ -4,7 +4,40 @@ import { NextResponse } from "next/server";
 import { gatpatPrisma } from "@/server/gatpat/prisma";
 import { gatpatApiError, requireGatpatPrincipal } from "@/server/gatpat/access";
 
-const delegates: Record<string, string> = { student: "student", enrollment: "enrollment", score: "score", examLocation: "examLocation" };
+const models = ["student", "enrollment", "score", "examLocation"] as const;
+type ImportModel = typeof models[number];
+type Snapshot = Prisma.JsonObject & { id: string };
+
+type RowFilter = { where: { id: string; siteId: string } };
+type JournalDelegate = {
+  findFirst(args: RowFilter): Promise<unknown>;
+  deleteMany(args: RowFilter): Promise<unknown>;
+  updateMany(args: RowFilter & { data: Prisma.JsonObject }): Promise<unknown>;
+};
+
+function journalDelegate(tx: Prisma.TransactionClient, model: ImportModel): JournalDelegate {
+  // Each whitelisted model uses the same scoped row selector.
+  return tx[model] as unknown as JournalDelegate;
+}
+
+function snapshot(value: Prisma.JsonValue): Snapshot {
+  if (!value || typeof value !== "object" || Array.isArray(value) || typeof value.id !== "string") {
+    throw new Error("Import journal is missing its record ID");
+  }
+  return { ...value, id: value.id };
+}
+
+function bulkSnapshots(value: Prisma.JsonValue): Snapshot[] {
+  if (value === null) return [];
+  if (!Array.isArray(value)) throw new Error("Invalid bulk import journal");
+  return value.map(snapshot);
+}
+
+function journalModel(name: string): ImportModel {
+  const model = models.find((item) => item === name);
+  if (!model) throw new Error(`Unsupported rollback model: ${name}`);
+  return model;
+}
 
 export async function POST(_request: Request, context: { params: Promise<{ id: string }> }) {
   try {
@@ -23,29 +56,28 @@ export async function POST(_request: Request, context: { params: Promise<{ id: s
       });
       if (!claim.count) return false;
 
-      const latest = new Map<string, any>();
+      const latest = new Map<string, { model: ImportModel; snapshot: Snapshot }>();
       for (const row of [...rows].reverse()) {
-        const model = delegates[row.modelName];
-        if (!model) throw new Error(`Unsupported rollback model: ${row.modelName}`);
-        const snapshots = row.action === "BULK_UPDATE" ? (row.afterData as any[] ?? []) : row.recordId ? [{ ...(row.afterData as object ?? {}), id: row.recordId }] : [];
+        const model = journalModel(row.modelName);
+        const snapshots = row.action === "BULK_UPDATE" ? bulkSnapshots(row.afterData) : row.recordId ? [{ ...(row.afterData as Prisma.JsonObject ?? {}), id: row.recordId }] : [];
         for (const snapshot of snapshots) latest.set(`${model}:${snapshot.id}`, { model, snapshot });
       }
       for (const [key, value] of latest) {
-        const current = await (tx as any)[value.model].findFirst({ where: { id: value.snapshot.id, siteId: principal.siteId } });
+        const current = await journalDelegate(tx, value.model).findFirst({ where: { id: value.snapshot.id, siteId: principal.siteId } });
         if (!current || !isDeepStrictEqual(JSON.parse(JSON.stringify(current)), value.snapshot)) {
           throw new Error(`IMPORT_ROLLBACK_CONFLICT:${key}`);
         }
       }
       for (const row of rows) {
-        const model = delegates[row.modelName];
-        const delegate = (tx as any)[model];
+        const model = journalModel(row.modelName);
+        const delegate = journalDelegate(tx, model);
         if (row.action === "CREATE") {
           if (row.recordId) await delegate.deleteMany({ where: { id: row.recordId, siteId: principal.siteId } });
         } else if (row.action === "UPDATE" && row.recordId && row.beforeData) {
-          const { id: _id, siteId: _site, createdAt: _created, updatedAt: _updated, ...data } = row.beforeData as any;
+          const { id: _id, siteId: _site, createdAt: _created, updatedAt: _updated, ...data } = snapshot(row.beforeData);
           await delegate.updateMany({ where: { id: row.recordId, siteId: principal.siteId }, data });
         } else if (row.action === "BULK_UPDATE") {
-          for (const before of [...((row.beforeData as any[]) ?? [])].reverse()) {
+          for (const before of bulkSnapshots(row.beforeData).reverse()) {
             const { id: recordId, siteId: _site, createdAt: _created, updatedAt: _updated, ...data } = before;
             await delegate.updateMany({ where: { id: recordId, siteId: principal.siteId }, data });
           }

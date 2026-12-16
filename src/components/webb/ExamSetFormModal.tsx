@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
+import { useState, type FormEvent } from "react";
 import { LuCircleAlert, LuFolderPlus, LuPencil, LuX } from "react-icons/lu";
 import WebBModalPortal from "./WebBModalPortal";
 import { inputClass, primaryButton, secondaryButton } from "./admin/catalog-styles";
@@ -39,7 +40,7 @@ export default function ExamSetFormModal({
   const primaryOffer = initialSet ? getCatalogSetOffer(initialSet) : undefined;
   const savedOnSale = tgat ? primaryOffer?.status === "open" : initialSet?.offers.some((offer) => offer.status === "open") ?? false;
 
-  useEffect(() => {
+  if (useInputsChanged(isOpen, mode, initialSet, savedOnSale)) {
     if (isOpen) {
       if (mode === "edit" && initialSet) {
         setName(initialSet.name);
@@ -51,7 +52,7 @@ export default function ExamSetFormModal({
       setError(null);
       setIsSubmitting(false);
     }
-  }, [isOpen, mode, initialSet, savedOnSale]);
+  }
 
   if (!isOpen) return null;
 

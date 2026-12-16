@@ -1,5 +1,8 @@
 # Software Requirements Specification (SRS)
 
+> เอกสารข้อกำหนดของ ThaiBusinessMate รุ่นเดิม สำหรับขอบเขต Study Unith ให้ใช้ [โครงสร้างระบบ](../../../blueprint.md) และ [กฎโครงการ](../../../AGENTS.md) ระบบ SEO/AEO/GEO สิ้นสุดเมื่อ 16 ธันวาคม 2026
+
+
 **Product:** ThaiBusinessMate  
 **Derived from:** Existing verified behavior (baseline 2026-09-21)  
 **IDs:** `FR-###` functional · `NFR-###` non-functional

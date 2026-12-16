@@ -1,18 +1,18 @@
 "use client";
 
-import { withMockBusinessLock } from "./mock-business-lock";
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
 import { mockExamCommands } from "./student/mock-exam-commands";
-import { clearExamState, migrateLegacyExamState, saveExamAttempt } from "./student/mock-exam-state";
+import { clearExamState, saveExamAttempt } from "./student/mock-exam-state";
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { ExamStateScreen, type ExamType } from "./ExamFlowStateScreen";
 import { useRouter } from "next/navigation";
-import { LuCheck, LuX } from "react-icons/lu";
+import { LuX } from "react-icons/lu";
 import WebBMyPurchases from "./WebBMyPurchases";
 import { getProduct } from "./data";
 import { getExamPlan } from "./exam-documents";
-import { currentPurchaseForExam, currentPurchaseForRef, examAnswersStorageKey, examResultStorageKey, isDemoContentPublished, readSavedExamAttempt, setPurchaseExamStatusUnlocked } from "./demo-store";
+import { currentPurchaseForExam, currentPurchaseForRef, examAnswersStorageKey, examResultStorageKey, isDemoContentPublished, readSavedExamAttempt } from "./demo-store";
 import { fetchWebbTrialCatalogApi, isLiveWebbApi, sortWebbTrialOfferings, type WebbTrialOffering } from "./webb-client-api";
 import { toast } from "react-toastify";
 import { liveExamApi } from "./student/live-exam-api";
@@ -102,19 +102,14 @@ function RulesScreen({
     return () => { active = false; };
   }, [examType, trialProductCode, examSet]);
 
-  useEffect(() => {
-    if (examType !== "purchased" || !isLiveWebbApi()) {
-      setPurchasedPlanLoading(false);
-      return;
-    }
-    if (!purchaseId) {
-      setPurchasedPlanLoading(false);
-      return;
-    }
-    const controller = new AbortController();
-    setPurchasedPlanLoading(true);
+  if (useInputsChanged(examType, purchaseId)) {
+    setPurchasedPlanLoading(examType === "purchased" && Boolean(purchaseId));
     setPurchasedPlan(null);
     setPurchasedPlanError("");
+  }
+  useEffect(() => {
+    if (examType !== "purchased" || !purchaseId) return;
+    const controller = new AbortController();
     const planUrl = `/api/webb/exam/plan?purchaseId=${encodeURIComponent(purchaseId)}`;
     fetch(planUrl, { credentials: "same-origin", cache: "no-store", signal: controller.signal })
       .then(async (res) => {
@@ -122,7 +117,6 @@ function RulesScreen({
         if (!res.ok || !payload?.ok || !payload.data) throw new Error(payload?.error || "โหลดข้อมูลข้อสอบไม่สำเร็จ");
         if (controller.signal.aborted) return;
         setPurchasedPlan(payload.data);
-        setAttemptState(payload.data.examStatus);
         setPurchasedPlanLoading(false);
       })
       .catch((error) => {
@@ -163,8 +157,8 @@ function RulesScreen({
   const router = useRouter();
   const [warningOpen, setWarningOpen] = useState(false);
   const [mobileWarningOpen, setMobileWarningOpen] = useState(false);
-  const [hasEntitlement, setHasEntitlement] = useState(examType === "trial");
-  const [attemptState, setAttemptState] = useState("");
+  const hasEntitlement = examType === "trial";
+  const attemptState = examType === "purchased" ? purchasedPlan?.examStatus ?? "" : "";
   const runtimeProductId = examType === "trial"
     ? trialOffering?.productId || trialProductCode || productId
     : (rawProductId || productId || product.id);
@@ -180,33 +174,7 @@ function RulesScreen({
   const purchasedAttemptUsed = examType === "purchased" && !canResumePurchasedExam &&
     ["started", "in-progress", "submitted", "timeout", "interrupted"].includes(attemptState);
 
-  useEffect(() => {
-    if (examType === "trial") {
-      setHasEntitlement(true);
-      setAttemptState("");
-      return;
-    }
-    if (isLiveWebbApi()) return;
-    const readAttemptStatus = () => {
-      let savedAttempt = readSavedExamAttempt(resultKey);
-      if (!savedAttempt && !selectedPurchase?.id) {
-        const legacyKey = examResultStorageKey(product.id, examType);
-        const legacyAttempt = readSavedExamAttempt(legacyKey);
-        if (legacyAttempt) {
-          savedAttempt = legacyAttempt;
-          migrateLegacyExamState(legacyKey, resultKey);
-        }
-      }
-      return savedAttempt?.status
-        ? savedAttempt.status
-        : examType === "purchased" ? selectedPurchase?.examStatus || "" : "";
-    };
 
-    setHasEntitlement(Boolean(purchaseId || (purchaseRef ? currentPurchaseForRef(purchaseRef) : currentPurchaseForExam(product.id, examSet))));
-    try {
-      setAttemptState(readAttemptStatus());
-    } catch { setAttemptState(""); }
-  }, [examType, product.id, examSet, purchaseRef, purchaseId, resultKey, selectedPurchase?.examStatus]);
 
   useEffect(() => {
     if (!warningOpen && !mobileWarningOpen) return;
@@ -279,7 +247,7 @@ function RulesScreen({
             <b>{examTypeLabel}</b>
           </article>
           <article>
-            <span>คะแนนเต็มตามการตั้งค่ารายพาร์ท</span>
+            <span>คะแนน</span>
             <b>{scoreValue == null ? "—" : `${scoreValue} คะแนน`}</b>
           </article>
         </section>

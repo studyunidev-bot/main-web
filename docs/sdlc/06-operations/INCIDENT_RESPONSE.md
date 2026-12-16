@@ -21,7 +21,7 @@
 3. Communicate impact to stakeholders
 4. Diagnose root cause
 5. Resolve (fix forward or rollback — see ROLLBACK_PLAN)
-6. Verify (smoke + relevant security/SEO gates)
+6. Verify (smoke + relevant security checks)
 7. Record incident report
 8. Prevention actions → Change Requests
 ```

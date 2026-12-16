@@ -1,5 +1,6 @@
 "use client";
 
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
 import { useEffect, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { toast } from "react-toastify";
 import type { DemoProduct, DemoExamSet, DemoSolution } from "./admin-domain-types";
@@ -53,33 +54,7 @@ export function useAdminSolutions({
   const [resolvedVersionId, setResolvedVersionId] = useState(examVersionId ?? "");
 
   // Resolve the selected live catalog binding before requesting version or solution data.
-  useEffect(() => {
-    if (!isLive || !enabled) {
-      setLoading(false);
-      setError("");
-      setResolvedVersionId("");
-      return;
-    }
-    if (!catalogReady) {
-      setLoading(true);
-      setResolvedVersionId("");
-      return;
-    }
-    if (catalogError) {
-      setLoading(false);
-      setError(catalogError);
-      setLiveSolutions([]);
-      setResolvedVersionId("");
-      return;
-    }
-    if (!selectedExamProduct || !selectedExamSet) {
-      setLoading(false);
-      setError("ไม่พบ Product หรือ Exam Set จาก WebB Catalog");
-      setLiveSolutions([]);
-      setResolvedVersionId("");
-      return;
-    }
-    const isProductInSet =
+  const isProductInSet = selectedExamProduct && selectedExamSet && (
       selectedExamSet.productId === selectedExamProduct.id ||
       selectedExamProduct.examSetId === selectedExamSet.id ||
       selectedExamSet.id === selectedExamProduct.id ||
@@ -89,22 +64,20 @@ export function useAdminSolutions({
           p.code?.toLowerCase() === selectedExamProduct.id.toLowerCase() ||
           selectedExamProduct.requiredPartIds?.includes(p.id) ||
           selectedExamProduct.sectionIds?.includes(p.code),
-      );
-
-    if (!isProductInSet || selectedExamSet.id.includes(":")) {
-      setLoading(false);
-      setError("Product และ Exam Set ที่เลือกไม่มีความสัมพันธ์ใน WebB Catalog");
-      setLiveSolutions([]);
-      setResolvedVersionId("");
-      return;
-    }
-
-    let active = true;
-    setLoading(true);
-    setError("");
+      ));
+  const selectionError = !isLive || !enabled || !catalogReady ? "" : catalogError ||
+    (!selectedExamSet || !selectedExamProduct ? "ไม่พบ Product หรือ Exam Set จาก WebB Catalog" :
+      !isProductInSet || selectedExamSet.id.includes(":") ? "Product และ Exam Set ที่เลือกไม่มีความสัมพันธ์ใน WebB Catalog" : "");
+  const canLoad = isLive && enabled && catalogReady && !selectionError;
+  if (useInputsChanged(isLive, enabled, catalogReady, catalogError, examVersionId, preferPublished, selectedExamProduct?.id, selectedExamProduct?.name, selectedExamSet?.id, selectedExamSet?.productId, selectedExamSet?.name, selectedExamSet?.version, canLoad)) {
+    setError(selectionError);
+    setLoading(isLive && enabled && (!catalogReady || canLoad));
+    setResolvedVersionId(canLoad ? examVersionId ?? "" : "");
     setLiveSolutions([]);
-    setResolvedVersionId(examVersionId ?? "");
-
+  }
+  useEffect(() => {
+    if (!canLoad || !selectedExamProduct || !selectedExamSet) return;
+    let active = true;
     void (async () => {
       try {
         const versions = examVersionId
@@ -172,7 +145,7 @@ export function useAdminSolutions({
     return () => {
       active = false;
     };
-  }, [isLive, enabled, catalogReady, catalogError, examVersionId, preferPublished, selectedExamProduct?.id, selectedExamProduct?.name, selectedExamSet?.id, selectedExamSet?.productId, selectedExamSet?.name, selectedExamSet?.version]);
+  }, [isLive, enabled, catalogReady, catalogError, examVersionId, preferPublished, selectedExamProduct?.id, selectedExamProduct?.name, selectedExamSet?.id, selectedExamSet?.productId, selectedExamSet?.name, selectedExamSet?.version, canLoad]);
 
   const fallbackSolutions = mockSolutions && mockSolutions.length > 0 ? mockSolutions : initialSolutions;
   const solutions = isLive ? liveSolutions : fallbackSolutions;
@@ -341,8 +314,8 @@ export function useAdminSolutions({
         logAction("บันทึกสื่อเฉลย", `${selectedExamProduct.name} · ${solutionDraft.name.trim()}`, "none");
         setSolutionDraft(null);
         return;
-      } catch (err: any) {
-        toast.error(err?.message || "ไม่สามารถบันทึกสื่อเฉลยได้");
+      } catch (err: unknown) {
+        toast.error(err instanceof Error && err.message ? err.message : "ไม่สามารถบันทึกสื่อเฉลยได้");
         return;
       } finally {
         setVideoProgress();
@@ -417,8 +390,8 @@ export function useAdminSolutions({
         );
         toast.success(solution.active ? "พักสื่อเฉลยแล้ว" : "เผยแพร่สื่อเฉลยแล้ว");
         logAction(solution.active ? "พักสื่อเฉลย" : "เผยแพร่สื่อเฉลย", solution.id, "none");
-      } catch (err: any) {
-        toast.error(err?.message || "ไม่สามารถเปลี่ยนสถานะสื่อเฉลยได้");
+      } catch (err: unknown) {
+        toast.error(err instanceof Error && err.message ? err.message : "ไม่สามารถเปลี่ยนสถานะสื่อเฉลยได้");
       }
       return;
     }

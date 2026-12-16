@@ -1,5 +1,8 @@
 # ThaiBusinessMate — Project Context
 
+> บันทึกจากโครงการเดิม ข้อกำหนด SEO/AEO/GEO ในเอกสารนี้สิ้นสุดแล้ว สำหรับ Study Unith ให้ใช้ [กฎโครงการ](AGENTS.md) ฉบับปัจจุบัน
+
+
 > Professional context for humans and AI agents working on this repository.  
 > **Do not refactor or restructure the system unless explicitly requested.** The current architecture is intentional and production-stable.
 

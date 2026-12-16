@@ -15,10 +15,21 @@ export default function TgatDisplaySettings({ canEdit, familyId, familyName }: {
     const response = await fetch(`/api/webb/catalog/family-display/${encodeURIComponent(familyId)}`, { cache: "no-store" });
     const result = await response.json();
     if (!response.ok || !result.ok) throw new Error(result.error || "โหลดค่ากลางไม่สำเร็จ");
+    return result;
+  }
+  function apply(result: { data?: { durationMinutes: number; questionCount: number } }) {
     setDuration(result.data ? String(result.data.durationMinutes) : "");
     setCount(result.data ? String(result.data.questionCount) : "");
   }
-  useEffect(() => { void load().catch(() => { setLoadFailed(true); setMessage("โหลดค่ากลางไม่สำเร็จ กรุณาเปิดหน้านี้ใหม่"); }).finally(() => setBusy(false)); }, []);
+  useEffect(() => {
+    let active = true;
+    void load().then((result) => {
+      if (active) { apply(result); setLoadFailed(false); }
+    }).catch(() => {
+      if (active) { setLoadFailed(true); setMessage("โหลดค่ากลางไม่สำเร็จ กรุณาเปิดหน้านี้ใหม่"); }
+    }).finally(() => { if (active) setBusy(false); });
+    return () => { active = false; };
+  }, [familyId]);
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -27,7 +38,7 @@ export default function TgatDisplaySettings({ canEdit, familyId, familyName }: {
       const response = await fetch(`/api/webb/catalog/family-display/${encodeURIComponent(familyId)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ durationMinutes: Number(duration), questionCount: Number(count) }) });
       const result = await response.json();
       if (!response.ok || !result.ok) throw new Error(result.error || "บันทึกไม่สำเร็จ");
-      await load();
+      apply(await load());
       setMessage("บันทึกค่ากลางแล้ว");
     } catch (error) { setMessage(error instanceof Error ? error.message : "บันทึกไม่สำเร็จ"); }
     finally { setBusy(false); }

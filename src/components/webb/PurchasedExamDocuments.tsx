@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { ExamPlan } from "./exam-documents";
 import { getExamDocumentSectionIndexAtLine, shouldFollowExamDocumentScroll } from "./exam-documents";
 import PurchasedExamPdfViewer from "./PurchasedExamPdfViewer";
@@ -31,7 +31,7 @@ export default function PurchasedExamDocuments({
   onApproachNextSection?: (index: number) => void;
   renderStructuredSection?: (index: number) => ReactNode;
 }) {
-  const sectionHeightsRef = useRef(new Map<string, number>());
+  const [sectionHeights, setSectionHeights] = useState(() => new Map<string, number>());
   const renderedTotalHeightsRef = useRef(new Map<string, number>());
   const [trialViewportHeight, setTrialViewportHeight] = useState(0);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -40,11 +40,11 @@ export default function PurchasedExamDocuments({
   const loadingLockTargetRef = useRef<number | null>(null);
   const enteredFromBelowRef = useRef(false);
   const activeIndexRef = useRef(activeSectionIndex);
-  activeIndexRef.current = activeSectionIndex;
+  useLayoutEffect(() => { activeIndexRef.current = activeSectionIndex; }, [activeSectionIndex]);
   const planSectionsRef = useRef(plan.sections);
-  planSectionsRef.current = plan.sections;
+  useLayoutEffect(() => { planSectionsRef.current = plan.sections; }, [plan.sections]);
   const deferredSectionIdsRef = useRef(deferredSectionIds);
-  deferredSectionIdsRef.current = deferredSectionIds;
+  useLayoutEffect(() => { deferredSectionIdsRef.current = deferredSectionIds; }, [deferredSectionIds]);
   const sectionIdentity = `${plan.sourceSet}:${plan.sections.map((section) => section.id).join("|")}`;
 
   const isSectionWaitingForPdf = useCallback((index: number) => {
@@ -152,7 +152,8 @@ export default function PurchasedExamDocuments({
         const sectionIndex = Number(section.dataset.examSectionIndex);
         const viewer = section.querySelector<HTMLElement>(".wb-purchased-pdf-viewer");
         if (sectionId && viewer?.querySelector(".wb-purchased-pdf-pages")) {
-          sectionHeightsRef.current.set(sectionId, viewer.getBoundingClientRect().height);
+          const height = viewer.getBoundingClientRect().height;
+          setSectionHeights((previous) => previous.get(sectionId) === height ? previous : new Map(previous).set(sectionId, height));
         }
         if (sectionId) {
           const nextHeight = section.getBoundingClientRect().height;
@@ -200,13 +201,14 @@ export default function PurchasedExamDocuments({
     };
   }, [isSectionWaitingForPdf, lockScrollDuringNavigation, plan.sections.length, scrollToSection, sectionIdentity, trialPdfCache]);
 
-  useEffect(() => {
-    if (activeSectionIndex <= 0) return;
+  useLayoutEffect(() => {
+    const target = activeIndexRef.current;
+    if (target <= 0) return;
+    // Position a deep link before visibility observers can select the first document.
     enteredFromBelowRef.current = false;
-    programmaticScrollTargetRef.current = activeSectionIndex;
-    loadingLockTargetRef.current = activeSectionIndex;
-    const frame = window.requestAnimationFrame(() => scrollToSection(activeSectionIndex));
-    return () => window.cancelAnimationFrame(frame);
+    programmaticScrollTargetRef.current = target;
+    loadingLockTargetRef.current = target;
+    scrollToSection(target);
   }, [scrollToSection, sectionIdentity]);
 
   useEffect(() => {
@@ -247,11 +249,11 @@ export default function PurchasedExamDocuments({
           data-exam-section-id={section.id}
           data-testid="exam-document-section"
           aria-label={`ข้อสอบรายการ ${index + 1}: ${section.title}`}
-          style={trialPdfCache ? { minHeight: sectionHeightsRef.current.get(section.id) ?? 0 } : undefined}
+          style={trialPdfCache ? { minHeight: sectionHeights.get(section.id) ?? 0 } : undefined}
           ref={(element) => { sectionRefs.current[index] = element; }}
         >
           {deferredSectionIds.includes(section.id) ? (
-            <div style={{ minHeight: Math.max(480, trialViewportHeight, sectionHeightsRef.current.get(section.id) ?? 0) }}>
+            <div style={{ minHeight: Math.max(480, trialViewportHeight, sectionHeights.get(section.id) ?? 0) }}>
               <p className="wb-purchased-pdf-message" role="status">กำลังโหลดเอกสาร…</p>
             </div>
           ) : section.examPdf ? (

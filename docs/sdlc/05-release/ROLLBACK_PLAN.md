@@ -11,7 +11,7 @@ Redeploy previous known-good application revision (commit SHA / image / build ar
 Confirm smoke tests on prior version.
 ```
 
-Use when: UI bugs, logic regressions, SEO template mistakes without irreversible DB changes.
+Use when: UI bugs and logic regressions without irreversible DB changes.
 
 ---
 
@@ -41,7 +41,7 @@ Before Production migrations:
 ```text
 Restore prior CMS fields (title, slug, published flag, body, faqJson)
 from backup, admin history, or Change Request evidence snapshots (optional local `qa/_evidence/` if present).
-Re-publish carefully; verify 404/200 and sitemap.
+Re-publish carefully; verify HTTP statuses and public navigation.
 ```
 
 Use when: bad content publish, accidental unpublish, slug mistakes.

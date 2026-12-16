@@ -1,5 +1,8 @@
 # Product Scope
 
+> เอกสารข้อกำหนดของ ThaiBusinessMate รุ่นเดิม สำหรับขอบเขต Study Unith ให้ใช้ [โครงสร้างระบบ](../../../blueprint.md) และ [กฎโครงการ](../../../AGENTS.md) ระบบ SEO/AEO/GEO สิ้นสุดเมื่อ 16 ธันวาคม 2026
+
+
 **Product:** ThaiBusinessMate (thaibusinessmate.com)  
 **Scope source:** Verified existing system capabilities only — no invented features.
 

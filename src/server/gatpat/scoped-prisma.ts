@@ -10,8 +10,21 @@ export type ImportMutationCapture = {
   rows: Array<{ modelName: string; importFileId: string | null; recordId: string | null; action: string; beforeData: unknown; afterData: unknown }>;
 };
 
-function addSiteScope(model: string, method: string, input: Record<string, any>, siteId: string) {
-  const args: Record<string, any> = { ...input };
+type ScopeWhere = Record<string, unknown> & {
+  siteId_code?: { siteId: string; code: string };
+  siteId_barcode?: { siteId: string; barcode: string };
+  studentId_academicYear_examRound_sourceType?: Record<string, unknown>;
+  siteId_studentId_academicYear_examRound_sourceType?: Record<string, unknown>;
+};
+type ScopedArgs = { where?: ScopeWhere; data?: object | object[]; create?: object } & Record<string, unknown>;
+type JournalRow = Record<string, unknown> & { id: string };
+type JournalReader = {
+  findMany(args: { where: ScopeWhere; take: number }): Promise<JournalRow[]>;
+  findFirst(args: { where: ScopeWhere }): Promise<JournalRow | null>;
+};
+
+function addSiteScope(model: string, method: string, input: ScopedArgs, siteId: string) {
+  const args: ScopedArgs = { ...input };
   if (input.where) args.where = { ...input.where };
   if (input.data && !Array.isArray(input.data)) args.data = { ...input.data };
   if (siteModels.has(model)) {
@@ -61,15 +74,15 @@ export function scopedPrisma<T extends object>(client: T, siteId: string, captur
               const first = args[0];
               if (!first || typeof first !== "object") return operation.apply(modelTarget, args);
               const operationName = String(method);
-              const scopedArgs = addSiteScope(property, operationName, first as Record<string, any>, siteId);
+              const scopedArgs = addSiteScope(property, operationName, first as ScopedArgs, siteId);
               if (!capture || !capture.activeImportFileId || property === "importFile" || !["create", "createManyAndReturn", "upsert", "update", "updateMany"].includes(operationName)) {
                 const result = await operation.apply(modelTarget, [scopedArgs, ...args.slice(1)]);
                 if (property === "importFile" && operationName === "create" && result?.id) capture && (capture.activeImportFileId = result.id);
                 return result;
               }
 
-              const normalizeWhere = (where: Record<string, any> = {}) => {
-                const query: Record<string, any> = { ...where, siteId };
+              const normalizeWhere = (where: ScopeWhere = {}) => {
+                const query: ScopeWhere = { ...where, siteId };
                 if (property === "examLocation" && query.siteId_code) {
                   query.code = query.siteId_code.code; delete query.siteId_code;
                 }
@@ -81,9 +94,9 @@ export function scopedPrisma<T extends object>(client: T, siteId: string, captur
                 }
                 return query;
               };
-              const beforeWhere: any = normalizeWhere(scopedArgs.where);
-              const modelApi: any = modelTarget;
-              let beforeRows: any[] = [];
+              const beforeWhere = normalizeWhere(scopedArgs.where);
+              const modelApi = modelTarget as unknown as JournalReader;
+              let beforeRows: JournalRow[] = [];
               if (["upsert", "updateMany"].includes(operationName)) {
                 beforeRows = await modelApi.findMany({ where: beforeWhere, take: 20_000 });
               } else if (operationName === "update") {
@@ -98,10 +111,10 @@ export function scopedPrisma<T extends object>(client: T, siteId: string, captur
               }
 
               const recordIds = operationName === "createManyAndReturn"
-                ? (Array.isArray(result) ? result.map((row: any) => row.id).filter(Boolean) : [])
+                ? (Array.isArray(result) ? result.map((row: JournalRow) => row.id).filter(Boolean) : [])
                 : operationName === "updateMany"
                   ? beforeRows.map((row) => row.id)
-                : (result as any)?.id ? [(result as any).id] : [];
+                : result?.id ? [result.id] : [];
               const afterRows = recordIds.length
                 ? await modelApi.findMany({ where: { siteId, id: { in: recordIds } }, take: recordIds.length })
                 : [];

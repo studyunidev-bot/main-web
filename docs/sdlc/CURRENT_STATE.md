@@ -1,5 +1,8 @@
 # Current State — Artifact Map
 
+> บันทึกจากโครงการเดิม ข้อกำหนด SEO/AEO/GEO ในเอกสารนี้สิ้นสุดแล้ว สำหรับ Study Unith ให้ใช้ [กฎโครงการ](../../AGENTS.md) ฉบับปัจจุบัน
+
+
 Maps repository evidence to SDLC stages.  
 **Do not duplicate entire reports here — reference them.**
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { useLayoutEffect } from "react";
 import { useEffect, useRef, useState, type UIEvent } from "react";
 
 type PdfDocument = import("pdfjs-dist").PDFDocumentProxy;
@@ -37,7 +38,7 @@ export default function WebBPolicyDocuments({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
 
-  onReadyRef.current = onReady;
+  useLayoutEffect(() => { onReadyRef.current = onReady; }, [onReady]);
 
   useEffect(() => {
     const viewer = scrollRef.current;

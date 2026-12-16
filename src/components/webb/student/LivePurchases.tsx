@@ -1,5 +1,6 @@
 "use client";
 
+import { useCallback } from "react";
 import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { safeRandomUUID } from "@/lib/safe-uuid";
@@ -71,22 +72,26 @@ export function LivePurchases() {
   const [requestError, setRequestError] = useState("");
   const [busyAttemptId, setBusyAttemptId] = useState("");
 
-  async function reload() {
+  async function loadPurchases() {
     const [orderPayload, entitlementPayload, requestPayload] = await Promise.all([
       fetchWebbOrdersApi(), fetchWebbEntitlementsApi(), fetchWebbStudentRequestsApi(),
     ]);
+    return { orderPayload, entitlementPayload, requestPayload };
+  }
+
+  const applyPurchases = useCallback(({ orderPayload, entitlementPayload, requestPayload }: Awaited<ReturnType<typeof loadPurchases>>) => {
     setOrders(mapLiveWebbOrders(orderPayload));
     setEntitlements(asEntitlements(entitlementPayload));
     setRequests(asRequests(requestPayload));
-  }
+  }, []);
 
   useEffect(() => {
     let active = true;
-    void reload().catch((cause: unknown) => {
+    void loadPurchases().then((data) => { if (active) applyPurchases(data); }).catch((cause: unknown) => {
       if (active) setError(cause instanceof Error ? cause.message : "โหลดข้อมูลรายการซื้อไม่สำเร็จ");
     }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, []);
+  }, [applyPurchases]);
 
   async function submitRetry(event: FormEvent<HTMLFormElement>, purchase: Entitlement, attempt: RetryAttempt) {
     event.preventDefault();
@@ -97,10 +102,10 @@ export function LivePurchases() {
     setBusyAttemptId(attempt.id); setRequestError("");
     try {
       await createWebbStudentRequestApi({ type: "RETRY", purchaseId: purchase.id, attemptId: attempt.id, reason }, safeRandomUUID());
-      await reload();
+      applyPurchases(await loadPurchases());
     } catch (cause) {
       setRequestError(cause instanceof Error ? cause.message : "ส่งคำร้องไม่สำเร็จ");
-      try { await reload(); } catch { /* keep the original mutation error visible */ }
+      try { applyPurchases(await loadPurchases()); } catch { /* keep the original mutation error visible */ }
     } finally { setBusyAttemptId(""); }
   }
 

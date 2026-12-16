@@ -1,5 +1,6 @@
 "use client";
 
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
 import { matchesSolutionResource } from "./mock-publication";
 
 import { mapAdminFixtureAttempts } from "./demo-store";
@@ -23,25 +24,7 @@ import { WEBB_PRODUCTS, formatThaiDateTimeValue, toDateInputValue } from "./data
 import { confirmWebBAction } from "./confirm";
 import { toast } from "react-toastify";
 import { WebBAdminRoleContext } from "./WebBAdminAccess";
-import {
-  defaultSocialSettings,
-  defaultWebBHomeSettings,
-  readWebBHomeSettings,
-  readDemoOrders,
-  readDemoStudents,
-  readDemoRankings,
-  readDemoPurchases,
-  reconcileCanonicalOrders,
-  removeDemoStudent,
-  setDemoOrderStatusById,
-  productsOverlap,
-  safeRead,
-  type DemoPurchase,
-  type DemoStudentProfile,
-  type DemoRankingResult,
-  type SocialSettings,
-  type WebBHomeSettings,
-} from "./demo-store";
+import { defaultSocialSettings, defaultWebBHomeSettings, readDemoOrders, readDemoStudents, readDemoRankings, readDemoPurchases, reconcileCanonicalOrders, removeDemoStudent, setDemoOrderStatusById, productsOverlap, type DemoPurchase, type DemoStudentProfile, type DemoRankingResult, type SocialSettings, type WebBHomeSettings } from "./demo-store";
 import { useAdminMockData } from "./admin/useAdminMockData";
 import { useWebbAdminCatalog } from "./admin/useWebbAdminCatalog";
 import { createAdminStudentApi, deleteAdminStudentApi, fetchAdminOrdersApi, fetchAdminStudentsApi, updateAdminStudentApi, updateAdminOrderApi, fetchAdminAttemptsApi, fetchAdminDashboardApi, updateAdminAttemptApi, fetchAdminResultsApi, fetchAdminEntitlementsApi, fetchAdminAccessApi, createAdminMembershipApi, patchAdminAccessApi, fetchAdminExamPartsApi, uploadAdminExamArtifactApi, type AdminAccessApiData, type AdminOrdersQuery, type AdminStudentsQuery } from "./admin/webb-admin-api";
@@ -85,17 +68,7 @@ import { normalizeOrders, paysoFeeBreakdown } from "./admin/order-model";
 import { normalizeStudentEducation } from "./admin/student-model";
 import { isProductBoundToExamSet, resolveBoundExamSetId } from "./admin/admin-catalog-selection";
 import { initialOrders, initialStudents } from "./admin/admin-fixtures";
-import {
-  initialProducts,
-  initialExamSectionSettings,
-  initialExamSets,
-  initialTickets,
-  initialAttempts,
-  initialAdmins,
-  initialLogs,
-  initialWebhookEvents,
-  initialSolutions,
-} from "./admin/admin-domain-fixtures";
+import { initialProducts, initialExamSectionSettings, initialExamSets, initialTickets, initialAttempts, initialAdmins, initialLogs, initialWebhookEvents } from "./admin/admin-domain-fixtures";
 import {
   buildFinanceTrends,
   buildRankingExampleRows,
@@ -104,20 +77,7 @@ import {
   thaiResultDateKey,
   type RankingRow,
 } from "./admin/admin-results-model";
-import {
-  addAdminStudent,
-  buildExamSummary,
-  checkAdminPaymentProvider,
-  compressHomeCover,
-  deleteAdminStudent,
-  downloadCsv,
-  grantAdminManualEntitlement,
-  revokeAdminManualEntitlement,
-  saveAdminExamDocument,
-  saveAdminSolutionDraft,
-  simulateAdminWebhook,
-  updateAdminMockPurchaseForOrder,
-} from "./admin/admin-mutations";
+import { addAdminStudent, buildExamSummary, checkAdminPaymentProvider, compressHomeCover, deleteAdminStudent, downloadCsv, grantAdminManualEntitlement, revokeAdminManualEntitlement, saveAdminExamDocument, simulateAdminWebhook, updateAdminMockPurchaseForOrder } from "./admin/admin-mutations";
 import { useAdminSolutions } from "./admin/useAdminSolutions";
 import { useAdminExamContent } from "./admin/useAdminExamContent";
 import type {
@@ -134,12 +94,7 @@ import type {
 } from "./admin/admin-domain-types";
 import type { DemoOrder, DemoStudent } from "./admin/admin-types";
 export type { DemoOrder, DemoStudent } from "./admin/admin-types";
-import {
-  adminMockKey,
-  readAdminMockPurchases,
-  readAdminMockRankings,
-  WEBB_ADMIN_MOCK_UPDATED,
-} from "./webb-admin-mock-store";
+import { readAdminMockPurchases, readAdminMockRankings, WEBB_ADMIN_MOCK_UPDATED } from "./webb-admin-mock-store";
 
 function mapLiveAdminAccessPermissions(access: AdminAccessApiData): RolePermissions {
   return Object.fromEntries(access.roles.map((role) => [
@@ -217,7 +172,7 @@ export default function WebBAdminDemo({
       ? (initialExamTab as ExamTab)
       : activeScreen === "trial-exams" ? "content" : "overview",
   );
-  function updateExamRouteState(changes: Record<string, string | undefined>) {
+  const updateExamRouteState = useCallback((changes: Record<string, string | undefined>) => {
     if (embedded || typeof window === "undefined") return;
     const url = new URL(window.location.href);
     for (const [key, value] of Object.entries(changes)) {
@@ -225,7 +180,7 @@ export default function WebBAdminDemo({
       else url.searchParams.delete(key);
     }
     if (url.href !== window.location.href) window.history.pushState(null, "", url.toString());
-  }
+  }, [embedded]);
   function setExamView(next: SetStateAction<"table" | "detail">) {
     const resolved = typeof next === "function" ? next(examView) : next;
     setExamViewState(resolved);
@@ -368,12 +323,10 @@ export default function WebBAdminDemo({
     window.addEventListener("webb-demo-purchases-updated", sync);
     return () => { window.removeEventListener("storage", sync); window.removeEventListener("webb-demo-students-updated", sync); window.removeEventListener("webb-demo-ranking-updated", sync); window.removeEventListener("webb-demo-purchases-updated", sync); };
   }, [liveDataMode]);
-  const refreshLiveStudents = useCallback(async () => {
+  const loadLiveStudents = useCallback(async () => {
     if (!liveDataMode) return false;
     const requestId = ++liveStudentsRequestRef.current;
-    setLiveStudentsLoading(true);
-    setLiveStudentsError("");
-    try {
+
       const query: AdminStudentsQuery = activeScreen === "students" ? {
         q: studentQuery,
         ...(studentGradeFilter !== "ทุกระดับชั้น" ? { education: studentGradeFilter } : {}),
@@ -382,7 +335,7 @@ export default function WebBAdminDemo({
         page: liveStudentPage + 1,
         limit: liveStudentPageSize,
       } : { page: 1, limit: 500 };
-      const result = await fetchAdminStudentsApi(query);
+    return fetchAdminStudentsApi(query).then((result) => {
       if (requestId !== liveStudentsRequestRef.current) return false;
       if (!Array.isArray(result.data)) throw new Error("รูปแบบข้อมูลผู้เรียนจาก API ไม่ถูกต้อง");
       setLiveStudents(result.data);
@@ -393,21 +346,19 @@ export default function WebBAdminDemo({
         if (activeScreen === "students" && liveStudentPage >= pageCount && pageCount > 0) setLiveStudentPage(pageCount - 1);
       }
       return true;
-    } catch (error) {
+    }).catch((error: unknown) => {
       if (requestId !== liveStudentsRequestRef.current) return false;
       const message = error instanceof Error ? error.message : "โหลดข้อมูลผู้เรียนจาก WebB ไม่สำเร็จ";
       setLiveStudents([]);
       setLiveStudentsError(message);
       return false;
-    } finally { if (requestId === liveStudentsRequestRef.current) setLiveStudentsLoading(false); }
+    }).finally(() => { if (requestId === liveStudentsRequestRef.current) setLiveStudentsLoading(false); });
   }, [activeScreen, liveDataMode, liveStudentPage, liveStudentPageSize, studentEntitlementFilter, studentGradeFilter, studentQuery, studentStatusFilter]);
-  const refreshLiveAdminAccess = useCallback(async () => {
+  const loadLiveAdminAccess = useCallback(async () => {
     if (!liveDataMode) return false;
     const requestId = ++liveAdminAccessRequestRef.current;
-    setLiveAdminAccessLoading(true);
-    setLiveAdminAccessError("");
-    try {
-      const result = await fetchAdminAccessApi();
+
+    return fetchAdminAccessApi().then((result) => {
       if (requestId !== liveAdminAccessRequestRef.current) return false;
       setLiveAdminAccess(result.data);
       const permissions = mapLiveAdminAccessPermissions(result.data);
@@ -416,21 +367,33 @@ export default function WebBAdminDemo({
       setPermissionRole((current) => result.data.roles.some((role) => role.name === current)
         ? current : result.data.roles[0]?.name || "");
       return true;
-    } catch (error) {
+    }).catch((error: unknown) => {
       if (requestId !== liveAdminAccessRequestRef.current) return false;
       setLiveAdminAccess(null);
       setLiveRolePermissions({});
       setLiveRolePermissionDraft({});
       setLiveAdminAccessError(error instanceof Error ? error.message : "โหลดข้อมูลสิทธิ์ผู้ดูแลจาก WebB ไม่สำเร็จ");
       return false;
-    } finally {
+    }).finally(() => {
       if (requestId === liveAdminAccessRequestRef.current) setLiveAdminAccessLoading(false);
-    }
+    });
   }, [liveDataMode]);
 
+  const refreshLiveStudents = useCallback(() => {
+    setLiveStudentsLoading(true);
+    setLiveStudentsError("");
+    return loadLiveStudents();
+  }, [loadLiveStudents]);
+  const enabledStudents = liveDataMode && ["students", "dashboard", "overview"].includes(activeScreen);
+  if (useInputsChanged(enabledStudents, loadLiveStudents) && enabledStudents) {
+    setLiveStudentsLoading(true);
+    setLiveStudentsError("");
+  }
   useEffect(() => {
-    if (liveDataMode && ["students", "dashboard", "overview"].includes(activeScreen)) void refreshLiveStudents();
-  }, [activeScreen, liveDataMode, refreshLiveStudents]);
+    if (!enabledStudents) return;
+    void loadLiveStudents();
+    return () => { liveStudentsRequestRef.current += 1; };
+  }, [enabledStudents, loadLiveStudents]);
   useEffect(() => {
     if (!liveDataMode || !["all", "dashboard", "overview"].includes(activeScreen)) return;
     let active = true;
@@ -459,9 +422,21 @@ export default function WebBAdminDemo({
     });
     return () => { active = false; };
   }, [activeScreen, liveDataMode]);
+  const refreshLiveAdminAccess = useCallback(() => {
+    setLiveAdminAccessLoading(true);
+    setLiveAdminAccessError("");
+    return loadLiveAdminAccess();
+  }, [loadLiveAdminAccess]);
+  const enabledAdminAccess = liveDataMode && activeScreen === "admins";
+  if (useInputsChanged(enabledAdminAccess, loadLiveAdminAccess) && enabledAdminAccess) {
+    setLiveAdminAccessLoading(true);
+    setLiveAdminAccessError("");
+  }
   useEffect(() => {
-    if (liveDataMode && activeScreen === "admins") void refreshLiveAdminAccess();
-  }, [activeScreen, liveDataMode, refreshLiveAdminAccess]);
+    if (!enabledAdminAccess) return;
+    void loadLiveAdminAccess();
+    return () => { liveAdminAccessRequestRef.current += 1; };
+  }, [enabledAdminAccess, loadLiveAdminAccess]);
   useEffect(() => {
     if (!liveDataMode || (!["attempts", "dashboard", "overview"].includes(activeScreen) && !(activeScreen === "exam-management" && examTab === "activity"))) return;
     let active = true;
@@ -535,6 +510,10 @@ export default function WebBAdminDemo({
         "") + ":A"),
   );
 
+  if (useInputsChanged(activeScreen, examTab, liveDataMode, selectedExamProductId, selectedExamSetId) && (liveDataMode && (activeScreen === "entitlements" || (activeScreen === "exam-management" && examTab === "access")))) {
+    setLiveEntitlementsLoading(true);
+    setLiveEntitlementsError("");
+  }
   useEffect(() => {
     const shouldLoadEntitlements = liveDataMode && (
       activeScreen === "entitlements" ||
@@ -542,8 +521,7 @@ export default function WebBAdminDemo({
     );
     if (!shouldLoadEntitlements) return;
     let active = true;
-    setLiveEntitlementsLoading(true);
-    setLiveEntitlementsError("");
+
     fetchAdminEntitlementsApi({ productId: selectedExamProductId, examSetId: selectedExamSetId })
       .then((result) => { if (active) setDemoPurchases(result.data); })
       .catch((error) => {
@@ -666,9 +644,7 @@ export default function WebBAdminDemo({
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [activeScreen, embedded, examTab, liveDataMode, liveResultsPageNumber, liveResultsPageSize, resultDateFrom, resultDateTo, resultSearch, selectedExamProductId, selectedExamSetId]);
 
-  useEffect(() => {
-    setLiveResultsPageNumber(1);
-  }, [resultDateFrom, resultDateTo, resultSearch]);
+  if (useInputsChanged(resultDateFrom, resultDateTo, resultSearch)) setLiveResultsPageNumber(1);
 
   function logAction(
     action: string,
@@ -747,7 +723,7 @@ export default function WebBAdminDemo({
     return () => window.removeEventListener("keydown", closeOnEscape);
   }, [detail]);
 
-  useEffect(() => {
+  if (useInputsChanged(selectedExamProductId, selectedExamSetId, initialSetId, examSets)) {
     const defaultSet =
       examSets.find(
         (set) => set.productId === selectedExamProductId && set.name === "A",
@@ -761,7 +737,7 @@ export default function WebBAdminDemo({
     if (defaultSet && (!currentSet || currentSet.productId !== selectedExamProductId)) {
       setSelectedExamSetId(defaultSet.id);
     }
-  }, [selectedExamProductId, selectedExamSetId, initialSetId, examSets]);
+  }
 
   useEffect(() => {
     if (embedded) return;
@@ -796,9 +772,8 @@ export default function WebBAdminDemo({
     return () => window.removeEventListener("popstate", syncExamRouteState);
   }, [activeScreen, embedded, examSets, initialFamilyId, offerTable, products]);
 
-  useEffect(() => { if (!liveDataMode) setSocialSettings(safeRead(adminMockKey("social-settings"), defaultSocialSettings)); }, [liveDataMode]);
-  useEffect(() => { if (!liveDataMode) setHomePageSettings(readWebBHomeSettings()); }, [liveDataMode]);
-  useEffect(() => setRolePermissionDraft(rolePermissions), [rolePermissions]);
+
+  if (useInputsChanged(rolePermissions)) setRolePermissionDraft(rolePermissions);
 
   useEffect(() => {
     if (liveDataMode) return;
@@ -1532,18 +1507,19 @@ export default function WebBAdminDemo({
     </nav>
   );
 
+  const restrictExamTabs = activeScreen === "exam-management" && !embedded && activeRole !== "Super Admin";
+  const tabResource = managedExamTabResource[examTab];
+  if (restrictExamTabs && examTab !== "overview" && tabResource && rolePermissions[activeRole]?.[tabResource]?.view !== true) {
+    setExamTabState("overview");
+  }
   useEffect(() => {
-    if (
-      activeScreen !== "exam-management" ||
-      embedded ||
-      activeRole === "Super Admin" ||
-      examTab === "overview"
-    )
-      return;
-    const resource = managedExamTabResource[examTab];
-    if (resource && rolePermissions[activeRole]?.[resource]?.view !== true)
-      setExamTab("overview");
-  }, [activeScreen, embedded, activeRole, examTab, rolePermissions]);
+    if (!restrictExamTabs) return;
+    const tab = new URL(window.location.href).searchParams.get("tab") as ExamTab | null;
+    const resource = tab && managedExamTabResource[tab];
+    if (tab !== "overview" && resource && rolePermissions[activeRole]?.[resource]?.view !== true) {
+      updateExamRouteState({ tab: "overview" });
+    }
+  }, [restrictExamTabs, activeRole, rolePermissions, examTab, updateExamRouteState]);
 
   useEffect(() => {
     if (!embedded || !initialExamTab) return;

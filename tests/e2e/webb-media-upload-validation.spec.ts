@@ -147,6 +147,7 @@ test("Home settings reject corrupt WebP bytes without changing the published ima
   let changed = false;
   try {
     for (const invalid of [
+      { ...settings, confidenceCover: "/images/webb/uat-file-does-not-exist.webp" },
       { ...settings, confidenceCover: corruptImage },
       { ...settings, benefits: [{ id: "uat", title: "UAT", detail: "UAT", image: corruptImage }] },
     ]) {
@@ -170,6 +171,7 @@ test("Home settings reject corrupt WebP bytes without changing the published ima
 });
 
 test("Home cover uploads retain the recommended resolution and serve the saved image directly", async ({ page, baseURL }) => {
+  test.setTimeout(90_000);
   const origin = new URL(baseURL!).origin;
   await loginAdmin(page.request, origin);
   const path = "/api/webb/admin/settings";

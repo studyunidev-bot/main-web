@@ -1,5 +1,7 @@
 "use client";
 
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
+import { useLayoutEffect } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import type { DemoExamSet, DemoProduct } from "./admin-domain-types";
@@ -45,8 +47,8 @@ export function useWebbAdminCatalog({
   const queues = useRef(new Map<string, Promise<void>>());
   const productsSetter = useRef(setProducts);
   const examSetsSetter = useRef(setExamSets);
-  productsSetter.current = setProducts;
-  examSetsSetter.current = setExamSets;
+  useLayoutEffect(() => { productsSetter.current = setProducts; }, [setProducts]);
+  useLayoutEffect(() => { examSetsSetter.current = setExamSets; }, [setExamSets]);
   const [ready, setReady] = useState(!live || !enabled);
   const [error, setError] = useState("");
 
@@ -60,10 +62,13 @@ export function useWebbAdminCatalog({
     examSetsSetter.current(examSets as DemoExamSet[]);
   }, []);
 
+  if (useInputsChanged(live, enabled, reloadCatalog) && (live && enabled)) {
+    setError("");
+  }
   useEffect(() => {
     if (!live || !enabled) return;
     let active = true;
-    setError("");
+
     void reloadCatalog().catch((error) => {
       if (!active) return;
       liveIds.current.clear();

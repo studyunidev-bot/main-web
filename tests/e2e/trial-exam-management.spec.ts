@@ -51,12 +51,22 @@ test("manage trial sets from an empty catalog without losing attempts", async ({
   const reader = await browser.newContext();
   const headers = { origin };
   const name = `E2E Trial ${randomUUID().slice(0, 8)}`;
+  let createdOfferId: string | undefined;
+  let restoredProducts: Array<{ id: string; isActive: boolean }> = [];
 
   try {
     await login(page.request, origin, process.env.WEBB_E2E_ADMIN_USERNAME!);
     const taxonomy = await (await page.request.get("/api/webb/admin/taxonomy")).json();
     const family = taxonomy.data.find((row: { visibility: string }) => row.visibility === "AVAILABLE");
     expect(family).toBeTruthy();
+    // This scenario exercises a genuinely empty trial catalog in a disposable database.
+    // Restore its prior catalog before the published-trial scenarios run.
+    expect(database.pathname).toMatch(/^\/webb_e2e_[a-z0-9_]+$/);
+    restoredProducts = (await db.query(`
+      WITH previous AS MATERIALIZED (SELECT id, "isActive" FROM webb_products WHERE "isTrial" FOR UPDATE)
+      UPDATE webb_products p SET "isTrial" = false, "isActive" = false FROM previous
+      WHERE p.id = previous.id RETURNING previous.id, previous."isActive"
+    `)).rows;
     const trialCount = await db.query('select count(*)::int as total from webb_products where "isTrial"');
     expect(trialCount.rows[0].total).toBe(0);
     await page.goto(pagePath);
@@ -81,6 +91,7 @@ test("manage trial sets from an empty catalog without losing attempts", async ({
     const response = await page.request.post(trialApi, { headers, data: payload });
     expect(response.status(), await response.text()).toBe(201);
     const created = (await response.json()).data as CreatedTrial;
+    createdOfferId = created.offerId;
     await page.reload();
     await page.getByRole("button", { name: `แก้ไข ${name}`, exact: true }).click();
     const editor = page.getByRole("form", { name: "คลังข้อสอบและเฉลยคำตอบ" });
@@ -257,7 +268,14 @@ test("manage trial sets from an empty catalog without losing attempts", async ({
     await choice.click();
     await expect(choice).toHaveAttribute("aria-pressed", "true");
   } finally {
-    await Promise.all([guest.close(), anotherGuest.close(), reader.close(), db.end()]);
+    try {
+      if (createdOfferId) await db.query("UPDATE webb_offers SET status = 'INACTIVE' WHERE id = $1", [createdOfferId]);
+      await db.query(`UPDATE webb_products p SET "isTrial" = true, "isActive" = prior."isActive"
+        FROM jsonb_to_recordset($1::jsonb) AS prior(id text, "isActive" boolean) WHERE p.id = prior.id`,
+      [JSON.stringify(restoredProducts)]);
+    } finally {
+      await Promise.all([guest.close(), anotherGuest.close(), reader.close(), db.end()]);
+    }
   }
 });
 
@@ -273,6 +291,7 @@ test("create and open a standalone trial without taxonomy or a template", async 
   await db.connect();
   const guest = await browser.newContext();
   const headers = { origin };
+  let createdOfferId: string | undefined;
   const name = `E2E Standalone Trial ${randomUUID().slice(0, 8)}`;
   const taxonomyRequests: string[] = [];
   page.on("request", (request) => {
@@ -306,6 +325,7 @@ test("create and open a standalone trial without taxonomy or a template", async 
     const payload = creation.request().postDataJSON();
     expect(payload).toEqual({ name, requestId: expect.any(String) });
     const created = (await creation.json()).data as CreatedTrial;
+    createdOfferId = created.offerId;
     expect(created.parts).toHaveLength(1);
     const saved = await savePdf;
     expect(saved.status(), await saved.text()).toBe(200);
@@ -334,6 +354,10 @@ test("create and open a standalone trial without taxonomy or a template", async 
     const started = await guest.request.post(attemptApi, { headers, data: { product: trial.productId, set: trial.set } });
     expect(started.status(), await started.text()).toBe(201);
   } finally {
-    await Promise.all([guest.close(), db.end()]);
+    try {
+      if (createdOfferId) await db.query("UPDATE webb_offers SET status = 'INACTIVE' WHERE id = $1", [createdOfferId]);
+    } finally {
+      await Promise.all([guest.close(), db.end()]);
+    }
   }
 });

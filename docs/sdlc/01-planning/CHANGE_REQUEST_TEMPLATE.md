@@ -5,7 +5,6 @@ Copy this template for every non-trivial change. Assign a unique **Change ID**.
 ```text
 Change ID:     CR-YYYYMMDD-###
 Title:
-Type:          FEATURE | BUG | UI | SEO | SECURITY | DATABASE | PERFORMANCE | CONTENT | MAINTENANCE
 Risk:          LOW | MEDIUM | HIGH | CRITICAL
 Date:
 
@@ -36,8 +35,6 @@ Migration name/path (if YES):
 
 Security Impact:
 
-SEO Impact:
-Keyword owners affected (if any):
 
 Caching Impact:
 Tags / revalidatePath required:
@@ -58,13 +55,12 @@ Required Tests:
 [ ] Functional
 [ ] Regression
 [ ] Security gate (if risk warrants)
-[ ] SEO gate (if public-facing)
 [ ] Build
 [ ] Typecheck
 [ ] Migration fresh DB (if schema)
 [ ] Migration existing DB (if schema)
 
-Evidence location (qa/ / seo/ / notes):
+Evidence location (tests / notes):
 
 Release authorized: YES / NO
 Production authorized: YES / NO
@@ -78,8 +74,7 @@ Production authorized: YES / NO
 | --- | --- |
 | FEATURE | New capability within product scope |
 | BUG | Defect fix restoring intended behavior |
-| UI | Presentation without SEO/DB ownership change |
-| SEO | Metadata, sitemap, schema, keyword ownership |
+| UI | Presentation without DB ownership change |
 | SECURITY | AuthZ, validation, headers, upload hardening |
 | DATABASE | Schema, migrations, indexes, relations |
 | PERFORMANCE | Cache, query, rendering performance |

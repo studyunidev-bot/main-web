@@ -1,5 +1,6 @@
 "use client";
 
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -15,13 +16,18 @@ export default function LiveExamEntry({ purchaseId, title, examSet, trialProduct
   const [error, setError] = useState(purchaseId || trialProductId ? "" : "ไม่พบรหัสสิทธิ์สอบ ให้เปิดหน้านี้จากรายการสิทธิ์สอบของบัญชีคุณ");
   const [busy, setBusy] = useState(false);
 
-  async function resolveAttempt() {
+  const [reloadCount, setReloadCount] = useState(0);
+  if (useInputsChanged(purchaseId, trialProductId, reloadCount)) {
+    setAttemptId(null);
+    setState(trialProductId ? "ready" : purchaseId ? "loading" : "error");
+    setError(purchaseId || trialProductId ? "" : "ไม่พบรหัสสิทธิ์สอบ ให้เปิดหน้านี้จากรายการสิทธิ์สอบของบัญชีคุณ");
+  }
+  useEffect(() => {
     if (!purchaseId) return;
-    setState("loading");
-    setError("");
-    try {
-      const payload = await liveExamApi.load(purchaseId) as Record<string, unknown>;
-      const attempt = payload && typeof payload === "object" ? payload.attempt as Record<string, unknown> | undefined : undefined;
+    let active = true;
+    void liveExamApi.load(purchaseId).then((payload: unknown) => {
+      if (!active) return;
+      const attempt = payload && typeof payload === "object" ? (payload as Record<string, unknown>).attempt as Record<string, unknown> | undefined : undefined;
       if (attempt?.status === "submitted") {
         setAttemptId(typeof attempt.id === "string" ? attempt.id : null);
         setState("submitted");
@@ -30,7 +36,8 @@ export default function LiveExamEntry({ purchaseId, title, examSet, trialProduct
       const runtime = parseLiveExamRuntime(payload);
       setAttemptId(runtime.attempt.id);
       setState("active");
-    } catch (cause) {
+    }).catch((cause: unknown) => {
+      if (!active) return;
       if (cause && typeof cause === "object" && "status" in cause && cause.status === 404) {
         setAttemptId(null);
         setState("ready");
@@ -38,10 +45,9 @@ export default function LiveExamEntry({ purchaseId, title, examSet, trialProduct
       }
       setError(cause instanceof Error ? cause.message : "ตรวจสอบรอบสอบไม่สำเร็จ");
       setState("error");
-    }
-  }
-
-  useEffect(() => { void resolveAttempt(); }, [purchaseId]);
+    });
+    return () => { active = false; };
+  }, [purchaseId, reloadCount]);
 
   async function enterExam() {
     if (trialProductId) {
@@ -82,7 +88,7 @@ export default function LiveExamEntry({ purchaseId, title, examSet, trialProduct
         </ul>
         {state === "loading" && <p role="status">กำลังตรวจสอบสิทธิ์และรอบสอบ…</p>}
         {error && <p role="alert">{error}</p>}
-        {state === "error" && <button type="button" onClick={() => void resolveAttempt()}>ตรวจสอบอีกครั้ง</button>}
+        {state === "error" && <button type="button" onClick={() => setReloadCount((count) => count + 1)}>ตรวจสอบอีกครั้ง</button>}
         {(state === "ready" || state === "active" || state === "submitted") && (
           <button type="button" disabled={busy} onClick={() => void enterExam()}>
             {busy ? "กำลังเชื่อมต่อ…" : state === "ready" ? "เริ่มทำข้อสอบ" : state === "active" ? "ทำข้อสอบต่อ" : "ดูผลสอบ"}

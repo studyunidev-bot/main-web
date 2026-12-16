@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useEffect, type FormEvent } from "react";
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
+import { useState, type FormEvent } from "react";
 import { LuCamera, LuChevronDown, LuChevronUp, LuEye, LuEyeOff, LuRotateCcw } from "react-icons/lu";
 import { readDemoAccount, saveDemoStudent } from "../demo-store";
 import WebBProvinceSelect from "../WebBProvinceSelect";
@@ -43,7 +44,7 @@ export default function StudentProfile({
   const [province, setProvince] = useState(student.province || "");
   const [education, setEducation] = useState(() => normalizeEducation(student.grade || ""));
 
-  useEffect(() => {
+  if (useInputsChanged(student)) {
     const [fName, ...lParts] = (student.name || "").split(" ");
     setFirstName(student.firstName ?? fName ?? "");
     setLastName(student.lastName ?? lParts.join(" "));
@@ -52,7 +53,7 @@ export default function StudentProfile({
     setSchool(student.school || "");
     setProvince(student.province || "");
     setEducation(normalizeEducation(student.grade || ""));
-  }, [student]);
+  }
 
   function getDisplayCitizenId() {
     return displayStudentCitizenId(student.citizenId, citizenIdMasked);

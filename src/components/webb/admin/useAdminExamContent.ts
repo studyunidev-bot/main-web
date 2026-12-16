@@ -1,10 +1,12 @@
 "use client";
 
+import { useLayoutEffect } from "react";
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "react-toastify";
 import { getExamPlan } from "../exam-documents";
 import { isWebbLiveMode } from "../webb-runtime-mode.ts";
-import { getTGAT3BlueprintPreset, type TGAT3AnswerRule } from "../tgat3-scoring";
+import { type TGAT3AnswerRule } from "../tgat3-scoring";
 import { defaultAnswerScoringRules, initialExamSectionSettings } from "./admin-domain-fixtures";
 import type {
   DemoAnswerScoringRule,
@@ -13,7 +15,6 @@ import type {
   DemoExamSet,
   DemoProduct,
 } from "./admin-domain-types";
-import { useAdminMockData } from "./useAdminMockData";
 import { fetchAdminExamPartSettingsApi, saveAdminExamPartSettingsApi } from "./webb-admin-api";
 import { buildLiveAdminExamPlan } from "./live-exam-plan";
 import type { AdminExamPartSettings } from "./admin-exam-part-settings-contract";
@@ -65,17 +66,13 @@ export function useAdminExamContent({
   }>();
   const [liveAnswerSelection, setLiveAnswerSelection] = useState("");
 
-  useEffect(() => {
+  if (useInputsChanged(initialPartId)) {
     if (initialPartId) {
       setSelectedLiveSettingsPartId(initialPartId);
     }
-  }, [initialPartId]);
+  }
 
   const answerKeyProductId = isLive ? selectedExamProductId : selectedExamProductId || "tgat1";
-  const answerKeyStorageProductId =
-    activeScreen === "trial-exams"
-      ? `trial-${answerKeyProductId}`
-      : answerKeyProductId;
   const effectiveExamSetId =
     (selectedExamSetId && !selectedExamSetId.includes(":") ? selectedExamSetId : "") ||
     (initialSetId && !initialSetId.includes(":") ? initialSetId : "") ||
@@ -101,7 +98,7 @@ export function useAdminExamContent({
   const answerKeySetName = selectedExamSet?.name || "";
   const selection = isLive ? `${effectiveExamSetId}:${settingsPartId}` : "";
   const currentSelection = useRef(selection);
-  currentSelection.current = selection;
+  useLayoutEffect(() => { currentSelection.current = selection; }, [selection]);
   const sectionSettingsDraft = sectionSettingsState?.selection === selection ? sectionSettingsState.draft : null;
   const setSectionSettingsDraft: React.Dispatch<React.SetStateAction<DemoExamSectionSetting | null>> = (input) => {
     setSectionSettingsState((previous) => {
@@ -112,13 +109,13 @@ export function useAdminExamContent({
   };
   const livePartSettingsById = livePartSettings?.selection === selection ? livePartSettings.byId : {};
 
-  useEffect(() => {
+  if (useInputsChanged(effectiveExamSetId, allSetPartIds)) {
     setSelectedLiveSettingsPartId((current) => {
       if (!current) return "";
       const existsInSet = allSetParts.some((part) => part.id === current || part.code === current);
       return existsInSet ? current : "";
     });
-  }, [effectiveExamSetId, allSetPartIds]);
+  }
   const activeExamSectionSettings =
     activeScreen === "trial-exams"
       ? trialExamSectionSettings
@@ -251,6 +248,7 @@ export function useAdminExamContent({
           scoreMaximum: direct.scoreMaximum,
           responseMode: direct.responseMode,
           categories: direct.categories || [],
+          scoringProfile: direct.scoringProfile,
           categoryScoring: direct.categoryScoring,
           hideMultipleAnswerLabels: direct.hideMultipleAnswerLabels,
         });
@@ -303,6 +301,7 @@ export function useAdminExamContent({
           scoreMaximum: selectedSettings.scoreMaximum,
           responseMode: selectedSettings.responseMode,
           categories: selectedSettings.categories || [],
+          scoringProfile: selectedSettings.scoringProfile,
           categoryScoring: selectedSettings.categoryScoring,
           hideMultipleAnswerLabels: selectedSettings.hideMultipleAnswerLabels,
         });
@@ -327,13 +326,7 @@ export function useAdminExamContent({
     return () => { active = false; };
   }, [activeScreen, isLive, effectiveExamSetId, selectedExamSetId, allSetPartIds, selectedExamProduct?.id, settingsPartId, answerKeyProductId]);
 
-  const answerKeyStorageSet = encodeURIComponent(effectiveExamSetId || answerKeySetName);
-  const [answerKeyState, setAnswerKey, answerKeyLoaded] = useAdminMockData<string[]>(
-    `answer-key:${answerKeyStorageProductId}:${answerKeyStorageSet}`,
-    isLive ? [] : ["1", "3", "2", "4", "1"],
-    undefined,
-    { livePolicy: "ephemeral", liveValue: [] },
-  );
+  const [answerKeyState, setAnswerKey] = useState<string[]>([]);
   const answerKeyPlan = isLive
     ? buildLiveAdminExamPlan(allSetParts, livePartSettingsById, settingsPartId, sectionSettingsDraft)
     : getManagedExamPlan(answerKeyProductId, answerKeySetName, selectedExamSet?.sectionIds);
@@ -353,34 +346,8 @@ export function useAdminExamContent({
     end: section.questionStart + section.questionCount - 1,
   }));
   const expectedAnswerCount = answerKeyPlan.questionCount;
-  const [answerScoringRulesState, setAnswerScoringRules, answerScoringRulesLoaded] =
-    useAdminMockData<DemoAnswerScoringRule[]>(
-      `answer-scoring:${answerKeyStorageProductId}:${answerKeyStorageSet}`,
-      isLive ? [] : defaultAnswerScoringRules(
-        answerKeyProductId,
-        expectedAnswerCount,
-        answerKeyPlan.sections,
-      ),
-      undefined,
-      { livePolicy: "ephemeral", liveValue: [] },
-    );
-  const [reviewedAnswersState, setReviewedAnswers] =
-    useAdminMockData<Record<string, boolean>>(
-      `reviewed-answers:${answerKeyStorageProductId}:${answerKeyStorageSet}`,
-      selectedExamSet?.contentStatus === "เผยแพร่"
-        ? Object.fromEntries(
-            Array.from(
-              {
-                length: getManagedExamPlan(answerKeyProductId, answerKeySetName)
-                  .questionCount,
-              },
-              (_, index) => [String(index), true],
-            ),
-          )
-        : {},
-      undefined,
-      { livePolicy: "ephemeral", liveValue: {} },
-    );
+  const [answerScoringRulesState, setAnswerScoringRules] = useState<DemoAnswerScoringRule[]>([]);
+  const [reviewedAnswersState, setReviewedAnswers] = useState<Record<string, boolean>>({});
   const currentPart = allSetParts.find((p) => p.id === settingsPartId || p.code === settingsPartId);
   const isTgat3Product =
     answerKeyProductId === "tgat3" ||
@@ -392,15 +359,10 @@ export function useAdminExamContent({
     (currentPart?.title?.toLowerCase().includes("tgat3") ?? false) ||
     (settingsPartId?.toLowerCase().includes("tgat3") ?? false) ||
     Boolean(livePartSettingsById[settingsPartId]?.answers?.some((answer) => answer.scoring));
-  const [tgat3RulesState, setTgat3Rules, tgat3RulesLoaded] = useAdminMockData<TGAT3AnswerRule[]>(
-    `tgat3-dynamic-rules:${answerKeyStorageSet}`,
-    isLive ? [] : getTGAT3BlueprintPreset(),
-    undefined,
-    { livePolicy: "ephemeral", liveValue: [] },
-  );
+  const [tgat3RulesState, setTgat3Rules] = useState<TGAT3AnswerRule[]>([]);
 
-  useEffect(() => {
-    if (!isLive || !settingsPartId || livePartSettings?.selection !== selection) return;
+  const settingsChanged = useInputsChanged(isLive, settingsPartId, selection, livePartSettings, isTgat3Product);
+  if (settingsChanged && isLive && settingsPartId && livePartSettings?.selection === selection) {
     const settings = livePartSettingsById[settingsPartId];
     if (settings?.answers && Array.isArray(settings.answers) && settings.answers.length > 0) {
       setAnswerKey(settings.answers.map((a) => a.value));
@@ -429,7 +391,7 @@ export function useAdminExamContent({
     }
     setReviewedAnswers({});
     setLiveAnswerSelection(selection);
-  }, [isLive, settingsPartId, selection, livePartSettings, isTgat3Product]);
+  }
   const hasCurrentAnswers = !isLive || liveAnswerSelection === selection;
   const answerKey = hasCurrentAnswers ? answerKeyState : [];
   const answerScoringRules = hasCurrentAnswers ? answerScoringRulesState : [];
@@ -470,6 +432,7 @@ export function useAdminExamContent({
           scoreMaximum: setting.scoreMaximum,
           responseMode: setting.responseMode as "single" | "multiple" | "linked",
           categories: setting.categories || [],
+          scoringProfile: setting.scoringProfile,
           categoryScoring: setting.categoryScoring,
           hideMultipleAnswerLabels: setting.hideMultipleAnswerLabels,
           ...(answersToSend && answersToSend.length > 0 ? { answers: answersToSend } : {}),
@@ -596,94 +559,6 @@ export function useAdminExamContent({
     if (showSuccessToast) toast.success("บันทึกการตั้งค่าพาร์ทแล้ว");
     return true;
   }
-
-  // Do not force auto-fill mock answers, scoring rules, or TGAT3 rules when empty.
-  // Respect user-authored entries and user deletions so "ลบทั้งหมด" and "ลบรายข้อ" persist correctly.
-
-  useEffect(() => {
-    if (isLive || !answerScoringRulesLoaded || !answerKeyLoaded) return;
-    if (answerKeyProductId === "tgat3") return;
-    const hasTgat3 = answerKeyPlan.sections.some(
-      (section) => section.id === "tgat3",
-    );
-    if (!hasTgat3) return;
-
-    const canonicalRules = defaultAnswerScoringRules(
-      answerKeyProductId,
-      expectedAnswerCount,
-      answerKeyPlan.sections,
-    );
-    let rulesChanged = false;
-    let answersChanged = false;
-    const nextAnswers = [...answerKey];
-    const nextRules = answerScoringRules.map((rule, index) => {
-      const section = answerKeyPlan.sections.find(
-        (item) =>
-          index >= item.answerIndexStart &&
-          index < item.answerIndexStart + item.questionCount,
-      );
-      if (section?.id !== "tgat3") return rule;
-
-      const canonical = canonicalRules[index];
-      const answer = nextAnswers[index] || "";
-      const validAnswer =
-        canonical.responseType === "single"
-          ? /^[A-E]$/i.test(answer)
-          : canonical.responseType === "multiple"
-            ? /^\d+(\s*,\s*\d+)+$/.test(answer)
-            : /^[A-E]\s*\/\s*[A-E]$/i.test(answer);
-      if (!validAnswer) {
-        nextAnswers[index] =
-          canonical.responseType === "multiple"
-            ? "1,2"
-            : canonical.responseType === "linked"
-              ? "A/D"
-              : "A";
-        answersChanged = true;
-      }
-      if (
-        rule.responseType !== canonical.responseType ||
-        rule.maxScore !== canonical.maxScore ||
-        rule.partialScore !== canonical.partialScore
-      ) {
-        rulesChanged = true;
-        return canonical;
-      }
-      return rule;
-    });
-
-    if (rulesChanged) setAnswerScoringRules(nextRules);
-    if (answersChanged) {
-      setAnswerKey(nextAnswers);
-      setReviewedAnswers((current) => {
-        const next = { ...current };
-        answerKeyPlan.sections
-          .filter((section) => section.id === "tgat3")
-          .forEach((section) => {
-            for (
-              let index = section.answerIndexStart;
-              index < section.answerIndexStart + section.questionCount;
-              index += 1
-            ) {
-              if (nextAnswers[index] !== answerKey[index]) delete next[index];
-            }
-          });
-        return next;
-      });
-    }
-  }, [
-    answerKey,
-    answerKeyLoaded,
-    answerKeyPlan,
-    answerKeyProductId,
-    answerScoringRules,
-    answerScoringRulesLoaded,
-    expectedAnswerCount,
-    isLive,
-    setAnswerKey,
-    setAnswerScoringRules,
-    setReviewedAnswers,
-  ]);
 
   function hasExamFileForSet(productId: string, examSet = "A") {
     const plan = getManagedExamPlan(productId, examSet);

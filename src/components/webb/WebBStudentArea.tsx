@@ -1,71 +1,20 @@
 "use client";
 
+import { useInputsChanged } from "@/hooks/use-inputs-changed";
 import { isStudentSignedIn, setStudentSignedIn } from "./student/mock-session";
 
 import { saveAvatar } from "./student/mock-profile";
 
 import Link from "next/link";
 import Image from "next/image";
-import {
-  LuArrowLeft,
-  LuArrowRight,
-  LuCamera,
-  LuCheck,
-  LuChevronDown,
-  LuChevronRight,
-  LuChevronUp,
-  LuClock,
-  LuDownload,
-  LuEye,
-  LuEyeOff,
-  LuFileText,
-  LuHeadset,
-  LuInfo,
-  LuLogOut,
-  LuMapPin,
-  LuMaximize2,
-  LuMessageSquare,
-  LuPause,
-  LuPlay,
-  LuRotateCcw,
-  LuUpload,
-  LuVolume2,
-  LuX,
-} from "react-icons/lu";
-import { useEffect, useState, useRef, type FormEvent } from "react";
-import { FaFacebookF, FaInstagram, FaLine, FaTiktok, FaYoutube } from "react-icons/fa6";
+import { LuCheck, LuChevronRight, LuRotateCcw, LuUpload, LuX } from "react-icons/lu";
+import { useEffect, useState, useRef } from "react";
 import Select from "react-select";
-import { QRCodeSVG } from "qrcode.react";
 import { PublicFooter, usePublicSiteSettings } from "./PublicShell";
-import { getProduct } from "./data";
 import { WebBImage } from "./WebBImage";
 import WebBFullAnalysisPdfReport from "./WebBFullAnalysisPdfReport";
-import {
-  areDemoResultsPublished,
-  setDemoResultsPublished,
-  DEMO_ACCOUNT_KEY,
-  DEMO_AUTH_KEY,
-  DEMO_AVATAR_KEY,
-  DEMO_RANKINGS_KEY,
-  examAnswersStorageKey,
-  examResultStorageKey,
-  readCurrentDemoPurchases,
-  readDemoAccount,
-  readSocialSettings,
-  defaultWebBHomeSettings,
-  readWebBHomeSettings,
-  isDemoStudentSuspended,
-  isDemoSolutionPublished,
-  productsOverlap,
-  safeRead,
-  safeWrite,
-  setPurchaseExamStatus,
-} from "./demo-store";
-import { readManagedSolutions, WEBB_ADMIN_MOCK_UPDATED, type ManagedSolution } from "./student/mock-admin-content";
-import { getExamPlan } from "./exam-documents";
-import { confirmWebBAction } from "./confirm";
+import { readDemoAccount, isDemoStudentSuspended } from "./demo-store";
 import type { PreviewQuestionScore } from "./student/result-types";
-import { maskCitizenId, getSubResultQuestions } from "./student/result-model";
 import StudentAvatar from "./student/StudentAvatar";
 import StudentProfile from "./student/StudentProfile";
 import { StudentHeader, StudentSidebar, StudentOverview, StudentBanner, MobileEnrollCard, views } from "./student/StudentShell";
@@ -74,17 +23,16 @@ import ExamRoom from "./student/ExamRoom";
 import { ExamResults, ResultDetails } from "./student/StudentResults";
 export { WebBPreviewResultReport } from "./student/StudentResults";
 import StudentSolutions from "./student/StudentSolutions";
-import { useEnrolledExams, type EnrolledExam } from "./student/enrollment-model";
 import { ExamPartDetails } from "./student/ExamPartDetails";
 export { ExamPartDetails } from "./student/ExamPartDetails";
 import type { StudentInfo } from "./student/student-types";
-import { defaultStudent, readStudent } from "./student/student-profile-model";
+import { defaultStudent } from "./student/student-profile-model";
 export { maskCitizenId, getSubResultQuestions } from "./student/result-model";
-import { seededScores, examPartReports, TGAT1_SPEAKING_QUESTIONS, TGAT1_READING_QUESTIONS, TGAT3_SKILL1_QUESTIONS, TGAT3_SKILL2_QUESTIONS, TGAT3_SKILL3_QUESTIONS, TGAT3_SKILL4_QUESTIONS, AVATAR_PRESETS, type QuestionResult, type ExamSkill } from "./student/student-fixtures";
+import { AVATAR_PRESETS } from "./student/student-fixtures";
 export { examPartReports, TGAT1_SPEAKING_QUESTIONS, TGAT1_READING_QUESTIONS, TGAT3_SKILL1_QUESTIONS, TGAT3_SKILL2_QUESTIONS, TGAT3_SKILL3_QUESTIONS, TGAT3_SKILL4_QUESTIONS } from "./student/student-fixtures";
 export type { QuestionResult } from "./student/student-fixtures";
 export type { PreviewQuestionScore } from "./student/result-types";
-import { educationOptions, modeToView, normalizeEducation, readStudentRouteState, studentRouteHref, type StudentMode, type StudentView } from "./student/student-view-model";
+import { modeToView, readStudentRouteState, studentRouteHref, type StudentMode, type StudentView } from "./student/student-view-model";
 import WebBProvinceSelect, {
   WEBB_PROVINCES,
   WEBB_SELECT_STYLES,
@@ -107,9 +55,9 @@ function AvatarEditModal({
   );
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
+  if (useInputsChanged(currentAvatar, isOpen)) {
     setSelectedUrl(currentAvatar);
-  }, [currentAvatar, isOpen]);
+  }
 
   if (!isOpen) return null;
 
@@ -291,9 +239,7 @@ export default function WebBStudentArea({
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
   const [rankingReturnHref, setRankingReturnHref] = useState<string>();
 
-  useEffect(() => {
-    setActiveView(modeToView(mode));
-  }, [mode]);
+
 
   useEffect(() => {
     if (isLiveWebbApi()) {
@@ -333,7 +279,6 @@ export default function WebBStudentArea({
   }, []);
 
   useEffect(() => {
-    if (!isLiveWebbApi()) setStudent(readStudent());
     const syncViewFromUrl = () => {
       const params = new URLSearchParams(window.location.search);
       const routeState = readStudentRouteState(window.location.search, modeToView(mode), mode === "ranking");

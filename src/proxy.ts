@@ -9,7 +9,8 @@ export async function proxy(request: NextRequest) {
     req: request,
     secret: process.env.NEXTAUTH_SECRET ?? process.env.AUTH_SECRET,
   });
-  const isAdmin = pathname.startsWith("/admins") || pathname.startsWith("/api/admin") || pathname.startsWith("/gatpat/admin") || pathname.startsWith("/webb/admin");
+  const isSiteAdmin = pathname.startsWith("/gatpat/admin") || pathname.startsWith("/webb/admin");
+  const isAdmin = isSiteAdmin || pathname.startsWith("/admins") || pathname.startsWith("/api/admin");
 
   if (isAdmin && !token) {
     if (pathname.startsWith("/api/")) {
@@ -17,7 +18,7 @@ export async function proxy(request: NextRequest) {
     }
     const url = request.nextUrl.clone();
     url.pathname = "/auth/sign-in";
-    const callbackPath = pathname.startsWith("/webb/admin") ? `${pathname}${request.nextUrl.search}` : pathname;
+    const callbackPath = isSiteAdmin ? `${pathname}${request.nextUrl.search}` : pathname;
     url.searchParams.set("callbackUrl", callbackPath);
     return NextResponse.redirect(url);
   }

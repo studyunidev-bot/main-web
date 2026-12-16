@@ -56,12 +56,24 @@ test("the browser can decode every configured public home image", async ({ page,
 });
 
 test("both Admin entry points require login and preserve the return path", async ({ request, baseURL }) => {
-  for (const path of ["/gatpat/admin/dashboard", "/webb/admin/dashboard", "/webb/admin/finance", "/webb/admin/audit"]) {
+  for (const path of [
+    "/gatpat/admin/dashboard",
+    "/gatpat/admin/students?q=QA%20%26%20smoke",
+    "/webb/admin/dashboard",
+    "/webb/admin/real-exams?tab=content",
+    "/webb/admin/finance",
+    "/webb/admin/audit",
+  ]) {
     const response = await request.get(path, { maxRedirects: 0 });
     expect(response.status(), path).toBe(307);
     const target = new URL(response.headers().location, baseURL);
     expect(target.pathname).toBe("/auth/sign-in");
-    expect(target.searchParams.get("callbackUrl")).toBe(path);
+    const callback = target.searchParams.get("callbackUrl");
+    expect(callback, path).toMatch(/^\/(?!\/)/);
+    const actual = new URL(callback!, baseURL);
+    const expected = new URL(path, baseURL);
+    expect(actual.pathname).toBe(expected.pathname);
+    expect([...actual.searchParams]).toEqual([...expected.searchParams]);
   }
   for (const path of ["/api/gatpat/admin/students", "/api/webb/admin/session", "/api/webb/auth/student/session"]) {
     expect((await request.get(path)).status(), path).toBe(401);

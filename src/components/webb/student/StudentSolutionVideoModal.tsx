@@ -97,7 +97,13 @@ export function VideoSolutionModal({
                   style={{ border: 0 }}
                 />
               ) : (
-                <video className="wb-video-player-sample" controls preload="metadata" src={videoSource.src} />
+                <video
+                  className="wb-video-player-sample"
+                  controls
+                  controlsList="nodownload"
+                  preload="metadata"
+                  src={videoSource.src}
+                />
               )
             ) : (
               <div className="wb-video-player-sample" role="status">ไม่พบสื่อเฉลยที่เผยแพร่</div>

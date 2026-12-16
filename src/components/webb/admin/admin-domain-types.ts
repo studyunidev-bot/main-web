@@ -194,6 +194,7 @@ export type ResultOverviewRow = {
   status: string;
   parts?: (import("../student/result-types").WeightedResultPart & {
     partId: string;
+    partCode?: string | null;
     title: string;
     score: number;
     maxScore: number;

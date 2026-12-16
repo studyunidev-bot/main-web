@@ -17,6 +17,8 @@ type ResultCategoryFallback = {
   assignmentsByOrdinal: Record<string, string>;
 };
 
+const uuid = z.string().uuid();
+
 const asRecord = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
@@ -45,6 +47,7 @@ function safeParts(
   value: unknown,
   settingsByPart: ReadonlyMap<string, ReturnType<typeof validateAdminExamPartSettings>>,
   snapshotByPart: ReadonlyMap<string, ResultCategoryFallback>,
+  versionParts: readonly { partId: string; partCodeSnapshot: string; titleSnapshot: string }[],
 ) {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item) => {
@@ -111,7 +114,12 @@ function safeParts(
       maxScore: 100,
       questionCount: total.questionCount,
     }));
-    return [{ partId: part.partId, title: typeof part.title === "string" ? part.title : part.partId,
+    const snapshot = versionParts.find(({ partId }) => partId === part.partId);
+    const partCode = snapshot?.partCodeSnapshot || (typeof part.partCode === "string" ? part.partCode : null);
+    const savedTitle = typeof part.title === "string" ? part.title.trim() : "";
+    const title = [snapshot?.titleSnapshot, savedTitle, partCode, part.partId]
+      .find((label) => label && !uuid.safeParse(label).success) ?? "—";
+    return [{ partId: part.partId, partCode, title,
       score: part.score, maxScore: part.maxScore,
       ...(categoryScoring ? { categoryScoring: true as const } : {}),
       ...(questions.length ? { questions } : {}), ...(categories.length ? { categories } : {}) }];
@@ -189,8 +197,9 @@ export async function GET(request: Request) {
     const versionIds = [...new Set(returnedResults.flatMap((result) => result.examVersionId ? [result.examVersionId] : []))];
     const versionRows = versionIds.length ? await webbPrisma.webbExamVersion.findMany({
       where: { id: { in: versionIds } },
-      select: { id: true, manifest: true },
+      select: { id: true, manifest: true, parts: { select: { partId: true, partCodeSnapshot: true, titleSnapshot: true } } },
     }) : [];
+    const partsByVersion = new Map(versionRows.map((version) => [version.id, version.parts]));
     const questionRefsByVersion = new Map(versionRows.map((version) => {
       const manifest = asRecord(version.manifest);
       const refs = Array.isArray(manifest.questionMap) ? manifest.questionMap.flatMap((item) => {
@@ -295,6 +304,7 @@ export async function GET(request: Request) {
             return key ? [[partId, categorySettingsByKey.get(key) || null] as const] : [];
           })),
           categorySnapshotByResult.get(result.id) || new Map(),
+          partsByVersion.get(result.examVersionId ?? "") ?? [],
         ),
         rankPosition: ranks.get(result.id)?.rankPosition ?? null,
         rankTotal: ranks.get(result.id)?.rankTotal ?? null,

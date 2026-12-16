@@ -26,6 +26,7 @@ export type AdminResultRecord = {
   maxScore: number;
   parts: (import("../student/result-types").WeightedResultPart & {
     partId: string;
+    partCode?: string | null;
     title: string;
     score: number;
     maxScore: number;
@@ -86,8 +87,21 @@ function displayDuration(seconds: number | null) {
   return hours ? `${hours} ชั่วโมง ${minutes} นาที` : `${minutes} นาที`;
 }
 
+type TgatColumn = "tgat1" | "tgat2" | "tgat3";
+
+const tgatPrefix = /^tgat[\s_-]*([123])(?=$|[\s·:_(–-])/i;
+
+export function findTgatResultPart(parts: AdminResultRecord["parts"], column: TgatColumn) {
+  return parts.find((part) => {
+    const match = part.partCode?.trim().match(tgatPrefix)
+      ?? part.partId.trim().match(tgatPrefix)
+      ?? part.title.trim().match(tgatPrefix);
+    return match && `tgat${match[1]}` === column;
+  });
+}
+
 function mapResult(row: AdminResultRecord): import("./admin-domain-types").ResultOverviewRow {
-  const partScore = (id: string) => row.parts.find((part) => part.partId.toLowerCase() === id)?.score ?? "—";
+  const partScore = (column: TgatColumn) => findTgatResultPart(row.parts, column)?.score ?? "—";
   return {
     id: row.id,
     student: row.student.name,

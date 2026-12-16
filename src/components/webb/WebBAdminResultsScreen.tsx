@@ -22,7 +22,7 @@ import { formatThaiDateTimeValue } from "./data";
 import { areDemoResultsPublished, readDemoRankings, setDemoResultsPublished } from "./demo-store";
 import { writePublication } from "./mock-publication";
 import { ExamPartDetails } from "./student/ExamPartDetails";
-import type { AdminResultsPage } from "./admin/admin-results-api";
+import { findTgatResultPart, type AdminResultsPage } from "./admin/admin-results-api";
 import WebBResultRegradeDialog from "./admin/WebBResultRegradeDialog";
 import { fetchAdminResultsApi, fetchAdminResultsRankingApi, type AdminResultsRankingRow } from "./admin/webb-admin-api";
 
@@ -741,13 +741,10 @@ export default function WebBAdminResultsScreen({
                             <td className={td}>
                               <b>{row.total.toFixed(1)}/{isLiveResultsScreen ? row.maxScore ?? 100 : 100}</b>
                             </td>
-                            {!isScopedSetResults && (
-                              <>
-                                <td className={td}>{row.tgat1}</td>
-                                <td className={td}>{row.tgat2}</td>
-                                <td className={td}>{row.tgat3}</td>
-                              </>
-                            )}
+                            {!isScopedSetResults && (["tgat1", "tgat2", "tgat3"] as const).map((column) => {
+                              const part = isLiveResultsScreen && row.parts ? findTgatResultPart(row.parts, column) : undefined;
+                              return <td className={td} key={column}>{part ? `${part.score.toFixed(1)}/${part.maxScore}` : row[column]}</td>;
+                            })}
                             <td className={td}>
                               {row.historyReason
                                 ? <Badge tone="gray">{historyReasonLabels[row.historyReason]}</Badge>
@@ -1122,8 +1119,8 @@ export default function WebBAdminResultsScreen({
                       <article className="wb-dashboard-card" key={part.id}>
                         <h3>
                           <i style={{ background: part.color }} />
-                          {part.id} {part.name}
-                          <b>{part.score}/{part.maxScore}</b>
+                          {isLiveResultsScreen ? part.name : `${part.id} ${part.name}`}
+                          <b>{isLiveResultsScreen && typeof part.score === "number" ? part.score.toFixed(1) : part.score}/{part.maxScore}</b>
                         </h3>
                         <i className="wb-score-line">
                           <em
@@ -1158,7 +1155,7 @@ export default function WebBAdminResultsScreen({
               <section
                 role="dialog"
                 aria-modal="true"
-                aria-label={`${selectedResultPart} รายละเอียดคะแนนรายข้อ`}
+                aria-label={`${selectedReportPart?.title ?? selectedResultPart} รายละเอียดคะแนนรายข้อ`}
                 className="max-h-[94vh] w-full max-w-[96vw] overflow-y-auto rounded-2xl bg-white p-4 shadow-2xl sm:p-6"
               >
                 {selectedReportPart?.questions?.length ? (

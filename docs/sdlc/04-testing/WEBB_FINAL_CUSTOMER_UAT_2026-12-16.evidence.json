@@ -1,0 +1,338 @@
+{
+  "site": "https://www.studyunith.com",
+  "checkedAt": "2026-12-16T16:17:57.431Z",
+  "browser": "Chromium 156.0.8078.4",
+  "feedback": {
+    "http": 503,
+    "diagnostic": "EMAIL_PROVIDER_NOT_CONFIGURED",
+    "submits": 1
+  },
+  "result": {
+    "sameResult": true,
+    "adminTable": [
+      "1.1/100",
+      "—",
+      "—",
+      "—"
+    ],
+    "apiParts": [
+      {
+        "title": "TGAT1 การสื่อสารภาษาอังกฤษ",
+        "score": 3.3333333333333335,
+        "maxScore": 100
+      },
+      {
+        "title": "TGAT2 การคิดอย่างมีเหตุผล",
+        "score": 0,
+        "maxScore": 100
+      },
+      {
+        "title": "TGAT3 สมรรถนะการทำงาน",
+        "score": 0,
+        "maxScore": 100
+      }
+    ],
+    "detailShowsRawPrecision": true
+  },
+  "demoOrders": [
+    {
+      "outcome": "success",
+      "orderRef": "DO-2570-9C3FCBA7",
+      "status": "สำเร็จ",
+      "basePrice": 100,
+      "charged": 200,
+      "audit": "Payment simulator outcome: success"
+    },
+    {
+      "outcome": "failed",
+      "orderRef": "DO-2570-3EFC1216",
+      "createHttp": 201,
+      "paymentHttp": 200,
+      "status": "FAILED",
+      "label": "ไม่สำเร็จ",
+      "entitlements": 0
+    },
+    {
+      "outcome": "cancelled",
+      "orderRef": "DO-2570-73625E61",
+      "createHttp": 201,
+      "paymentHttp": 200,
+      "status": "CANCELLED",
+      "label": "ยกเลิก",
+      "entitlements": 0
+    },
+    {
+      "outcome": "timeout",
+      "orderRef": "DO-2570-7B71DD31",
+      "createHttp": 201,
+      "paymentHttp": 200,
+      "status": "EXPIRED",
+      "label": "หมดอายุ",
+      "entitlements": 0
+    }
+  ],
+  "publicChecks": {
+    "homeSettingsRestored": true,
+    "catalogRestored": true,
+    "sets": [
+      {
+        "name": "A",
+        "partOrder": true,
+        "publicText": true,
+        "price": true
+      },
+      {
+        "name": "B ทดสอบ",
+        "partOrder": true,
+        "publicText": true,
+        "price": true
+      }
+    ],
+    "qaSubjectAbsent": true,
+    "qaSetAbsent": true,
+    "qaTrialAbsent": true
+  },
+  "studentChecks": {
+    "solutionPdfs": [
+      {
+        "http": 200,
+        "signature": "%PDF",
+        "bytes": 224691
+      },
+      {
+        "http": 200,
+        "signature": "%PDF",
+        "bytes": 951523
+      },
+      {
+        "http": 200,
+        "signature": "%PDF",
+        "bytes": 512219
+      }
+    ],
+    "solutionVideos": [
+      {
+        "readyState": 4,
+        "playbackAdvanced": true,
+        "duration": 17893
+      },
+      {
+        "readyState": 4,
+        "playbackAdvanced": true,
+        "duration": 13931
+      },
+      {
+        "readyState": 4,
+        "playbackAdvanced": true,
+        "duration": 8235
+      }
+    ],
+    "printEvent": true,
+    "logoutSessionHttp": 401
+  },
+  "adminChecks": {
+    "csvDownloads": {
+      "students": [
+        "ตารางสมาชิกและผู้เข้าสอบ_2026-12-16.csv",
+        2193
+      ],
+      "audit": [
+        "webb-audit-log.csv",
+        32496
+      ],
+      "dashboard": [
+        "webb-dashboard-orders.csv",
+        1838
+      ],
+      "orders": [
+        "webb-orders.csv",
+        1838
+      ],
+      "finance": [
+        "webb-orders.csv",
+        1838
+      ],
+      "trial-exams": [
+        "รายการชุดข้อสอบและสินค้า_2026-12-16.csv",
+        1427
+      ]
+    },
+    "manualAnchorTargets": [
+      [
+        "#tgat",
+        true
+      ],
+      [
+        "#tgat3",
+        true
+      ],
+      [
+        "#single",
+        true
+      ],
+      [
+        "#weighted",
+        true
+      ],
+      [
+        "#multiple",
+        true
+      ],
+      [
+        "#linked",
+        true
+      ]
+    ]
+  },
+  "qaAccounts": [
+    "qa_final_mxqbqljj",
+    "qa_final_mxqbqljjb"
+  ],
+  "browserWrites": [
+    {
+      "method": "POST",
+      "path": "/api/webb/auth/student/login",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/webb/auth/student/register/validate-username",
+      "status": 200
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/webb/admin/settings",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/webb/auth/student/register/validate",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/webb/auth/student/register",
+      "status": 201
+    },
+    {
+      "method": "POST",
+      "path": "/api/webb/student/feedback",
+      "status": 503
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/webb/admin/settings",
+      "status": 200
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/webb/admin/settings",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/webb/admin/exam-sets",
+      "status": 201
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/webb/admin/exam-sets/29468c7b-f90f-4cbf-b43f-7fc662c08afc",
+      "status": 200
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/webb/admin/exam-sets/29468c7b-f90f-4cbf-b43f-7fc662c08afc",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/webb/orders",
+      "status": 201
+    },
+    {
+      "method": "POST",
+      "path": "/api/webb/admin/preview-rounds",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/webb/orders/DO-2570-9C3FCBA7/pay",
+      "status": 200
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/webb/admin/taxonomy",
+      "status": 200
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/webb/admin/taxonomy",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/webb/exam/attempts",
+      "status": 201
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/webb/exam/attempts/f57fed82-8854-48a5-91c8-bcdfebe2a6ba",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/webb/exam/attempts/f57fed82-8854-48a5-91c8-bcdfebe2a6ba/submit",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/webb/admin/trial-exams",
+      "status": 201
+    },
+    {
+      "method": "POST",
+      "path": "/api/webb/admin/exam-sets/05eb77ff-a4cb-40dc-a2fb-2e69788194c9/content-save",
+      "status": 200
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/webb/admin/trial-exams/6f7fcd40-8542-45a9-8a34-53073e400386",
+      "status": 200
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/webb/admin/trial-exams/6f7fcd40-8542-45a9-8a34-53073e400386/status",
+      "status": 200
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/webb/admin/trial-exams/6f7fcd40-8542-45a9-8a34-53073e400386/status",
+      "status": 200
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/webb/admin/trial-exams/6f7fcd40-8542-45a9-8a34-53073e400386",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/webb/admin/students",
+      "status": 201
+    },
+    {
+      "method": "POST",
+      "path": "/api/webb/admin/taxonomy",
+      "status": 201
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/webb/admin/taxonomy",
+      "status": 200
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/webb/admin/taxonomy",
+      "status": 200
+    }
+  ]
+}

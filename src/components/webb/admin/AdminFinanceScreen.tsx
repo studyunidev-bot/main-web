@@ -5,8 +5,7 @@ import WebBThaiDatePicker from "../WebBThaiDatePicker";
 import WebBAdminTable, { adminTableCellClass as td, adminTableHeadClass as th } from "../WebBAdminTable";
 import { Badge, Button, Panel } from "../WebBAdminPrimitives";
 import WebBTrendChart, { type TrendMetric, type TrendPoint } from "../WebBTrendChart";
-import { AdminScreenContext, Section } from "./AdminSection";
-import { WebBAdminRoleContext } from "../WebBAdminAccess";
+import { AdminScreenContext, Section, useAdminSectionAccess } from "./AdminSection";
 import type { DemoOrder } from "./admin-types";
 import { downloadAdminOrdersCsv, fetchAdminFinanceApi, fetchAdminOrdersApi, isLiveWebbAdmin, type AdminFinanceData } from "./webb-admin-api";
 import { useContext, useEffect, useState } from "react";
@@ -44,10 +43,9 @@ export default function AdminFinanceScreen({
   onOrderDetail: (order: DemoOrder) => void;
   liveMode?: boolean;
 }) {
-  const { screen, rolePermissions } = useContext(AdminScreenContext);
-  const role = useContext(WebBAdminRoleContext);
-  const readLiveFinance = liveMode && isLiveWebbAdmin() && (screen === "finance" || screen === "all") &&
-    (role === "Super Admin" || rolePermissions[role]?.finance?.view === true);
+  const { screen } = useContext(AdminScreenContext);
+  const { canView } = useAdminSectionAccess("finance");
+  const readLiveFinance = liveMode && isLiveWebbAdmin() && (screen === "finance" || screen === "all") && canView;
   const [liveFinance, setLiveFinance] = useState<AdminFinanceData | null>(null);
   const [liveOrders, setLiveOrders] = useState<DemoOrder[]>([]);
   const [livePage, setLivePage] = useState(0);
@@ -62,23 +60,25 @@ export default function AdminFinanceScreen({
   useEffect(() => {
     if (!readLiveFinance) return;
     let active = true;
-    setLiveFinance(null);
-    setFinanceLoading(true);
-    setFinanceError("");
-    void fetchAdminFinanceApi({ from: fromDate || undefined, to: toDate || undefined }).then(({ data }) => {
-      if (active) setLiveFinance(data);
-    }).catch((error) => {
-      if (active) setFinanceError(error instanceof Error ? error.message : "โหลดรายงานการเงินจาก WebB ไม่สำเร็จ");
-    }).finally(() => { if (active) setFinanceLoading(false); });
-    return () => { active = false; };
+    const timer = window.setTimeout(() => {
+      setLiveFinance(null);
+      setFinanceLoading(true);
+      setFinanceError("");
+      void fetchAdminFinanceApi({ from: fromDate || undefined, to: toDate || undefined }).then(({ data }) => {
+        if (active) setLiveFinance(data);
+      }).catch((error) => {
+        if (active) setFinanceError(error instanceof Error ? error.message : "โหลดรายงานการเงินจาก WebB ไม่สำเร็จ");
+      }).finally(() => { if (active) setFinanceLoading(false); });
+    }, 0);
+    return () => { active = false; window.clearTimeout(timer); };
   }, [fromDate, readLiveFinance, toDate]);
 
   useEffect(() => {
     if (!readLiveFinance) return;
     let active = true;
-    setLiveLoading(true);
-    setLiveError("");
     const timer = window.setTimeout(() => {
+      setLiveLoading(true);
+      setLiveError("");
       void fetchAdminOrdersApi({ from: fromDate || undefined, to: toDate || undefined,
         q: liveOrderSearch.trim() || undefined, page: livePage + 1, limit: livePageSize }).then((orders) => {
         if (!active) return;
@@ -128,6 +128,7 @@ export default function AdminFinanceScreen({
           detail=""
           actionEnabledWhenReadOnly
           actionFullWidth
+          childrenEnabledWhenReadOnly={liveMode}
           action={
             <Panel>
               <div className="flex flex-wrap items-center gap-2">
@@ -288,16 +289,6 @@ export default function AdminFinanceScreen({
                             </tr>
                           );
                         })}
-                        {effectiveOrders.length === 0 && (
-                          <tr>
-                            <td
-                              colSpan={6}
-                              className="px-4 py-8 text-center text-sm text-slate-500"
-                            >
-                              ไม่พบรายการในช่วงวันที่นี้
-                            </td>
-                          </tr>
-                        )}
                       </tbody>
                     </table>
                   </div>

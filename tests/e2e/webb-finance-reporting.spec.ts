@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { parse } from "dotenv";
 
-test("Finance uses one server pager and exports the full filtered ledger", async ({ page, baseURL }) => {
+test("read-only Admin can browse Finance and Audit and export the filtered ledger", async ({ page, baseURL }) => {
   expect(new URL(baseURL!).hostname).toMatch(/^(localhost|127\.0\.0\.1)$/);
   const env = parse(readFileSync(".env.e2e.local"));
   const csrf = await page.request.get("/api/auth/csrf");
@@ -13,6 +13,13 @@ test("Finance uses one server pager and exports the full filtered ledger", async
     json: "true",
   } });
   expect((await page.request.get("/api/webb/admin/session")).status()).toBe(200);
+  // Exercise the UI with a custom read-only role while keeping live API responses.
+  await page.route("**/api/webb/admin/session", (route) => route.fulfill({ json: {
+    ok: true,
+    role: "ผู้ดูแล WebB",
+    roleKey: "webb-admin",
+    permissions: { finance: { view: true }, audit: { view: true } },
+  } }));
 
   const loaded = page.waitForResponse((response) => {
     const url = new URL(response.url());
@@ -49,6 +56,13 @@ test("Finance uses one server pager and exports the full filtered ledger", async
   const csv = readFileSync((await (await download).path())!, "utf8");
   expect(csv.includes(ref)).toBe(true);
   expect(csv.trim().split("\r\n")).toHaveLength(2);
+
+  const auditLoaded = page.waitForResponse((response) => new URL(response.url()).pathname === "/api/webb/admin/audit");
+  await page.goto("/webb/admin/audit");
+  expect((await auditLoaded).ok()).toBe(true);
+  await expect(page.getByRole("heading", { name: "ประวัติการดำเนินการ" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "ค้นหา Audit Log" })).toBeEnabled();
+  await expect(page.getByRole("region", { name: "ตาราง Audit Log" })).toBeVisible();
 });
 
 test("Finance distinguishes cancelled payments without counting them in Dashboard sales", async ({ request, baseURL }) => {

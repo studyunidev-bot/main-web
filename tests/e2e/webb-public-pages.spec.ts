@@ -120,9 +120,18 @@ test("purchase catalog totals only selectable primary subject sets", async ({ pa
   await page.route("**/api/webb/catalog", (route) => route.fulfill({ json: { ok: true, data: [
     { ...data[0], offer: { ...data[0].offer, id: "secondary", payPrice: 990, isPrimary: false } }, ...data,
   ] } }));
-  await page.route("**/api/webb/orders", (route) => route.fulfill({ json: { ok: true, data: [{
-    status: "PAID", purchases: [{ examSetId: "set-D", revocation: null }],
-  }] } }));
+  await page.route("**/api/webb/orders", (route) => {
+    if (route.request().method() === "POST") {
+      const now = Date.now();
+      return route.fulfill({ json: {
+        ok: true, simulatorEnabled: true, serverTime: new Date(now).toISOString(),
+        data: { orderRef: "DEMO-260", chargedAmount: 260, status: "PENDING", items: [{}, {}], expiresAt: new Date(now + 60_000).toISOString() },
+      } });
+    }
+    return route.fulfill({ json: { ok: true, simulatorEnabled: true, data: [{
+      status: "PAID", purchases: [{ examSetId: "set-D", revocation: null }],
+    }] } });
+  });
   await page.goto("/webb/products");
   await page.getByRole("button", { name: /NETSAT.*1 วิชา/ }).press("Enter");
   const closedSet = page.getByRole("button", { name: "ชุด C", exact: true });
@@ -138,6 +147,12 @@ test("purchase catalog totals only selectable primary subject sets", async ({ pa
   await expect(page.locator(".wb-pick-lead")).toContainText("เลือกแล้ว 2 ชุด");
   await page.getByRole("button", { name: /ถัดไป/ }).click();
   await expect(page.locator(".wb-review-total")).toHaveText(/ยอดชำระทั้งหมด \(2 ชุด\)260 บาท/);
+  await expect(page.getByText("ตรวจสอบรายการก่อนทดลองชำระเงิน ระบบจะบันทึกผล Demo โดยไม่มีการตัดเงินจริง", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: /^ทดลองชำระเงิน 260 บาท/ }).click();
+  const payment = page.getByRole("dialog", { name: "ทดสอบการชำระเงิน" });
+  for (const name of ["ทดสอบชำระเงินสำเร็จ", "ทดสอบ: ไม่สำเร็จ", "ทดสอบ: ยกเลิก", "ทดสอบ: หมดเวลา"]) {
+    await expect(payment.getByRole("button", { name, exact: true })).toBeEnabled();
+  }
 });
 
 test("home hero keeps both actions visible before login, after login and after logout", async ({ page, baseURL }) => {

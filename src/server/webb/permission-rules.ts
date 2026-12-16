@@ -61,5 +61,8 @@ export function projectWebbAdminRoles(roles: readonly { key: string; name: strin
       }
     }
   }
+  // Keep report visibility aligned with the API, including legacy permission lists.
+  permissions.audit = { view: hasAnyWebbRolePermission(sorted, "audit.read") };
+  (permissions.finance ??= {}).view = hasAnyWebbRolePermission(sorted, "orders.read");
   return { role: primary.name, roleKey: primary.key, roles: sorted.map((role) => role.key), permissions };
 }

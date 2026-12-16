@@ -81,13 +81,6 @@ export default function AdminAuditTable({
                   <td className={td}><span className="rounded-full bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700">บันทึกแล้ว</span></td>
                 </tr>
               ))}
-              {logs.length === 0 && (
-                <tr>
-                  <td className={`${td} py-8 text-center text-slate-500`} colSpan={5}>
-                    ไม่พบประวัติตามตัวกรองนี้
-                  </td>
-                </tr>
-              )}
             </tbody>
           </table>
         </div>

@@ -6,8 +6,8 @@ function menuResource(url: string): string | null {
   if (url.endsWith("/exam-catalog") || url.endsWith("/exam-catalog-demo") || url.endsWith("/trial-exams") || url.endsWith("/real-exams") || url.endsWith("/products") || url.endsWith("/content") || url.endsWith("/solutions")) return "exams";
   if (url.endsWith("/orders") || url.endsWith("/payments") || url.endsWith("/finance")) return "finance";
   if (url.endsWith("/results")) return "results";
-  // The server maps audit.read/settings.read to overview.view.
-  if (url.endsWith("/audit") || url.endsWith("/settings")) return "overview";
+  if (url.endsWith("/audit")) return "audit";
+  if (url.endsWith("/settings")) return "overview";
   return null;
 }
 

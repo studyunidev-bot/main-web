@@ -8,14 +8,13 @@ import { Button, Panel } from "../WebBAdminPrimitives";
 import { formatThaiDateTimeValue } from "../data";
 import AdminAuditTable, { describeAction, type AdminAuditLog } from "./AdminAuditTable";
 import { fetchAdminAuditApi } from "./webb-admin-api";
-import { Section } from "./AdminSection";
+import { Section, useAdminSectionAccess } from "./AdminSection";
 
 const defaultLimit = 10;
 
 async function downloadAuditCsv(query: { q: string; actor: string; action: string }) {
   const logs: AdminAuditLog[] = [];
-  let page = 1;
-  let nextPage: number | null = page;
+  let nextPage: number | null = 1;
   while (nextPage !== null) {
     const result = await fetchAdminAuditApi({ ...query, page: nextPage, limit: 500 });
     logs.push(...result.data);
@@ -37,6 +36,8 @@ async function downloadAuditCsv(query: { q: string; actor: string; action: strin
 }
 
 export default function AdminAuditScreen({ enabled = true }: { enabled?: boolean }) {
+  const { canView } = useAdminSectionAccess("audit");
+  const canReadAudit = enabled && canView;
   const [query, setQuery] = useState("");
   const [actorFilter, setActorFilter] = useState("ทั้งหมด");
   const [actionFilter, setActionFilter] = useState("ทั้งหมด");
@@ -47,11 +48,15 @@ export default function AdminAuditScreen({ enabled = true }: { enabled?: boolean
   const [limit, setLimit] = useState(defaultLimit);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
 
   useEffect(() => {
-    if (!enabled) return;
+    if (!canReadAudit) return;
     let active = true;
     const timer = window.setTimeout(() => {
+      setLoading(true);
+      setLoadError("");
       void fetchAdminAuditApi({
         q: query,
         actor: actorFilter,
@@ -72,14 +77,16 @@ export default function AdminAuditScreen({ enabled = true }: { enabled?: boolean
         setLogs([]);
         setTotal(0);
         setTotalPages(0);
-        toast.error(error instanceof Error ? error.message : "โหลด Audit Log จาก WebB ไม่สำเร็จ");
+        setLoadError(error instanceof Error ? error.message : "โหลด Audit Log จาก WebB ไม่สำเร็จ");
+      }).finally(() => {
+        if (active) setLoading(false);
       });
     }, 200);
     return () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [enabled, query, actorFilter, actionFilter, page, limit]);
+  }, [canReadAudit, query, actorFilter, actionFilter, page, limit]);
 
   const updateSearch = (value: string) => {
     setQuery(value);
@@ -101,6 +108,7 @@ export default function AdminAuditScreen({ enabled = true }: { enabled?: boolean
       detail="ตรวจสอบว่าใครดำเนินการอะไร กับรายการใด และเมื่อไร จากบันทึกจริงของระบบ Webb"
       actionEnabledWhenReadOnly
       actionFullWidth
+      childrenEnabledWhenReadOnly
       action={
         <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-[minmax(220px,1.2fr)_minmax(170px,.8fr)_minmax(190px,1fr)_auto] xl:w-auto">
           <WebBAdminInput
@@ -138,16 +146,20 @@ export default function AdminAuditScreen({ enabled = true }: { enabled?: boolean
         <Panel className="!p-4"><p className="text-xs font-semibold text-slate-500">เหตุการณ์ล่าสุดในหน้านี้</p><p className="mt-2 text-sm font-semibold text-slate-900">{logs[0] ? formatThaiDateTimeValue(logs[0].time) : "ยังไม่มีข้อมูล"}</p></Panel>
       </div>
       <Panel>
-        <AdminAuditTable
-          logs={logs}
-          resetKey={`${query}:${actorFilter}:${actionFilter}`}
-          total={total}
-          page={page}
-          limit={limit}
-          totalPages={totalPages}
-          onPageChange={setPage}
-          onLimitChange={(nextLimit) => { setLimit(nextLimit); setPage(1); }}
-        />
+        {loadError ? <p role="alert">{loadError}</p>
+          : canReadAudit && loading ? <p role="status">กำลังโหลดประวัติการดำเนินการ…</p>
+          : (
+            <AdminAuditTable
+              logs={logs}
+              resetKey={`${query}:${actorFilter}:${actionFilter}`}
+              total={total}
+              page={page}
+              limit={limit}
+              totalPages={totalPages}
+              onPageChange={setPage}
+              onLimitChange={(nextLimit) => { setLimit(nextLimit); setPage(1); }}
+            />
+          )}
       </Panel>
     </Section>
   );

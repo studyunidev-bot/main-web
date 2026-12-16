@@ -264,9 +264,12 @@ test('catalog disables only the owned selection and reopens the pending server o
   await page.goto(catalogUrl, { waitUntil: 'domcontentloaded' });
   await expect(page.getByLabel('รายละเอียดชุดข้อสอบที่เลือก')).toBeVisible();
   await page.getByRole('button', { name: /ถัดไป/ }).click();
-  await page.getByRole('button', { name: /^ชำระเงิน/ }).click();
+  await page.getByRole('button', { name: /^ทดลองชำระเงิน/ }).click();
   const dialog = page.getByRole('dialog', { name: 'ทดสอบการชำระเงิน' });
   await expect(dialog.getByRole('timer')).toContainText('เหลือเวลา');
+  for (const name of ['ทดสอบชำระเงินสำเร็จ', 'ทดสอบ: ไม่สำเร็จ', 'ทดสอบ: ยกเลิก', 'ทดสอบ: หมดเวลา']) {
+    await expect(dialog.getByRole('button', { name, exact: true })).toBeEnabled();
+  }
   const pending = (await (await request.get(`${baseURL}/api/webb/orders`)).json()).data;
   expect(pending.map((row: { orderRef: string }) => row.orderRef)).toEqual([order.orderRef]);
   await dialog.getByRole('button', { name: 'ทดสอบชำระเงินสำเร็จ' }).click();

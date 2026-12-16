@@ -18,6 +18,7 @@ export type PermissionResource =
   | "students"
   | "finance"
   | "results";
+type SectionPermissionResource = PermissionResource | "audit";
 export type PermissionAction = "view" | "add" | "edit" | "approve" | "review" | "publish";
 export type RolePermissions = Record<
   string,
@@ -68,6 +69,22 @@ export const defaultRolePermissions: RolePermissions = {
   },
 };
 
+export function useAdminSectionAccess(resource?: SectionPermissionResource) {
+  const { rolePermissions } = useContext(AdminScreenContext);
+  const role = useContext(WebBAdminRoleContext);
+  const roleKey = useContext(WebBAdminRoleKeyContext);
+  const livePermissions = useContext(WebBAdminPermissionsContext);
+  const isSuperAdmin = roleKey ? roleKey === "super-admin" : role === "Super Admin";
+  const permissions: Partial<Record<SectionPermissionResource, Record<string, boolean>>> | undefined =
+    roleKey ? livePermissions : rolePermissions[role];
+  const access = resource ? permissions?.[resource] : undefined;
+  return {
+    role,
+    canView: isSuperAdmin || access?.view === true,
+    canEdit: isSuperAdmin || Boolean(access && (access.add || access.edit || access.approve)),
+  };
+}
+
 export function Section({
   id,
   title,
@@ -76,6 +93,7 @@ export function Section({
   actionEnabledWhenReadOnly = false,
   actionFullWidth = false,
   headerNoWrap = false,
+  childrenEnabledWhenReadOnly = false,
   children,
 }: {
   id: string;
@@ -85,6 +103,7 @@ export function Section({
   actionEnabledWhenReadOnly?: boolean;
   actionFullWidth?: boolean;
   headerNoWrap?: boolean;
+  childrenEnabledWhenReadOnly?: boolean;
   children: ReactNode;
 }) {
   const {
@@ -92,13 +111,9 @@ export function Section({
     orderTab,
     examView,
     examTab,
-    rolePermissions,
     embedded,
   } = useContext(AdminScreenContext);
   const creatingTrial = useContext(TrialExamEditorContext)?.creation != null;
-  const role = useContext(WebBAdminRoleContext);
-  const roleKey = useContext(WebBAdminRoleKeyContext);
-  const livePermissions = useContext(WebBAdminPermissionsContext);
   const examTableSections = ["products"];
   const trialDetailSections =
     examTab === "content" ? ["content"] : ["products"];
@@ -120,7 +135,7 @@ export function Section({
     results: ["results"],
     solutions: ["solutions"],
   };
-  const sectionResource: Partial<Record<string, PermissionResource>> = {
+  const sectionResource: Partial<Record<string, SectionPermissionResource>> = {
     overview: "overview",
     dashboard: "overview",
     settings: "overview",
@@ -131,16 +146,13 @@ export function Section({
     orders: "finance",
     payments: "finance",
     finance: "finance",
+    audit: "audit",
     products: "exams",
     content: "exams",
     solutions: "exams",
     results: "results",
   };
-  const resource = sectionResource[id];
-  const isSuperAdmin = roleKey ? roleKey === "super-admin" : role === "Super Admin";
-  const permissions = roleKey ? livePermissions : rolePermissions[role];
-  const access = resource ? permissions?.[resource] : undefined;
-  const canView = isSuperAdmin || access?.view === true;
+  const { role, canView, canEdit } = useAdminSectionAccess(sectionResource[id]);
   const visible =
     canView &&
     (activeScreen === "all" ||
@@ -164,9 +176,6 @@ export function Section({
         orderTab === "payments") ||
       (activeScreen === id && id !== "orders" && id !== "payments"));
   if (!visible) return null;
-  const canEdit =
-    isSuperAdmin ||
-    Boolean(access && (access.add || access.edit || access.approve));
   const hasHeading = Boolean(title.trim() || detail?.trim());
   const hasSectionHeader = hasHeading || Boolean(action);
   return (
@@ -212,7 +221,7 @@ export function Section({
         </div>
       ) : null}
       <fieldset
-        disabled={!canEdit}
+        disabled={!canEdit && !childrenEnabledWhenReadOnly}
         className={
           embedded
             ? `m-0 min-w-0 border-0 p-0 flex-1 min-h-0 flex flex-col ${hasSectionHeader ? "mt-2" : ""}`

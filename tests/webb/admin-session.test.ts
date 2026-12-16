@@ -8,6 +8,7 @@ import {
 import {
   isWebbAdminSessionRevoked,
 } from '@/server/webb/admin-session-revocation';
+import { canViewLiveWebbMenu } from '@/components/webb/admin/webb-menu-permissions';
 
 test('Task 1: permission-rules - single role projection', () => {
   const roles = [
@@ -65,6 +66,31 @@ test('Task 1: permission-rules - hasWebbPermission checks alias correctly', () =
   assert.equal(hasWebbPermission(perms, 'orders.write'), true);
   assert.equal(hasWebbPermission(perms, 'exam.review'), true);
   assert.equal(hasWebbPermission(perms, 'students.create'), false);
+});
+
+test('report navigation follows the read permissions from the current Admin session', () => {
+  const viewRequests = [
+    { url: '/webb/admin/audit', permission: 'audit.read', resource: 'audit' },
+    { url: '/webb/admin/finance', permission: 'orders.read', resource: 'finance' },
+  ];
+  for (const permissions of [
+    { overview: { view: true }, finance: { view: true } },
+    ['audit.read', 'orders.read'],
+    ['audit.read'],
+    { finance: { view: true } },
+  ]) {
+    const roles = [{ key: 'webb-admin', name: 'ผู้ดูแล WebB', permissions }];
+    const session = projectWebbAdminRoles(roles);
+    assert.ok(session);
+    for (const { url, permission, resource } of viewRequests) {
+      const canRead = hasAnyWebbRolePermission(roles, permission);
+      assert.equal(session.permissions[resource]?.view === true, canRead);
+      assert.equal(canViewLiveWebbMenu(session.roleKey, url, session.permissions), canRead);
+    }
+    assert.notEqual(session.permissions.finance?.approve, true);
+    assert.notEqual(session.permissions.audit.edit, true);
+    if (Array.isArray(permissions)) assert.equal(session.permissions.overview, undefined);
+  }
 });
 
 test('Task 1: session revocation - isWebbAdminSessionRevoked checks timestamp comparison', () => {

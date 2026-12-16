@@ -644,7 +644,9 @@ export function LivePublicCatalog({
             ตรวจสอบความถูกต้องและยอดชำระ
           </h1>
           <p className="wb-registration-lead" style={{ textAlign: "center", marginBottom: "28px" }}>
-            โปรดตรวจสอบก่อนชำระเงิน — เมื่อชำระแล้วไม่สามารถยกเลิกหรือคืนเงินได้
+            {simulatorEnabled
+              ? "ตรวจสอบรายการก่อนทดลองชำระเงิน ระบบจะบันทึกผล Demo โดยไม่มีการตัดเงินจริง"
+              : "โปรดตรวจสอบรายการก่อนสร้างคำสั่งซื้อ"}
           </p>
 
           <div className="wb-order-review">
@@ -728,7 +730,7 @@ export function LivePublicCatalog({
               disabled={busy || !selectedEntries.length}
               onClick={() => void createOrder()}
             >
-              {busy ? "กำลังบันทึก…" : simulatorEnabled ? `ชำระเงิน ${money(selectedAmount)} →` : "สร้างคำสั่งซื้อ →"}
+              {busy ? "กำลังบันทึก…" : simulatorEnabled ? `ทดลองชำระเงิน ${money(selectedAmount)} →` : "สร้างคำสั่งซื้อ →"}
             </button> : <Link className="wb-registration-next" href="/webb/login">เข้าสู่ระบบเพื่อชำระเงิน</Link>}
           </div>
         </div>

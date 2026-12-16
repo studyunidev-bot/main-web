@@ -3,7 +3,7 @@ import { readMockTgat3Rules } from "./mock-admin-content";
 import { calculateTGAT3Summary, getTGAT3BlueprintPreset } from "../tgat3-scoring";
 import type { PreviewQuestionScore } from "./result-types";
 import { describeCategoryScoringIssue, type AdminExamPartAnswer, type AdminExamPartSettings } from "../admin/admin-exam-part-settings-contract";
-import { gradeAuthoredPdfAnswer } from "../admin/authored-pdf-answer";
+import { gradeAuthoredPdfAnswer, matchesPdfChoiceKey, resolvePdfAnswerPairs } from "../admin/authored-pdf-answer";
 import { applyWebbCategoryScoring, splitWebbLinkedQuestionScores } from "../../../server/webb/category-scoring";
 
 export type ExamAnswer = string | string[];
@@ -22,8 +22,9 @@ export function calculatePreviewSectionScore(
   const rawMax = scoreMaximum && scoreMaximum > 0 ? scoreMaximum : 100;
   const defaultPerQuestionScore = rawMax / count;
 
+  const resolvedKey = resolvePdfAnswerPairs(answerKey, choiceCount);
   const answerRows = Array.from({ length: count }, (_, index) => {
-    const existing = answerKey[index];
+    const existing = resolvedKey[index];
     return {
       value: typeof existing?.value === "string" ? existing.value.trim() : "",
       score: Number(existing?.score) > 0 ? Number(existing.score) : defaultPerQuestionScore,
@@ -33,14 +34,6 @@ export function calculatePreviewSectionScore(
     };
   });
 
-  const normalize = (value: string) => value
-    .trim()
-    .toUpperCase()
-    .split(/[,+\s/]+/)
-    .filter(Boolean)
-    .map((choice) => (({ A: "1", B: "2", C: "3", D: "4", E: "5" } as Record<string, string>)[choice] || choice))
-    .sort()
-    .join(",");
   const actualAnswerAt = (ordinal: number) => {
     const selected = answers[ordinal - 1];
     if (Array.isArray(selected)) return selected.map((choice) => String(Number(choice) + 1));
@@ -53,12 +46,7 @@ export function calculatePreviewSectionScore(
     const selected = answers[index];
     const choices = (Array.isArray(selected) ? selected : selected === undefined || selected === null || selected === "" ? [] : [selected])
       .filter((choice) => String(choice).trim() !== "");
-    const normalizedSelection = choices
-      .map((choice) => String(Number(choice) + 1))
-      .sort()
-      .join(",");
-    const expected = normalize(item.value);
-    const exactMatch = choices.length > 0 && Boolean(expected) && normalizedSelection === expected;
+    const exactMatch = matchesPdfChoiceKey(item.value, actualAnswerAt(index + 1));
     const authored = linkedCompanions.has(index + 1) ? { earned: 0, maximum: 0 }
       : gradeAuthoredPdfAnswer(item, actualAnswerAt(index + 1), choiceCount, actualAnswerAt);
     const maximum = authored?.maximum ?? item.score;

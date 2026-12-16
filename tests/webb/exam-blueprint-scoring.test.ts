@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { describeCategoryScoringIssue, type AdminExamPartSettings } from "../../src/components/webb/admin/admin-exam-part-settings-contract";
+import { describeCategoryScoringIssue, resolveStandardTgat1Settings, type AdminExamPartSettings } from "../../src/components/webb/admin/admin-exam-part-settings-contract";
 import { combinesByMean, type ExamScoringProfile } from "../../src/components/webb/admin/exam-scoring-profiles";
 import { calculatePreviewSectionScore } from "../../src/components/webb/student/exam-scoring";
 import { countResultQuestions } from "../../src/components/webb/student/result-types";
@@ -39,6 +39,26 @@ test("TGAT1 mock: all three pairs have the same score, blanks are separate, aver
   assert.match(describeCategoryScoringIssue(settings)!, /TGAT1.*1/);
   settings.scoringProfile = "authored";
   assert.equal(describeCategoryScoringIssue(settings), null);
+});
+
+test("the reported TGAT1 round uses equal raw points on a standard legacy paper with environment-specific IDs", () => {
+  const legacy = paper("authored", [[30, 50], [30, 50]]);
+  delete legacy.scoringProfile;
+  legacy.answers!.slice(0, 4).forEach((answer) => { answer.score = 10; });
+  const choices = { 0: "1", 1: "0", 2: "0", 3: "1" };
+  assert.equal(preview(legacy, choices).score.toFixed(1), "15.2");
+  const corrected = resolveStandardTgat1Settings(legacy, "part-uuid", "TGAT1 การสื่อสารภาษาอังกฤษ")!;
+  const result = preview(corrected, choices);
+  assert.equal(result.score.toFixed(1), "3.3");
+  assert(result.questionScores.every((row) => row.maximum === 1));
+  assert.deepEqual(countResultQuestions(result.questionScores), { correct: 2, wrong: 2, partial: 0, unanswered: 56 });
+  assert.equal(legacy.answers![0].score, 10);
+  for (const subject of ["TGAT2", "TGAT3", "TPAT1", "ALEVEL", "NETSAT"]) {
+    assert.equal(resolveStandardTgat1Settings(legacy, subject, subject), legacy);
+  }
+  const custom = structuredClone(legacy);
+  custom.answers![0].scoring = { mode: "weighted", weightedScores: { "1": 10 } };
+  assert.equal(resolveStandardTgat1Settings(custom, "TGAT1", ""), custom);
 });
 
 const papers: [ExamScoringProfile, [number, number][], number, number][] = [
@@ -127,4 +147,54 @@ test("a scoped structured TGAT3 pair reads its own answers and counts both slots
   assert.deepEqual(countResultQuestions(partial.parts[0].questions!), { correct: 0, wrong: 0, partial: 2, unanswered: 0 });
   const halfAnswered = grade({ r2: "0" });
   assert.deepEqual(countResultQuestions(halfAnswered.parts[0].questions!), { correct: 0, wrong: 1, partial: 0, unanswered: 1 });
+});
+
+type AnswerScenario = {
+  type: string; config: Record<string, unknown>; key: unknown; algorithm: string;
+  ruleConfig?: Record<string, unknown>; cases: Array<[unknown, number]>;
+};
+const options = ["a", "b", "c"];
+const scenarios: AnswerScenario[] = [
+  { type: "single-choice", config: { optionIds: options }, key: "b", algorithm: "exact-match", cases: [["b", 2], ["a", 0]] },
+  { type: "multiple-choice", config: { optionIds: options }, key: ["a", "c"], algorithm: "exact-match",
+    cases: [[["c", "a"], 2], [["a"], 0], [["a", "b", "c"], 0]] },
+  { type: "multiple-choice", config: { optionIds: options }, key: ["a", "c"], algorithm: "weighted-multiple",
+    ruleConfig: { optionIds: options, weights: { a: 0.5, c: 1.5 } }, cases: [[["c"], 1.5], [["a", "c"], 2], [["b"], 0]] },
+  { type: "numeric", config: { precision: 2, tolerance: 0.1 }, key: 1, algorithm: "numeric-tolerance",
+    ruleConfig: { tolerance: 0.1 }, cases: [["1.10", 2], ["0.90", 2], ["1.11", 0], ["0.89", 0], [1, 2]] },
+  { type: "short-text", config: { maxLength: 30, normalization: "case-insensitive" }, key: "yes", algorithm: "exact-match",
+    cases: [[" YES ", 2], ["no", 0]] },
+  { type: "linked", config: { responseIds: ["first", "second"] }, key: { first: "A", second: "B" }, algorithm: "exact-match",
+    cases: [[{ second: "B", first: "A" }, 2], [{ first: "B", second: "A" }, 0]] },
+];
+for (const scenario of scenarios) {
+  test(`published structured ${scenario.type} with ${scenario.algorithm} handles full, wrong and unanswered`, () => {
+    const blocks = scenario.type.endsWith("-choice")
+      ? [{ type: "choice-set", choices: options.map((id) => ({ id, text: id })) }]
+      : [{ type: "rich-text", text: "Q" }];
+    const content = { schemaVersion: 2, prompt: "Q", blocks,
+      response: { type: scenario.type, config: scenario.config } };
+    const question = { id: "q", partId: "part", ordinal: 1, content };
+    const entries = [{ questionId: "q", value: scenario.key }];
+    const rules = [{ questionId: "q", algorithm: scenario.algorithm, algorithmVersion: 1, maxScore: 2, config: scenario.ruleConfig }];
+    validateDraftScoringEntries([question], entries, rules);
+    for (const [answer, expected] of [...scenario.cases, [undefined, 0] as const]) {
+      const result = scoreWebbVersionedAnswers({ questions: [{ ...question, questionId: question.id }], answers: answer === undefined ? {} : { q: answer },
+        answerKey: { entries }, scoringRules: { entries: rules } });
+      assert.equal(result.parts[0].questions![0].earned, expected);
+      assert.equal(result.totalScore, expected * 50);
+    }
+  });
+}
+
+test("structured category IDs are scoped to the part in a combined paper", () => {
+  const partIds = ["speaking", "reading"];
+  const questions = partIds.map((partId, i) => ({ questionId: partId, partId, ordinal: i + 1 }));
+  const entries = partIds.map((questionId) => ({ questionId, categoryId: "first", value: "A", maxScore: 1 }));
+  const result = scoreWebbVersionedAnswers({ questions, answerKey: { entries }, scoringRules: { entries },
+    answers: { speaking: "0" }, categoriesByPart: {
+      speaking: [{ id: "first", name: "Conversation", position: 1 }],
+      reading: [{ id: "first", name: "Passage", position: 1 }],
+    } });
+  assert.deepEqual(result.parts.map((part) => part.questions![0].categoryTitle), ["Conversation", "Passage"]);
 });

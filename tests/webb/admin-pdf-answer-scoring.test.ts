@@ -116,3 +116,22 @@ test("a PDF rule must have an attainable full score before publication; old snap
   assert.ok(validatePdfVersionPart(part(parsed), { forPublication: true }).includes("pdf-full-score-unreachable:new-part:3"));
   assert.match(describeAuthoredPdfAnswerIssues(parsed)!, /143/);
 });
+
+test("plain multiple-answer PDF keys match choices as a set and preserve all-or-nothing credit", () => {
+  const row = { value: "3,1", type: "multiple", score: 2 };
+  for (const [choices, earned] of [[["0", "2"], 2], [["2", "0"], 2], [["0"], 0], [["0", "1", "2"], 0], [[], 0]] as const) {
+    const result = calculatePreviewSectionScore({ 0: [...choices] }, [row], 1);
+    assert.equal(result.questionScores[0].earned, earned);
+  }
+});
+
+test("legacy ordered pairs use both rows and never count the companion twice", () => {
+  const key = [{ value: "B/C", type: "linked", score: 2 }, { value: "C", type: "single", score: 1 }];
+  for (const [answers, expected] of [
+    [{ 0: "1", 1: "2" }, 100], [{ 0: "2", 1: "1" }, 0], [{ 1: "2" }, 0], [{}, 0],
+  ] as [Record<number, ExamAnswer>, number][]) {
+    const result = calculatePreviewSectionScore(answers, key, 2);
+    assert.deepEqual(result.questionScores.map((row) => row.maximum), [1, 1]);
+    assert.equal(result.score, expected);
+  }
+});

@@ -97,6 +97,23 @@ export function validateAdminExamPartSettings(value: unknown): AdminExamPartSett
   return parsed.success ? { ...parsed.data } : null;
 }
 
+/** Older standard TGAT1 papers saved raw item weights without the equal-weight profile.
+ * Match the subject and the complete published blueprint, independent of database IDs. */
+export function resolveStandardTgat1Settings(
+  settings: AdminExamPartSettings | null, code: string | null | undefined, title: string | null | undefined,
+) {
+  if (!settings?.answers || settings.questionCount !== 60) return settings;
+  if (settings.scoringProfile && settings.scoringProfile !== "authored" && settings.scoringProfile !== "tgat1-equal-v1") return settings;
+  const tgat1 = /^TGAT\s*1(?:$|[\s·:_(–-])/i;
+  if (settings.scoringProfile !== "tgat1-equal-v1" &&
+    !tgat1.test(code?.trim() ?? "") && !tgat1.test(title?.trim() ?? "")) return settings;
+  const standard: AdminExamPartSettings = {
+    ...settings, scoringProfile: "tgat1-equal-v1",
+    answers: settings.answers.map((answer) => ({ ...answer, score: 1 })),
+  };
+  return describeCategoryScoringIssue(standard) ? settings : standard;
+}
+
 export function describeCategoryScoringIssue(settings: AdminExamPartSettings): string | null {
   const profileId = settings.scoringProfile;
   if (profileId === "tgat2-v1" || profileId === "tpat2-component-v1") {

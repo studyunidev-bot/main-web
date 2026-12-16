@@ -4,9 +4,9 @@ import { readScoringCategorySnapshot, scoreWebbVersionedAnswers } from "@/server
 import { requirePurchasedPartIds } from "@/server/webb/exam-part-availability";
 import { webbPrisma } from "@/server/webb/prisma";
 import { buildWebbAttemptDeadline, getWebbAttemptDeadlineState } from "@/server/webb/exam-attempt-deadline";
-import { validateAdminExamPartSettings } from "@/components/webb/admin/admin-exam-part-settings-contract";
+import { resolveStandardTgat1Settings, validateAdminExamPartSettings } from "@/components/webb/admin/admin-exam-part-settings-contract";
 import { combinesByMean } from "@/components/webb/admin/exam-scoring-profiles";
-import { gradeAuthoredPdfAnswer } from "@/components/webb/admin/authored-pdf-answer";
+import { gradeAuthoredPdfAnswer, matchesPdfChoiceKey, resolvePdfAnswerPairs } from "@/components/webb/admin/authored-pdf-answer";
 import { applyWebbCategoryScoring, meanWebbPartPercentage, splitWebbLinkedQuestionScores } from "@/server/webb/category-scoring";
 import { isAttemptVersionReplaced } from "@/server/webb/exam-version-rollover";
 import { validatePartAwareAnswerKeys, validatePdfVersionArtifactCoverage, validatePdfVersionPart } from "@/server/webb/version-part-settings";
@@ -292,7 +292,10 @@ export async function gradeWebbPinnedAnswers(
           : {};
       // A published attempt must use the settings captured by its Version. Keep the
       // mutable system setting only as a fallback for older versions without a snapshot.
-      const snapshotSettings = validateAdminExamPartSettings(metaObj);
+      const snapshotSettings = resolveStandardTgat1Settings(
+        validateAdminExamPartSettings(metaObj) ?? validateAdminExamPartSettings(systemSettingObj),
+        part.partCodeSnapshot, part.titleSnapshot,
+      );
       const settingObj = snapshotSettings
         ? { ...systemSettingObj, ...snapshotSettings }
         : systemSettingObj;
@@ -324,7 +327,6 @@ export async function gradeWebbPinnedAnswers(
           : typeof metaObj.questionStart === "number" && metaObj.questionStart > 0
             ? metaObj.questionStart
             : 1;
-      const maxScore = 100;
 
       let earnedPoints = 0;
       let possiblePoints = 0;
@@ -332,7 +334,8 @@ export async function gradeWebbPinnedAnswers(
         questionIndex: number; number: number; answer: string; selected: string | null; categoryTitle?: string;
       }> = [];
       const categoryTotals = new Map<string, { earned: number; possible: number; questionCount: number }>();
-      const authoredAnswers = snapshotSettings?.answers;
+      const authoredAnswers = snapshotSettings?.answers
+        ? resolvePdfAnswerPairs(snapshotSettings.answers, snapshotSettings.choiceCount) : undefined;
       const linkedCompanions = new Set(authoredAnswers?.flatMap((answer) =>
         answer.scoring?.mode === "linked" ? [answer.scoring.pairedOrdinal] : [],
       ));
@@ -360,7 +363,9 @@ export async function gradeWebbPinnedAnswers(
             ? gradeAuthoredPdfAnswer(authoredAnswer, submittedRaw, snapshotSettings.choiceCount, submittedAnswerAt)
             : null;
         const itemWeight = authoredScore?.maximum ?? (typeof entry.score === "number" && entry.score > 0 ? entry.score : 100 / qCount);
-        const itemEarned = authoredScore?.earned ?? (submittedStr && submittedStr === expectedVal ? itemWeight : 0);
+        const exactMatch = (entry.type ?? settingObj.responseMode) === "linked"
+          ? submittedStr === expectedVal : matchesPdfChoiceKey(expectedVal, submittedRaw);
+        const itemEarned = authoredScore?.earned ?? (exactMatch ? itemWeight : 0);
         const isCorrect = itemWeight > 0 && itemEarned === itemWeight;
         possiblePoints += itemWeight;
         earnedPoints += itemEarned;
@@ -471,7 +476,9 @@ export async function gradeWebbPinnedAnswers(
   }
   const weightedSettings = new Map(version.parts.flatMap((part) => {
     if (purchasedPartIds && !purchasedPartIds.has(part.partId)) return [];
-    const settings = validateAdminExamPartSettings(part.metadataSnapshot);
+    const stored = validateAdminExamPartSettings(part.metadataSnapshot);
+    const settings = part.contentMode === "PDF"
+      ? resolveStandardTgat1Settings(stored, part.partCodeSnapshot, part.titleSnapshot) : stored;
     const override = categoryWeights?.[part.partId];
     if (override && !settings) throw new Error("CATEGORY_SCORING_SETTINGS_INVALID");
     if (!settings || (!settings.categoryScoring && !override)) return [];

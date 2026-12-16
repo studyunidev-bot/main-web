@@ -1,3 +1,5 @@
+import { Prisma } from "@prisma/client";
+
 export type ScoringAlgorithmInput = Readonly<{
   algorithm: string;
   version: number;
@@ -54,7 +56,9 @@ const handlers = {
       typeof input.config.tolerance !== "number" || !Number.isFinite(input.config.tolerance) || input.config.tolerance < 0) {
       return { status: "invalid-rule" };
     }
-    return { status: "scored", score: Math.abs(input.response - input.answerKey) <= input.config.tolerance ? input.maxScore : 0,
+    // Compare the authored decimal boundary exactly (e.g. 1.1 - 1 with tolerance 0.1).
+    const distance = new Prisma.Decimal(input.response).minus(input.answerKey).abs();
+    return { status: "scored", score: distance.lte(input.config.tolerance) ? input.maxScore : 0,
       maxScore: input.maxScore, algorithm: input.algorithm, algorithmVersion: input.version };
   },
   // Three linked statements: one correct earns zero, two half, and three full credit.

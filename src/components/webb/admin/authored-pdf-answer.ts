@@ -131,6 +131,26 @@ export function describeAuthoredPdfAnswerIssues(settings: AdminExamPartSettings)
   return `ตรวจประเภทคำตอบ คู่คำตอบ หรือคะแนนของข้อ ${numbers.join(", ")}${ordinals.length > numbers.length ? ", …" : ""}`;
 }
 
+/** Legacy PDF editors stored an ordered adjacent pair as one "A/B" key on the first row. */
+export function resolvePdfAnswerPairs<T extends AdminExamPartAnswer>(answers: readonly T[], choiceCount: number) {
+  return answers.map((answer, index) => {
+    if (answer.scoring || answer.type !== "linked" || index + 1 >= answers.length) return answer;
+    const choices = answer.value.split("/").map(normalizeChoice);
+    if (choices.length !== 2 || choices.some((choice) => !/^\d+$/.test(choice) || Number(choice) < 1 || Number(choice) > choiceCount)) return answer;
+    return { ...answer, scoring: { mode: "linked" as const, pairedOrdinal: index + 2,
+      acceptedPairs: [{ q1: choices[0], q2: choices[1], score: answer.score }] } };
+  });
+}
+
+export function matchesPdfChoiceKey(key: string, selection: unknown): boolean {
+  const choices = (value: string) => value.split(/[,+\s/]+/).map(normalizeChoice).filter(Boolean).sort();
+  const actual = Array.isArray(selection) ? selection.map(normalizeChoice).sort()
+    : choices(String(selection ?? ""));
+  const expected = choices(key);
+  return expected.length > 0 && actual.length === expected.length &&
+    actual.every((choice, index) => choice === expected[index]);
+}
+
 export function gradeAuthoredPdfAnswer(
   answer: AdminExamPartAnswer,
   studentAnswer: unknown,

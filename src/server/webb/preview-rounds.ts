@@ -1,3 +1,4 @@
+import { resolveStandardTgat1Settings } from "@/components/webb/admin/admin-exam-part-settings-contract";
 import { randomUUID } from "node:crypto";
 import type { Prisma, WebbPreviewRound } from "@prisma/client";
 import type { WebBExamPreviewSection } from "@/components/webb/WebBExam";
@@ -144,10 +145,12 @@ export async function openPreviewRound(adminId: string, input: OpenInput) {
     } | null;
     const keyByQuestion = new Map((Array.isArray(storedKey?.entries) ? storedKey.entries : []).map((entry) => [entry.questionId, entry]));
     const sections = version.parts.map((part): WebBExamPreviewSection => {
-      const settings = parseVersionPartSettingsSnapshot(part.metadataSnapshot) ??
+      const storedSettings = parseVersionPartSettingsSnapshot(part.metadataSnapshot) ??
         (manifest.contentHashVersion !== 2
           ? parseVersionPartSettingsSnapshot(settingsByKey.get(`exam-part-settings:${version.examSetId}:${part.partId}`))
           : null);
+      const settings = part.contentMode === "PDF"
+        ? resolveStandardTgat1Settings(storedSettings, part.partCodeSnapshot, part.titleSnapshot) : storedSettings;
       const artifact = version.artifacts.find((row) => row.partId === part.partId && row.versionPartId === part.id &&
         manifest.artifacts.some((ref) => ref.id === row.artifactId && ref.partId === part.partId));
       if (input.kind === "trial" && part.contentMode === "STRUCTURED") {

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
-import { adminExamPartDraftKey, adminExamPartSettingsKey, describeCategoryScoringIssue, validateAdminExamPartSettings, type AdminExamPartSettings } from "@/components/webb/admin/admin-exam-part-settings-contract";
+import { adminExamPartDraftKey, adminExamPartSettingsKey, describeCategoryScoringIssue, resolveStandardTgat1Settings, validateAdminExamPartSettings, type AdminExamPartSettings } from "@/components/webb/admin/admin-exam-part-settings-contract";
 import { computeExamVersionManifestHash, parseExamVersionManifest, restoreLegacyExamVersionPartCodes, verifyExamVersionManifestHash, type ExamArtifactRef } from "@/components/webb/student/exam-version-contract";
 import { draftExamPdfKey, parseDraftExamPdf } from "@/server/webb/exam-draft-pdf";
 import { createDevelopmentExamArtifactStorage } from "@/server/webb/artifact-storage";
@@ -184,7 +184,7 @@ export async function saveAndActivateExamSet(input: SaveInput, actorId: string, 
       const active = !draft && !publishedSnapshot
         ? await tx.webbSystemSetting.findUnique({ where: { settingKey: adminExamPartSettingsKey(input.examSetId, part.id) }, select: { value: true } })
         : null;
-      const saved = validateAdminExamPartSettings(draft?.value ?? publishedSnapshot ?? active?.value) ?? (part.id === input.partId && !draft ? settings : null);
+      let saved = validateAdminExamPartSettings(draft?.value ?? publishedSnapshot ?? active?.value) ?? (part.id === input.partId && !draft ? settings : null);
       if (part.id === input.partId && draft && JSON.stringify(saved) !== JSON.stringify(settings)) fail("ข้อมูลพาร์ทเปลี่ยนไประหว่างบันทึก กรุณาโหลดหน้าใหม่");
       if (!saved && initialTrialDraft) throw new TrialDraftIncompleteError(`${part.title}: ยังไม่มีการตั้งค่าพาร์ทที่สมบูรณ์`);
       if (!saved) fail(`${part.title}: ยังไม่มีการตั้งค่าพาร์ทที่สมบูรณ์`);
@@ -193,9 +193,10 @@ export async function saveAndActivateExamSet(input: SaveInput, actorId: string, 
         const previous = validateAdminExamPartSettings(current?.parts.find((item) => item.partId === part.id)?.metadataSnapshot);
         if (previous?.scoringProfile) saved.scoringProfile = previous.scoringProfile;
       }
+      const mode = partContentModes.get(part.id) ?? "PDF";
+      if (mode === "PDF") saved = resolveStandardTgat1Settings(saved, part.code, part.title) ?? saved;
       const categoryIssue = describeCategoryScoringIssue(saved);
       if (categoryIssue) fail(`${part.title}: ${categoryIssue}`);
-      const mode = partContentModes.get(part.id) ?? "PDF";
       const slots = mode === "PDF"
         ? Array.from({ length: trialOnly ? saved!.questionCount : saved!.answers?.length ?? 0 }, (_, index) => ({
             slotKey: `${part.id}:slot-${index + 1}`, ordinal: index + 1, responseType: saved!.answers?.[index]?.type || saved!.responseMode,

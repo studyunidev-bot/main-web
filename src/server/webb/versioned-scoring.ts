@@ -76,12 +76,10 @@ export function scoreWebbVersionedAnswers(input: {
   const questionIds = new Set(input.questions.map((question) => question.questionId));
   const keysById = new Map(keyEntries.map((row) => [String(row.questionId ?? ""), row]));
   const scoresById = new Map(scoreEntries.map((row) => [String(row.questionId ?? ""), row]));
-  const categoryNames = new Map<string, string>();
+  const categoryNames = new Map(Object.entries(categoriesByPart).map(([partId, categories]) =>
+    [partId, new Map(categories.map((category) => [category.id, category.name]))]));
   const localOrdinals = new Map<string, string>();
   const nextLocalOrdinal = new Map<string, number>();
-  for (const categories of Object.values(categoriesByPart)) {
-    for (const category of categories) categoryNames.set(category.id, category.name);
-  }
   for (const question of input.questions) {
     const ordinal = (nextLocalOrdinal.get(question.partId) || 0) + 1;
     nextLocalOrdinal.set(question.partId, ordinal);
@@ -97,14 +95,15 @@ export function scoreWebbVersionedAnswers(input: {
       : ordinalAssignmentExists
         ? assignments[String(question.ordinal)]
         : undefined;
-    if (typeof assignment === "string" && categoryNames.has(assignment)) {
+    const names = categoryNames.get(question.partId);
+    if (typeof assignment === "string" && names?.has(assignment)) {
       return assignment;
     }
-    return typeof rule.categoryId === "string" && categoryNames.has(rule.categoryId) ? rule.categoryId : undefined;
+    return typeof rule.categoryId === "string" && names?.has(rule.categoryId) ? rule.categoryId : undefined;
   };
   const categoryFieldsFor = (question: VersionQuestionRef, rule: Entry) => {
     const categoryId = categoryIdFor(question, rule);
-    return categoryId ? { categoryId, categoryTitle: categoryNames.get(categoryId)! } : {};
+    return categoryId ? { categoryId, categoryTitle: categoryNames.get(question.partId)?.get(categoryId) } : {};
   };
   if (!input.questions.length || questionIds.size !== input.questions.length ||
     keysById.size !== input.questions.length || scoresById.size !== input.questions.length ||
@@ -155,7 +154,7 @@ export function scoreWebbVersionedAnswers(input: {
       const totals = totalsByPart.get(section.partId);
       const categories = [...(totals?.entries() || [])].map(([categoryId, total]) => ({
         categoryId,
-        title: categoryNames.get(categoryId) || categoryId,
+        title: categoryNames.get(section.partId)?.get(categoryId) || categoryId,
         score: total.possible > 0 ? total.earned / total.possible * 100 : 0,
         maxScore: 100,
         questionCount: total.count,

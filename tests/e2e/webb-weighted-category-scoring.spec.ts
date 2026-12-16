@@ -293,7 +293,13 @@ test('A-Level weighted scoring preserves linked answers and matches the live rep
     await page.context().addCookies((await admin.storageState()).cookies);
     await page.goto(`${origin}/webb/admin/results`);
     const search = page.getByRole('textbox', { name: 'ค้นหาผู้เข้าสอบหรือรหัสผลสอบ' });
+    const filtered = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/webb/admin/results' && url.searchParams.get('q') === result.id;
+    });
     await search.fill(result.id);
+    const filteredResponse = await filtered;
+    expect(filteredResponse.ok(), await filteredResponse.text()).toBeTruthy();
     const weightedRow = page.getByRole('row').filter({ hasText: result.id });
     await expect(weightedRow).toContainText('31.0/80');
     await weightedRow.getByRole('button', { name: /ดูรายงาน/ }).click();

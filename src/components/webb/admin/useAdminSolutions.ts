@@ -120,6 +120,7 @@ export function useAdminSolutions({
               duration: String(c.duration || ""),
               summary: String(c.summary || ""),
               tutor: String(c.tutor || ""),
+              tutorAvatar: typeof c.tutorAvatar === "string" ? c.tutorAvatar : "",
               tutorCredential: String(c.tutorCredential || ""),
               tutorBio: String(c.tutorBio || ""),
               pdfName: String(c.pdfName || ""),

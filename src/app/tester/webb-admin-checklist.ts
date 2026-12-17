@@ -233,6 +233,7 @@ export const webbAdminSections: readonly TesterSection[] = [
           "DELETE /api/webb/admin/solutions/[id]", "POST /api/webb/admin/solutions/[id]/pdf", "POST /api/webb/admin/solutions/[id]/video", "PUT /api/webb/admin/solutions/[id]/video",
         ],
         steps: [
+          "เพิ่มสื่อเฉลยพร้อมรูปติวเตอร์ โหลดหน้าใหม่ เปลี่ยนเฉพาะชื่อสื่อ แล้วตรวจว่ารูปเดิมยังแสดงหลังเปิดแก้ไขอีกครั้ง",
           "สร้าง Draft แก้ชื่อ ข้อ คำอธิบายและติวเตอร์ อัป PDF และ MP4/WebM แยกสถานะของสื่อ สลับไฟล์กับลิงก์และอัปแทน แล้วตรวจด้วยไฟล์จริง",
           "ทวน Release/Retire ลบร่าง และ carry-forward เมื่อ Version เปลี่ยน ทดสอบ PDF เกิน 50 MiB, วิดีโอ legacy เกิน 100 MiB และแบบแบ่งชิ้นเกิน 2 GB รวม retry/finalize ที่ชิ้นไม่ครบและ finalize ซ้ำ",
           "ตรวจ hash/ขนาดและ storage เปิด PDF เล่น/seek วิดีโอ เทียบ Range 206 และลิงก์นอกระบบจาก Student รุ่นที่มีสิทธิ์",

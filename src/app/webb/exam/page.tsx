@@ -1,6 +1,6 @@
 import WebBExam from "@/components/webb/WebBExam";
 import { getProduct } from "@/components/webb/data";
-export const metadata = { title: "ห้องสอบจำลอง · Web B" };
+export const metadata = { title: "ห้องสอบจำลอง" };
 export default async function ExamPage({
   searchParams,
 }: {

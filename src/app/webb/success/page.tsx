@@ -1,5 +1,5 @@
 import WebBFlow from "@/components/webb/WebBFlow";
-export const metadata = { title: "ส่งคำตอบเรียบร้อย · Web B" };
+export const metadata = { title: "ส่งคำตอบเรียบร้อย" };
 export default async function Page({
   searchParams,
 }: {

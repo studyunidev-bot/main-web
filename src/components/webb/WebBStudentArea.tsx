@@ -1,6 +1,7 @@
 "use client";
 
 import { useInputsChanged } from "@/hooks/use-inputs-changed";
+import { formatWebbTitle } from "@/lib/webb-title";
 import { isStudentSignedIn, setStudentSignedIn } from "./student/mock-session";
 
 import { saveAvatar } from "./student/mock-profile";
@@ -32,7 +33,7 @@ import { AVATAR_PRESETS } from "./student/student-fixtures";
 export { examPartReports, TGAT1_SPEAKING_QUESTIONS, TGAT1_READING_QUESTIONS, TGAT3_SKILL1_QUESTIONS, TGAT3_SKILL2_QUESTIONS, TGAT3_SKILL3_QUESTIONS, TGAT3_SKILL4_QUESTIONS } from "./student/student-fixtures";
 export type { QuestionResult } from "./student/student-fixtures";
 export type { PreviewQuestionScore } from "./student/result-types";
-import { modeToView, readStudentRouteState, studentRouteHref, type StudentMode, type StudentView } from "./student/student-view-model";
+import { modeToView, readStudentRouteState, studentRouteHref, studentViewTitles, type StudentMode, type StudentView } from "./student/student-view-model";
 import WebBProvinceSelect, {
   WEBB_PROVINCES,
   WEBB_SELECT_STYLES,
@@ -239,7 +240,9 @@ export default function WebBStudentArea({
   const [avatarModalOpen, setAvatarModalOpen] = useState(false);
   const [rankingReturnHref, setRankingReturnHref] = useState<string>();
 
-
+  useEffect(() => {
+    document.title = formatWebbTitle(studentViewTitles[rankingOpen ? "ranking" : activeView]);
+  }, [activeView, rankingOpen]);
 
   useEffect(() => {
     if (isLiveWebbApi()) {

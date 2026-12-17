@@ -103,15 +103,19 @@ export function VideoSolutionModal({
               )}
               {hasTutor && (
                 <section className="wb-video-tutor-card" aria-label="ประวัติและช่องทางติดตามติวเตอร์">
-                  {solution.tutorAvatar && (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={solution.tutorAvatar} alt={solution.tutor || "ติวเตอร์"} className="size-[52px] rounded-full object-cover shrink-0" />
-                  )}
-                  {hasTutorText && (
-                    <div className="wb-video-tutor-info">
-                      {solution.tutor && <h4>{solution.tutor}</h4>}
-                      {solution.tutorCredential && <p>{solution.tutorCredential}</p>}
-                      {solution.tutorBio && <small>{solution.tutorBio}</small>}
+                  {(hasTutorText || solution.tutorAvatar) && (
+                    <div className="wb-video-tutor-profile">
+                      {solution.tutorAvatar && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={solution.tutorAvatar} alt={solution.tutor || "ติวเตอร์"} />
+                      )}
+                      {hasTutorText && (
+                        <div className="wb-video-tutor-info">
+                          {solution.tutor && <h4>{solution.tutor}</h4>}
+                          {solution.tutorCredential && <p className="wb-video-tutor-credential">{solution.tutorCredential}</p>}
+                          {solution.tutorBio && <p className="wb-video-tutor-bio">{solution.tutorBio}</p>}
+                        </div>
+                      )}
                     </div>
                   )}
                   {tutorSocials.length > 0 && (

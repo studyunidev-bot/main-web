@@ -1,6 +1,6 @@
 import WebBAdminDemo from "@/components/webb/WebBAdminDemo";
 
-export const metadata = { title: "ชุดจริง Web B · Study Unith" };
+export const metadata = { title: "ชุดสอบจริง" };
 
 export default async function WebBAdminRealExamsPage({
   searchParams,

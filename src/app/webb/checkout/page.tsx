@@ -1,6 +1,6 @@
 import WebBCheckout from "@/components/webb/WebBCheckout";
 import { getProduct } from "@/components/webb/data";
-export const metadata = { title: "ชำระเงินจำลอง · Web B" };
+export const metadata = { title: "ชำระเงินจำลอง" };
 export default async function CheckoutPage({
   searchParams,
 }: {

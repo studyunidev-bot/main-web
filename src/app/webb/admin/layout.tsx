@@ -1,6 +1,7 @@
 import "flatpickr/dist/flatpickr.min.css";
 import "react-toastify/dist/ReactToastify.css";
 import "@/css/style.css";
+import type { Metadata } from "next";
 import { ToastContainer } from "react-toastify";
 import type { ReactNode } from "react";
 import { Sarabun } from "next/font/google";
@@ -12,8 +13,14 @@ import NextTopLoader from "nextjs-toploader";
 import { ThemeProvider } from "@wrksz/themes/next";
 import WebBAdminAccess from "@/components/webb/WebBAdminAccess";
 import WebBAdminScrollRecovery from "@/components/webb/WebBAdminScrollRecovery";
+import { WEBB_TITLE_TEMPLATE } from "@/lib/webb-title";
 
-export const metadata = { title: "ระบบจัดการ Web B · Study Unith" };
+export const metadata: Metadata = {
+  title: {
+    default: "ระบบจัดการข้อสอบ",
+    template: WEBB_TITLE_TEMPLATE,
+  },
+};
 
 const sarabun = Sarabun({
   subsets: ["thai", "latin"],

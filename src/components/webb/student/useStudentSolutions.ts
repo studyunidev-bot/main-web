@@ -25,6 +25,8 @@ type StudentSolution = ManagedSolution & { purchaseId?: string; updatedAt?: stri
 type PublishedSolutionResponse = {
   id: unknown;
   content: unknown;
+  details?: Partial<ReturnType<typeof readSolutionDetails>>;
+  detailsUpdatedAt?: string;
   updatedAt?: string;
   releasedAt?: string;
   media?: { pdfUrl?: string | null; videoUrl?: string | null };
@@ -135,7 +137,7 @@ export function useStudentSolutions() {
               loadedManaged.push({
                 id: sol.id,
                 purchaseId: sp.id,
-                updatedAt: [sol.updatedAt, sol.releasedAt].find((value): value is string =>
+                updatedAt: [sol.detailsUpdatedAt, sol.updatedAt, sol.releasedAt].find((value): value is string =>
                   typeof value === "string" && Number.isFinite(Date.parse(value))),
                 productId,
                 product: sp.subjectTitle,
@@ -143,7 +145,7 @@ export function useStudentSolutions() {
                 version: versionLabel,
                 name: c.name,
                 questionNumber: typeof c.questionNumber === "number" ? c.questionNumber : undefined,
-                ...readSolutionDetails(c),
+                ...readSolutionDetails({ ...c, ...sol.details }),
                 kind: c.kind,
                 access: typeof c.access === "string" ? c.access : "",
                 active: true,

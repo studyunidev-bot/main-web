@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { parseExamVersionManifest } from "../../components/webb/student/exam-version-contract.ts";
+import { safeSolutionUrl, solutionVideoSource } from "../../components/webb/student/solution-video-utils.ts";
 
 type Row = Record<string, unknown>;
 
@@ -62,6 +63,21 @@ export function projectWebbSolutionForStudent(value: unknown) {
     releasedAt: solution.releasedAt instanceof Date ? solution.releasedAt.toISOString() : null,
     updatedAt: solution.updatedAt instanceof Date ? solution.updatedAt.toISOString() : null,
   };
+}
+
+export function resolveWebbSolutionVideo(value: unknown) {
+  const content = row(value);
+  if (!content) return null;
+  const { videoUrl, videoSha256, videoObjectId, videoMimeType } = content;
+  if (!videoUrl && typeof videoSha256 === "string" && /^[a-f0-9]{64}$/.test(videoSha256) &&
+    videoObjectId === videoSha256 && (videoMimeType === "video/mp4" || videoMimeType === "video/webm")) {
+    return { kind: "stored", sha256: videoSha256, mimeType: videoMimeType } as const;
+  }
+  if (videoSha256 !== undefined || videoObjectId !== undefined) return null;
+  const url = safeSolutionUrl(videoUrl);
+  if (!url || new URL(url).pathname.startsWith("/api/webb/student/solutions/")) return null;
+  const source = solutionVideoSource(url);
+  return source ? { kind: "external", src: source.src } as const : null;
 }
 
 function canonicalJson(value: unknown): string {

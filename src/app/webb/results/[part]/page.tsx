@@ -1,5 +1,6 @@
 import WebBResultDetail from "@/components/webb/WebBResultDetail";
-export const metadata = { title: "วิเคราะห์ผลสอบรายพาร์ท · Web B" };
+import { studentViewTitles } from "@/components/webb/student/student-view-model";
+export const metadata = { title: studentViewTitles.subresults };
 export default async function Page({
   params,
 }: {

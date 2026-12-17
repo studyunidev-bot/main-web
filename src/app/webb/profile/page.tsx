@@ -1,5 +1,6 @@
 import WebBStudentArea from "@/components/webb/WebBStudentArea";
-export const metadata = { title: "ข้อมูลส่วนตัว · Web B" };
+import { studentViewTitles } from "@/components/webb/student/student-view-model";
+export const metadata = { title: studentViewTitles.profile };
 export default function Page() {
   return <WebBStudentArea mode="profile" />;
 }

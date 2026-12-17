@@ -859,7 +859,7 @@ export default function WebBAdminDemo({
       activeScreen === "solutions" ||
       activeScreen === "all" ||
       (activeScreen === "exam-management" && examTab === "solutions"),
-    preferPublished: activeScreen === "solutions",
+    preferPublished: activeScreen === "solutions" || (activeScreen === "exam-management" && examTab === "solutions"),
     catalogReady,
     catalogError,
   });

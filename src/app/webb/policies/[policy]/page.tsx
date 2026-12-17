@@ -11,7 +11,7 @@ export function generateStaticParams() {
 export async function generateMetadata({ params }: { params: Promise<{ policy: string }> }) {
   const { policy } = await params;
   const page = policyPages[policy as keyof typeof policyPages];
-  return { title: page ? `${page.title} · Study Unith` : "ไม่พบหน้า · Study Unith" };
+  return { title: page?.title ?? "ไม่พบหน้า" };
 }
 
 export default async function PolicyPage({ params }: { params: Promise<{ policy: string }> }) {

@@ -20,6 +20,18 @@ export type StudentView =
   | "subresults"
   | "personal";
 
+export const studentViewTitles: Record<StudentView, string> = {
+  overview: "ภาพรวมผู้เรียน",
+  exam: "ห้องสอบ",
+  results: "ผลการฝึกสอบ",
+  solutions: "เฉลยข้อสอบ",
+  ranking: "อันดับผู้เข้าสอบ",
+  profile: "ข้อมูลส่วนตัว",
+  detail: "รายละเอียดผลสอบ",
+  subresults: "วิเคราะห์ผลสอบรายพาร์ท",
+  personal: "ข้อมูลส่วนตัว",
+};
+
 export function readStudentRouteState(search: string, fallback: StudentView, fallbackRankingOpen = false) {
   const params = new URLSearchParams(search);
   const requested = params.get("view") as StudentView | null;

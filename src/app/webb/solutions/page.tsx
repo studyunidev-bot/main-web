@@ -1,5 +1,6 @@
 import WebBStudentArea from "@/components/webb/WebBStudentArea";
-export const metadata = { title: "เฉลยข้อสอบ · Web B" };
+import { studentViewTitles } from "@/components/webb/student/student-view-model";
+export const metadata = { title: studentViewTitles.solutions };
 export default function Page() {
   return <WebBStudentArea mode="solutions" />;
 }

@@ -3,10 +3,22 @@ import { redirect } from "next/navigation";
 import SigninWithPassword from "@/components/Auth/SigninWithPassword";
 import { getAppSession } from "@/server/auth-options";
 import { hasSignInCallback, resolveSignInCallbackUrl, resolveSignedInDestination } from "@/lib/auth-redirect";
+import { formatWebbTitle } from "@/lib/webb-title";
 import { webbPrisma } from "@/server/webb/prisma";
 import { gatpatPrisma } from "@/server/gatpat/prisma";
 
-export const metadata: Metadata = { title: "เข้าสู่ระบบ" };
+export async function generateMetadata({
+  searchParams,
+}: {
+  searchParams: Promise<{ callbackUrl?: string | string[] }>;
+}): Promise<Metadata> {
+  const { callbackUrl } = await searchParams;
+  const callback = resolveSignInCallbackUrl(typeof callbackUrl === "string" ? callbackUrl : undefined);
+  if (callback.startsWith("/webb/")) {
+    return { title: formatWebbTitle(callback.startsWith("/webb/admin/") ? "เข้าสู่ระบบหลังบ้าน" : "เข้าสู่ระบบผู้เรียน") };
+  }
+  return { title: "เข้าสู่ระบบ" };
+}
 
 export default async function SignInPage({
   searchParams,

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { PublicShell } from "@/components/webb/PublicShell";
 
-export const metadata = { title: "แผนผังเว็บไซต์ · Study Unith" };
+export const metadata = { title: "แผนผังเว็บไซต์" };
 
 const pageGroups = [
   {

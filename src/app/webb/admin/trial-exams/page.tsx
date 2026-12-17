@@ -1,7 +1,7 @@
 import WebBAdminDemo from "@/components/webb/WebBAdminDemo";
 import { TrialExamEditorProvider } from "@/components/webb/admin/TrialExamEditorContext";
 
-export const metadata = { title: "ชุดทดลอง Web B · Study Unith" };
+export const metadata = { title: "ชุดทดลองสอบ" };
 
 export default async function WebBAdminTrialExamsPage({
   searchParams,

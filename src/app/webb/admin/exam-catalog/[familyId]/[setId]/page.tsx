@@ -1,6 +1,8 @@
 import WebBExamCatalog from "@/components/webb/WebBExamCatalog";
 import { redirect } from "next/navigation";
 
+export const metadata = { title: "จัดการชุดข้อสอบ" };
+
 export default async function WebBExamCatalogSetPage({
   params,
   searchParams,

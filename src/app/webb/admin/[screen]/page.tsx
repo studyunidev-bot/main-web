@@ -3,25 +3,30 @@ import WebBAdminDemo from "@/components/webb/WebBAdminDemo";
 import WebBExamCatalog from "@/components/webb/WebBExamCatalog";
 import { parseCatalogManagementTab } from "@/components/webb/admin/catalog-route-model";
 
-const screens = new Set([
-  "orders",
-  "students",
-  "products",
-  "trial-exams",
-  "real-exams",
-  "exam-management",
-  "exam-catalog",
-  "content",
-  "payments",
-  "entitlements",
-  "attempts",
-  "results",
-  "solutions",
-  "finance",
-  "admins",
-  "audit",
-  "settings",
+const screens = new Map([
+  ["orders", "คำสั่งซื้อและชำระเงิน"],
+  ["students", "สมาชิกและผู้เข้าสอบ"],
+  ["products", "สินค้าและแพ็กเกจ"],
+  ["trial-exams", "ชุดทดลองสอบ"],
+  ["real-exams", "ชุดสอบจริง"],
+  ["exam-management", "จัดการชุดข้อสอบ"],
+  ["exam-catalog", "คลังข้อสอบ"],
+  ["content", "ข้อสอบและเฉลย"],
+  ["payments", "รายการชำระเงิน"],
+  ["entitlements", "สิทธิ์สอบ"],
+  ["attempts", "ประวัติการเข้าสอบ"],
+  ["results", "ภาพรวมผลสอบ"],
+  ["solutions", "สื่อเฉลย"],
+  ["finance", "รายงานการเงิน"],
+  ["admins", "ผู้ดูแลและสิทธิ์"],
+  ["audit", "Audit Log"],
+  ["settings", "ตั้งค่าระบบ"],
 ]);
+
+export async function generateMetadata({ params }: { params: Promise<{ screen: string }> }) {
+  const { screen } = await params;
+  return { title: screens.get(screen) ?? "ไม่พบหน้า" };
+}
 
 export default async function WebBAdminScreenPage({
   params,

@@ -1,9 +1,9 @@
 import { getWebbStudentIdentity } from "@/server/webb/student-auth";
 import { webbPrisma } from "@/server/webb/prisma";
-import { canReadWebbPurchaseSolutions, canReadWebbSolution, currentSolutionAttemptQuery, projectWebbSolutionForStudent } from "@/server/webb/solutions-contract";
+import { canReadWebbPurchaseSolutions, canReadWebbSolution, currentSolutionAttemptQuery, projectWebbSolutionForStudent, resolveWebbSolutionVideo } from "@/server/webb/solutions-contract";
 import { hasStoredSolutionPdf } from "@/server/webb/solution-artifact-storage";
 import { hasStoredSolutionVideo } from "@/server/webb/solution-video-storage";
-import { safeSolutionUrl, solutionVideoSource } from "@/components/webb/student/solution-video-utils";
+import { resolveNewerSolutionDisplayDetails, solutionDisplayScopeKey } from "@/server/webb/solution-display-details";
 
 export const runtime = "nodejs";
 
@@ -13,26 +13,22 @@ function error(status: number, message: string) {
 
 async function resolveSolutionMedia(solution: ReturnType<typeof projectWebbSolutionForStudent>) {
   const content = solution.content as Record<string, unknown>;
-  const { pdfSha256, pdfObjectId, videoSha256, videoObjectId, videoMimeType } = content;
+  const { pdfSha256, pdfObjectId } = content;
+  const video = resolveWebbSolutionVideo(content);
   const [hasPdf, hasVideo] = await Promise.all([
     typeof pdfSha256 === "string" && pdfObjectId === pdfSha256 && hasStoredSolutionPdf(pdfSha256),
-    !content.videoUrl && typeof videoSha256 === "string" && videoObjectId === videoSha256 &&
-      (videoMimeType === "video/mp4" || videoMimeType === "video/webm") && hasStoredSolutionVideo(videoSha256, videoMimeType),
+    video?.kind === "stored" && hasStoredSolutionVideo(video.sha256, video.mimeType),
   ]);
-  const externalUrl = videoSha256 === undefined && videoObjectId === undefined && safeSolutionUrl(content.videoUrl);
-  const externalSource = externalUrl && !new URL(externalUrl).pathname.startsWith("/api/webb/student/solutions/")
-    ? solutionVideoSource(externalUrl)
-    : null;
   const route = `/api/webb/student/solutions/${encodeURIComponent(solution.id)}`;
   return {
     pdfUrl: hasPdf ? `${route}/pdf?download=1` : null,
-    videoUrl: hasVideo ? `${route}/video` : externalSource?.src ?? null,
+    videoUrl: hasVideo ? `${route}/video` : video?.kind === "external" ? video.src : null,
   };
 }
 
-async function projectAvailableSolution(value: unknown) {
+async function projectAvailableSolution(value: unknown, display?: ReturnType<typeof resolveNewerSolutionDisplayDetails>) {
   const solution = projectWebbSolutionForStudent(value);
-  return { ...solution, media: await resolveSolutionMedia(solution) };
+  return { ...solution, ...display, media: await resolveSolutionMedia(solution) };
 }
 
 export async function GET(request: Request) {
@@ -61,6 +57,39 @@ export async function GET(request: Request) {
       },
     });
     const byId = new Map(purchases.map((purchase) => [purchase.id, purchase]));
+    // Load display edits in one query for the versions this student can read.
+    const eligibleVersions = new Map(purchases.flatMap((purchase) =>
+      purchase.examVersion && canReadWebbPurchaseSolutions(purchase, purchase.examVersion)
+        ? [[purchase.examVersion.id, purchase.examVersion] as const]
+        : [],
+    ));
+    const scopesByExamSet = new Map<string, { oldestRevision: number; scopeKeys: Set<string> }>();
+    for (const version of eligibleVersions.values()) {
+      if (!version.solutions.length) continue;
+      const scope = scopesByExamSet.get(version.examSetId) ?? { oldestRevision: version.revision, scopeKeys: new Set<string>() };
+      scope.oldestRevision = Math.min(scope.oldestRevision, version.revision);
+      for (const solution of version.solutions) scope.scopeKeys.add(solution.scopeKey);
+      scopesByExamSet.set(version.examSetId, scope);
+    }
+    const newerCopies = scopesByExamSet.size ? await webbPrisma.webbExamSolution.findMany({
+      where: {
+        OR: Array.from(scopesByExamSet, ([examSetId, { oldestRevision, scopeKeys }]) => ({
+          scopeKey: { in: [...scopeKeys] },
+          examVersion: { examSetId, revision: { gt: oldestRevision }, status: "PUBLISHED", publishedAt: { not: null } },
+        })),
+      },
+      select: {
+        scopeKey: true, partId: true, status: true, content: true, contentHash: true, manifestHash: true, updatedAt: true,
+        examVersion: { select: { examSetId: true, revision: true, status: true, manifestHash: true, publishedAt: true } },
+      },
+      orderBy: { examVersion: { revision: "desc" } },
+    }) : [];
+    const latestCopyByScope = new Map<string, (typeof newerCopies)[number]>();
+    for (const copy of newerCopies) {
+      const key = solutionDisplayScopeKey(copy.examVersion.examSetId, copy.scopeKey);
+      if (!latestCopyByScope.has(key)) latestCopyByScope.set(key, copy);
+    }
+
     const groups: { purchaseId: string; solutionsEligible: boolean; solutions: Awaited<ReturnType<typeof projectAvailableSolution>>[] }[] = [];
     const projectedById = new Map<string, ReturnType<typeof projectAvailableSolution>>();
     for (const purchaseId of purchaseIds) {
@@ -75,7 +104,8 @@ export async function GET(request: Request) {
       const solutions = await Promise.all(version.solutions
         .filter((solution) => canReadWebbSolution({ solution, version, purchase, studentId: identity.student.id }))
         .map((solution) => {
-          const projected = projectedById.get(solution.id) ?? projectAvailableSolution(solution);
+          const latest = latestCopyByScope.get(solutionDisplayScopeKey(version.examSetId, solution.scopeKey));
+          const projected = projectedById.get(solution.id) ?? projectAvailableSolution(solution, resolveNewerSolutionDisplayDetails(solution, version, latest));
           projectedById.set(solution.id, projected);
           return projected;
         }));

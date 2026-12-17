@@ -3440,7 +3440,8 @@
   padding: 14px 18px;
   background: #ffffff;
 }
-.wb-video-meta-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.wb-video-meta-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.wb-video-meta-desc { min-width: 0; }
 .wb-video-meta-desc h4 {
   margin: 0 0 3px;
   color: #1e293b;
@@ -3452,6 +3453,8 @@
   color: #64748b;
   font-size: 12.5px;
   line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 .wb-video-meta-tags {
   display: flex;
@@ -3472,26 +3475,69 @@
   white-space: nowrap;
 }
 .wb-video-tutor-card {
-  display: grid;
-  grid-template-columns: 52px minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  border-top: 1px solid #e8edf2;
-  padding-top: 13px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px 20px;
+  min-width: 0;
 }
-.wb-video-tutor-card > img { width: 52px; height: 52px; border-radius: 50%; object-fit: cover; }
-.wb-video-tutor-info h4 { margin: 0 0 3px; color: #1e293b; font-size: 13px; }
-.wb-video-tutor-info p { margin: 0; color: #475569; font-size: 11.5px; line-height: 1.4; }
-.wb-video-tutor-info small { display: block; margin-top: 3px; color: #64748b; font-size: 11px; line-height: 1.4; }
-.wb-video-tutor-social { display: grid; justify-items: end; gap: 5px; }
+.wb-video-meta-top + .wb-video-tutor-card {
+  border-top: 1px solid #e8edf2;
+  padding-top: 14px;
+}
+.wb-video-tutor-profile {
+  display: flex;
+  flex: 1 1 18rem;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+.wb-video-tutor-profile > img {
+  width: 52px;
+  height: 52px;
+  flex: none;
+  border-radius: 50%;
+  object-fit: cover;
+}
+.wb-video-tutor-info {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.wb-video-tutor-info h4 {
+  margin: 0;
+  color: #1e293b;
+  font-size: 15px;
+  font-weight: 700;
+}
+.wb-video-tutor-credential,
+.wb-video-tutor-bio {
+  margin: 0;
+  color: #475569;
+  font-size: 13px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+.wb-video-tutor-bio {
+  color: #334155;
+}
+.wb-video-tutor-social {
+  display: grid;
+  justify-items: start;
+  gap: 5px;
+  min-width: 0;
+}
+.wb-video-tutor-profile + .wb-video-tutor-social {
+  margin-inline-start: auto;
+  justify-items: end;
+}
 .wb-video-tutor-social > b { color: #475569; font-size: 11px; }
-.wb-video-tutor-social > div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; }
-.wb-video-tutor-social a,
-.wb-video-tutor-social .is-placeholder { display: inline-flex; width: 30px; height: 30px; align-items: center; justify-content: center; border: 1px solid #e2e8f0; border-radius: 50%; padding: 0; color: #334155; font-size: 10px; text-decoration: none; }
-.wb-video-tutor-social a:hover { border-color: #ffce00; background: #fff9dc; }
-.wb-video-tutor-social a svg,
-.wb-video-tutor-social .is-placeholder svg { width: 14px; height: 14px; }
-.wb-video-tutor-social .is-placeholder { border-style: dashed; color: #8a8f98; }
+.wb-video-tutor-social > div { display: flex; flex-wrap: wrap; gap: 5px; }
+.wb-video-tutor-social a { display: inline-flex; width: 34px; height: 34px; align-items: center; justify-content: center; border: 1px solid #e2e8f0; border-radius: 50%; color: #334155; text-decoration: none; }
+.wb-video-tutor-social a:is(:hover, :focus-visible) { border-color: #ffce00; background: #fff9dc; }
+.wb-video-tutor-social a svg { width: 15px; height: 15px; }
 .wb-video-modal-footer {
   display: flex;
   align-items: center;
@@ -3549,10 +3595,11 @@
     padding: 12px 14px;
   }
   .wb-video-meta-top { align-items: flex-start; flex-direction: column; gap: 8px; }
-  .wb-video-tutor-card { grid-template-columns: 42px minmax(0, 1fr); align-items: start; gap: 10px; }
-  .wb-video-tutor-card > img { width: 42px; height: 42px; }
-  .wb-video-tutor-social { grid-column: 1 / -1; justify-items: start; }
-  .wb-video-tutor-social > div { justify-content: flex-start; }
+  .wb-video-tutor-card { flex-direction: column; gap: 10px; }
+  .wb-video-tutor-profile { flex: auto; width: 100%; gap: 10px; }
+  .wb-video-tutor-profile > img { width: 42px; height: 42px; }
+  .wb-video-tutor-profile + .wb-video-tutor-social { margin-inline-start: 0; justify-items: start; }
+  .wb-video-tutor-social a { width: 40px; height: 40px; }
   .wb-video-modal-footer {
     flex-direction: column-reverse;
     padding: 14px 18px;

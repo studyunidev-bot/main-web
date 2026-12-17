@@ -1,5 +1,5 @@
 import WebBRegistrationFlow from "@/components/webb/WebBRegistrationFlow";
-export const metadata = { title: "สมัครสอบ · Study Unith" };
+export const metadata = { title: "สมัครสมาชิก" };
 export default async function WebBRegistrationPage({
   searchParams,
 }: {

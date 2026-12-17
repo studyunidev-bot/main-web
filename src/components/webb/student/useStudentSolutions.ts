@@ -1,7 +1,7 @@
 "use client";
 
 import { readSolutionDetails } from "./solution-video-utils";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getExamPlan } from "../exam-documents";
 import {
   isDemoSolutionPublished,
@@ -25,8 +25,6 @@ type StudentSolution = ManagedSolution & { purchaseId?: string; updatedAt?: stri
 type PublishedSolutionResponse = {
   id: unknown;
   content: unknown;
-  details?: Partial<ReturnType<typeof readSolutionDetails>>;
-  detailsUpdatedAt?: string;
   updatedAt?: string;
   releasedAt?: string;
   media?: { pdfUrl?: string | null; videoUrl?: string | null };
@@ -40,15 +38,14 @@ export function useStudentSolutions() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
+  const refreshLiveSolutions = useRef<(() => Promise<void>) | null>(null);
 
   useEffect(() => {
     if (isLiveWebbApi()) {
       let active = true;
-      let pending = false;
+      let pending: Promise<void> | null = null;
       const controller = new AbortController();
-      async function load(showLoading: boolean) {
-        if (pending) return;
-        pending = true;
+      async function readSolutions(showLoading: boolean) {
         try {
           if (showLoading) setLoading(true);
           setError("");
@@ -137,7 +134,7 @@ export function useStudentSolutions() {
               loadedManaged.push({
                 id: sol.id,
                 purchaseId: sp.id,
-                updatedAt: [sol.detailsUpdatedAt, sol.updatedAt, sol.releasedAt].find((value): value is string =>
+                updatedAt: [sol.updatedAt, sol.releasedAt].find((value): value is string =>
                   typeof value === "string" && Number.isFinite(Date.parse(value))),
                 productId,
                 product: sp.subjectTitle,
@@ -145,7 +142,7 @@ export function useStudentSolutions() {
                 version: versionLabel,
                 name: c.name,
                 questionNumber: typeof c.questionNumber === "number" ? c.questionNumber : undefined,
-                ...readSolutionDetails({ ...c, ...sol.details }),
+                ...readSolutionDetails(c),
                 kind: c.kind,
                 access: typeof c.access === "string" ? c.access : "",
                 active: true,
@@ -169,13 +166,16 @@ export function useStudentSolutions() {
             setError(cause instanceof Error ? cause.message : "ไม่สามารถโหลดสิทธิ์สอบหรือเฉลยจากระบบได้ กรุณาลองอีกครั้ง");
             setLoading(false);
           }
-        } finally {
-          pending = false;
         }
+      }
+      function load(showLoading: boolean) {
+        pending ??= readSolutions(showLoading).finally(() => { pending = null; });
+        return pending;
       }
       const refreshOnFocus = () => {
         if (document.visibilityState === "visible") void load(false);
       };
+      refreshLiveSolutions.current = () => load(false);
       void load(true);
       window.addEventListener("focus", refreshOnFocus);
       document.addEventListener("visibilitychange", refreshOnFocus);
@@ -183,6 +183,7 @@ export function useStudentSolutions() {
       return () => {
         active = false;
         controller.abort();
+        refreshLiveSolutions.current = null;
         window.removeEventListener("focus", refreshOnFocus);
         document.removeEventListener("visibilitychange", refreshOnFocus);
       };
@@ -240,5 +241,6 @@ export function useStudentSolutions() {
     loading,
     error,
     reload: () => setReloadKey((current) => current + 1),
+    refresh: () => refreshLiveSolutions.current?.(),
   };
 }

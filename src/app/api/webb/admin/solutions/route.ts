@@ -4,7 +4,7 @@ import { authorizeWebbAdmin } from "@/server/webb/permissions";
 import { webbPrisma } from "@/server/webb/prisma";
 import { hasWebbSameOrigin } from "@/server/webb/request-security";
 import { appendDraftContentAuthor } from "@/server/webb/draft-content-authorship";
-import { hashWebbSolutionContent, isValidWebbSolutionContent, isValidWebbSolutionVideoChoice } from "@/server/webb/solutions-contract";
+import { currentPublishedSolutionVersion, hashWebbSolutionContent, isValidWebbSolutionContent, isValidWebbSolutionVideoChoice } from "@/server/webb/solutions-contract";
 import { isStoredSolutionVideoAvailable, type SolutionVideoMimeType } from "@/server/webb/solution-video-storage";
 import { isValidSolutionPdfReference } from "@/server/webb/solution-artifact-storage";
 
@@ -25,15 +25,33 @@ function error(status: number, message: string) {
 export async function GET(request: Request) {
   const access = await authorizeWebbAdmin("catalog.read");
   if (!access.ok) return error(access.status, access.error);
-  const examVersionId = new URL(request.url).searchParams.get("examVersionId")?.trim();
-  if (!examVersionId || examVersionId.length > 128) return error(400, "Exam Version ID is required");
+  const query = new URL(request.url).searchParams;
+  const requestedVersion = query.get("examVersionId")?.trim();
+  const examSetId = query.get("examSetId")?.trim();
+  if ((!requestedVersion && !examSetId) || (requestedVersion && requestedVersion.length > 128) ||
+    (examSetId && examSetId.length > 128)) return error(400, "Exam Version or Exam Set ID is required");
   try {
+    let examVersionId = requestedVersion;
+    if (!examVersionId && examSetId) {
+      const published = await webbPrisma.webbExamVersion.findFirst({
+        ...currentPublishedSolutionVersion,
+        where: { ...currentPublishedSolutionVersion.where, examSetId },
+        select: { id: true },
+      });
+      const draft = published ? null : await webbPrisma.webbExamVersion.findFirst({
+        where: { examSetId, status: "DRAFT" },
+        orderBy: { revision: "desc" },
+        select: { id: true },
+      });
+      examVersionId = published?.id ?? draft?.id;
+    }
+    if (!examVersionId) return Response.json({ ok: true, examVersionId: null, data: [] }, { headers: { "Cache-Control": "private, no-store" } });
     const rows = await webbPrisma.webbExamSolution.findMany({
       where: { examVersionId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       select: { id: true, examVersionId: true, manifestHash: true, scopeKey: true, partId: true, content: true,
         contentHash: true, status: true, createdById: true, releasedById: true, releasedAt: true, retiredAt: true },
     });
-    return Response.json({ ok: true, data: rows }, { headers: { "Cache-Control": "private, no-store" } });
+    return Response.json({ ok: true, examVersionId, data: rows }, { headers: { "Cache-Control": "private, no-store" } });
   } catch {
     return error(503, "Unable to load WebB Solutions");
   }

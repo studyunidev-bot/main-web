@@ -90,3 +90,33 @@ test("a single-Part purchase cannot read another Part's solution or a whole-set 
   assert.equal(canReadWebbSolution({ ...input, solution: { ...solution, partId: null } }), false);
   assert.equal(canReadWebbSolution({ ...input, purchase: { ...purchase, requiredPartIds: [] }, solution: { ...solution, partId: "test" } }), true);
 });
+
+test("the current solution uses the submitted purchase's exam set and part scope", async () => {
+  const { canReadWebbSolution, hashWebbSolutionContent } = await import("../../src/server/webb/solutions-contract");
+  const publishedAt = new Date();
+  const version = { id: "old", examSetId: "set-a", status: "PUBLISHED", publishedAt, manifestHash: "old-hash", parts: [{ partId: "english" }] };
+  const sourceVersion = { ...version, id: "current", manifestHash: "current-hash", parts: [{ partId: "english" }, { partId: "later-part" }] };
+  const content = { kind: "Video", name: "Updated solution" };
+  const solution = {
+    id: "current-solution", status: "RELEASED", examVersionId: sourceVersion.id, manifestHash: sourceVersion.manifestHash,
+    content, contentHash: hashWebbSolutionContent(content), partId: "english",
+  };
+  const purchase = {
+    studentId: "student", examSetId: version.examSetId, examVersionId: version.id, manifestHash: version.manifestHash,
+    versionBindingStatus: "KNOWN", order: { status: "PAID" }, examStatus: "submitted", requiredPartIds: ["english"],
+    attempts: [{ status: "submitted", examVersionId: version.id, manifestHash: version.manifestHash, versionBindingStatus: "KNOWN" }],
+  };
+  const input = { studentId: "student", version, purchase, sourceVersion, solution };
+  assert.equal(canReadWebbSolution(input), true);
+  assert.equal(canReadWebbSolution({ ...input, sourceVersion: { ...sourceVersion, examSetId: "set-b" } }), false);
+  assert.equal(canReadWebbSolution({ ...input, solution: { ...solution, status: "DRAFT" } }), false);
+  assert.equal(canReadWebbSolution({ ...input, solution: { ...solution, partId: "later-part" } }), false);
+  assert.equal(canReadWebbSolution({ ...input, solution: { ...solution, partId: null } }), false);
+  assert.equal(canReadWebbSolution({ ...input, purchase: { ...purchase, revocation: { id: "revoked" } } }), false);
+  assert.equal(canReadWebbSolution({ ...input, purchase: { ...purchase, examStatus: "started" } }), false);
+  assert.equal(canReadWebbSolution({ ...input, studentId: "unrelated" }), false);
+
+  const legacy = { ...input, purchase: { ...purchase, requiredPartIds: [] } };
+  assert.equal(canReadWebbSolution(legacy), true);
+  assert.equal(canReadWebbSolution({ ...legacy, solution: { ...solution, partId: "later-part" } }), false);
+});

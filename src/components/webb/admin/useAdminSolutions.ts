@@ -10,6 +10,7 @@ import type { ExamPlan } from "../exam-documents";
 import { initialSolutions } from "./admin-domain-fixtures";
 import { useAdminMockData } from "./useAdminMockData";
 import {
+  fetchAdminExamSetSolutionsApi,
   fetchAdminSolutionsApi,
   saveAdminSolutionApi,
   updateAdminSolutionApi,
@@ -81,20 +82,17 @@ export function useAdminSolutions({
     let active = true;
     void (async () => {
       try {
-        const versions = examVersionId
-          ? null
-          : await refreshExamVersions(selectedExamSet.id, selectedExamProduct.id);
+        const setResponse = preferPublished && !examVersionId ? await fetchAdminExamSetSolutionsApi(selectedExamSet.id) : null;
+        const versions = examVersionId || setResponse ? [] : await refreshExamVersions(selectedExamSet.id, selectedExamProduct.id);
         if (!active) return;
-        const newestFirst = [...(versions || [])].sort((left, right) => right.revision - left.revision);
-        const targetVersionId = examVersionId || (preferPublished
-          ? newestFirst.find((version) => version.manifest.status === "published")?.manifest.examVersionId ||
-            newestFirst.find((version) => version.manifest.status === "draft")?.manifest.examVersionId
-          : newestFirst.find((version) => version.manifest.status === "draft")?.manifest.examVersionId ||
-            newestFirst.find((version) => version.manifest.status === "published")?.manifest.examVersionId) ||
+        const newestFirst = [...versions].sort((left, right) => right.revision - left.revision);
+        const targetVersionId = examVersionId || setResponse?.examVersionId ||
+          newestFirst.find((version) => version.manifest.status === "draft")?.manifest.examVersionId ||
+          newestFirst.find((version) => version.manifest.status === "published")?.manifest.examVersionId ||
           newestFirst[0]?.manifest.examVersionId;
         setResolvedVersionId(targetVersionId ?? "");
         if (!targetVersionId) return;
-        const records = await fetchAdminSolutionsApi(targetVersionId);
+        const records = setResponse?.data ?? await fetchAdminSolutionsApi(targetVersionId);
         if (!active) return;
         const mapped: DemoSolution[] = records.map((rec) => {
             const c = (rec.content || {}) as Record<string, unknown>;

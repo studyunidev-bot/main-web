@@ -942,6 +942,13 @@ export async function fetchAdminSolutionsApi(examVersionId: string) {
   return result.data;
 }
 
+export function fetchAdminExamSetSolutionsApi(examSetId: string) {
+  const query = new URLSearchParams({ examSetId });
+  return webbAdminRequest<{ ok: true; examVersionId: string | null; data: AdminSolutionRecord[] }>(
+    `/api/webb/admin/solutions?${query}`,
+  );
+}
+
 export async function saveAdminSolutionApi(input: {
   examVersionId: string;
   partId?: string | null;

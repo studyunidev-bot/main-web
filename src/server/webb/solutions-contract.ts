@@ -15,6 +15,21 @@ export const currentSolutionAttemptQuery = {
   select: { status: true, examVersionId: true, manifestHash: true, versionBindingStatus: true },
 } satisfies Prisma.WebbPurchase$attemptsArgs;
 
+export const currentPublishedSolutionVersion = {
+  where: { status: "PUBLISHED", publishedAt: { not: null } },
+  orderBy: { revision: "desc" },
+} satisfies Prisma.WebbExamVersionFindFirstArgs;
+
+export const solutionVersionParts = { select: { partId: true } } satisfies Prisma.WebbExamVersion$partsArgs;
+
+function versionPartIds(version: Row) {
+  const savedParts = Array.isArray(version.parts) ? version.parts.flatMap((entry) => {
+    const partId = row(entry)?.partId;
+    return typeof partId === "string" && partId ? [partId] : [];
+  }) : [];
+  return savedParts.length ? savedParts : parseExamVersionManifest(version.manifest)?.parts?.map((part) => part.partId) ?? [];
+}
+
 export function canReadWebbPurchaseSolutions(purchaseValue: unknown, versionValue: unknown): boolean {
   const purchase = row(purchaseValue);
   const version = row(versionValue);
@@ -34,18 +49,31 @@ export function canReadWebbSolution(input: unknown): boolean {
   const value = row(input);
   const solution = row(value?.solution);
   const version = row(value?.version);
+  const source = row(value?.sourceVersion ?? value?.version);
   const purchase = row(value?.purchase);
   const studentId = value?.studentId;
-  const partIds = Array.isArray(purchase?.requiredPartIds) ? purchase.requiredPartIds : [];
-  const solutionInScope = !partIds.length || (typeof solution?.partId === "string"
-    ? partIds.includes(solution.partId)
-    : Boolean(parseExamVersionManifest(version?.manifest)?.parts?.every((part) => partIds.includes(part.partId))));
-  return Boolean(solutionInScope && solution && version && purchase && typeof studentId === "string" && studentId.length > 0 &&
-    purchase.studentId === studentId && canReadWebbPurchaseSolutions(purchase, version) && solution.status === "RELEASED" &&
-    typeof solution.id === "string" && solution.examVersionId === version.id &&
-    typeof solution.contentHash === "string" && isValidWebbSolutionContent(solution.content) &&
-    solution.contentHash === hashWebbSolutionContent(solution.content) &&
-    solution.manifestHash === version.manifestHash);
+  if (!solution || !version || !source || !purchase || typeof studentId !== "string" || !studentId ||
+    purchase.studentId !== studentId || !canReadWebbPurchaseSolutions(purchase, version) ||
+    source.status !== "PUBLISHED" || !(source.publishedAt instanceof Date) ||
+    typeof source.id !== "string" || typeof source.manifestHash !== "string" || !source.manifestHash ||
+    solution.status !== "RELEASED" || typeof solution.id !== "string" ||
+    solution.examVersionId !== source.id || solution.manifestHash !== source.manifestHash ||
+    typeof solution.contentHash !== "string" || !isValidWebbSolutionContent(solution.content) ||
+    solution.contentHash !== hashWebbSolutionContent(solution.content)) return false;
+
+  const sameVersion = version.id === source.id;
+  if (!sameVersion && (typeof version.examSetId !== "string" || !version.examSetId ||
+    version.examSetId !== source.examSetId || (purchase.examSetId != null && purchase.examSetId !== version.examSetId))) return false;
+
+  const purchasedParts = Array.isArray(purchase.requiredPartIds) ? purchase.requiredPartIds : [];
+  if (sameVersion && !purchasedParts.length) return true;
+  const originalParts = purchasedParts.length ? purchasedParts : versionPartIds(version);
+  if (!originalParts.length) return false;
+  const sourceParts = versionPartIds(source);
+  if (typeof solution.partId === "string") {
+    return originalParts.includes(solution.partId) && (sameVersion || sourceParts.includes(solution.partId));
+  }
+  return sourceParts.length > 0 && sourceParts.every((partId) => originalParts.includes(partId));
 }
 
 export function projectWebbSolutionForStudent(value: unknown) {

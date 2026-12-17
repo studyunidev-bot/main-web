@@ -1,9 +1,8 @@
 import { getWebbStudentIdentity } from "@/server/webb/student-auth";
 import { webbPrisma } from "@/server/webb/prisma";
-import { canReadWebbPurchaseSolutions, canReadWebbSolution, currentSolutionAttemptQuery, projectWebbSolutionForStudent, resolveWebbSolutionVideo } from "@/server/webb/solutions-contract";
+import { canReadWebbPurchaseSolutions, canReadWebbSolution, currentPublishedSolutionVersion, currentSolutionAttemptQuery, projectWebbSolutionForStudent, resolveWebbSolutionVideo, solutionVersionParts } from "@/server/webb/solutions-contract";
 import { hasStoredSolutionPdf } from "@/server/webb/solution-artifact-storage";
 import { hasStoredSolutionVideo } from "@/server/webb/solution-video-storage";
-import { resolveNewerSolutionDisplayDetails, solutionDisplayScopeKey } from "@/server/webb/solution-display-details";
 
 export const runtime = "nodejs";
 
@@ -26,9 +25,9 @@ async function resolveSolutionMedia(solution: ReturnType<typeof projectWebbSolut
   };
 }
 
-async function projectAvailableSolution(value: unknown, display?: ReturnType<typeof resolveNewerSolutionDisplayDetails>) {
+async function projectAvailableSolution(value: unknown) {
   const solution = projectWebbSolutionForStudent(value);
-  return { ...solution, ...display, media: await resolveSolutionMedia(solution) };
+  return { ...solution, media: await resolveSolutionMedia(solution) };
 }
 
 export async function GET(request: Request) {
@@ -51,44 +50,32 @@ export async function GET(request: Request) {
         order: { select: { status: true } },
         revocation: { select: { id: true } },
         attempts: currentSolutionAttemptQuery,
-        examVersion: {
-          include: { solutions: { where: { status: "RELEASED" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] } },
-        },
+        examVersion: { include: { parts: solutionVersionParts } },
       },
     });
     const byId = new Map(purchases.map((purchase) => [purchase.id, purchase]));
-    // Load display edits in one query for the versions this student can read.
-    const eligibleVersions = new Map(purchases.flatMap((purchase) =>
-      purchase.examVersion && canReadWebbPurchaseSolutions(purchase, purchase.examVersion)
-        ? [[purchase.examVersion.id, purchase.examVersion] as const]
-        : [],
-    ));
-    const scopesByExamSet = new Map<string, { oldestRevision: number; scopeKeys: Set<string> }>();
-    for (const version of eligibleVersions.values()) {
-      if (!version.solutions.length) continue;
-      const scope = scopesByExamSet.get(version.examSetId) ?? { oldestRevision: version.revision, scopeKeys: new Set<string>() };
-      scope.oldestRevision = Math.min(scope.oldestRevision, version.revision);
-      for (const solution of version.solutions) scope.scopeKeys.add(solution.scopeKey);
-      scopesByExamSet.set(version.examSetId, scope);
-    }
-    const newerCopies = scopesByExamSet.size ? await webbPrisma.webbExamSolution.findMany({
-      where: {
-        OR: Array.from(scopesByExamSet, ([examSetId, { oldestRevision, scopeKeys }]) => ({
-          scopeKey: { in: [...scopeKeys] },
-          examVersion: { examSetId, revision: { gt: oldestRevision }, status: "PUBLISHED", publishedAt: { not: null } },
-        })),
-      },
+    if (byId.size !== purchaseIds.length) return error(404, "Solution is unavailable");
+    const eligible = new Set(purchases.filter((purchase) =>
+      canReadWebbPurchaseSolutions(purchase, purchase.examVersion),
+    ).map((purchase) => purchase.id));
+    const examSetIds = [...new Set(purchases.flatMap((purchase) =>
+      eligible.has(purchase.id) && purchase.examVersion ? [purchase.examVersion.examSetId] : [],
+    ))];
+    const displaySets = examSetIds.length ? await webbPrisma.webbExamSet.findMany({
+      where: { id: { in: examSetIds } },
       select: {
-        scopeKey: true, partId: true, status: true, content: true, contentHash: true, manifestHash: true, updatedAt: true,
-        examVersion: { select: { examSetId: true, revision: true, status: true, manifestHash: true, publishedAt: true } },
+        id: true,
+        versions: {
+          ...currentPublishedSolutionVersion,
+          take: 1,
+          include: {
+            parts: solutionVersionParts,
+            solutions: { where: { status: "RELEASED" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
+          },
+        },
       },
-      orderBy: { examVersion: { revision: "desc" } },
     }) : [];
-    const latestCopyByScope = new Map<string, (typeof newerCopies)[number]>();
-    for (const copy of newerCopies) {
-      const key = solutionDisplayScopeKey(copy.examVersion.examSetId, copy.scopeKey);
-      if (!latestCopyByScope.has(key)) latestCopyByScope.set(key, copy);
-    }
+    const latestVersionBySet = new Map(displaySets.map((set) => [set.id, set.versions[0]]));
 
     const groups: { purchaseId: string; solutionsEligible: boolean; solutions: Awaited<ReturnType<typeof projectAvailableSolution>>[] }[] = [];
     const projectedById = new Map<string, ReturnType<typeof projectAvailableSolution>>();
@@ -96,16 +83,16 @@ export async function GET(request: Request) {
       const purchase = byId.get(purchaseId);
       if (!purchase) return error(404, "Solution is unavailable");
       const version = purchase.examVersion;
-      if (!version || !canReadWebbPurchaseSolutions(purchase, version)) {
+      if (!version || !eligible.has(purchase.id)) {
         if (!batch) return error(404, "Solution is unavailable");
         groups.push({ purchaseId, solutionsEligible: false, solutions: [] });
         continue;
       }
-      const solutions = await Promise.all(version.solutions
-        .filter((solution) => canReadWebbSolution({ solution, version, purchase, studentId: identity.student.id }))
+      const sourceVersion = latestVersionBySet.get(version.examSetId);
+      const solutions = await Promise.all((sourceVersion?.solutions ?? [])
+        .filter((solution) => canReadWebbSolution({ solution, version, sourceVersion, purchase, studentId: identity.student.id }))
         .map((solution) => {
-          const latest = latestCopyByScope.get(solutionDisplayScopeKey(version.examSetId, solution.scopeKey));
-          const projected = projectedById.get(solution.id) ?? projectAvailableSolution(solution, resolveNewerSolutionDisplayDetails(solution, version, latest));
+          const projected = projectedById.get(solution.id) ?? projectAvailableSolution(solution);
           projectedById.set(solution.id, projected);
           return projected;
         }));

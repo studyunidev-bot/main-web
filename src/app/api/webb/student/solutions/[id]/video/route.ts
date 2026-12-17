@@ -1,6 +1,5 @@
 import { getWebbStudentIdentity } from "@/server/webb/student-auth";
-import { webbPrisma } from "@/server/webb/prisma";
-import { canReadWebbSolution, currentSolutionAttemptQuery, hashWebbSolutionContent } from "@/server/webb/solutions-contract";
+import { readStudentSolutionForMedia } from "@/server/webb/student-solution-access";
 import { openSolutionVideo } from "@/server/webb/solution-video-storage";
 import { parseSolutionVideoRange } from "@/server/webb/solution-video-range";
 
@@ -16,18 +15,8 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
   const { id } = await context.params;
   if (!id || id.trim() !== id || id.length > 128) return error(400, "Solution ID is invalid");
   try {
-    const solution = await webbPrisma.webbExamSolution.findUnique({
-      where: { id },
-      include: { examVersion: { include: { purchases: {
-        where: { studentId: identity.student.id, examStatus: "submitted", versionBindingStatus: "KNOWN", order: { status: "PAID" }, revocation: { is: null } },
-        include: { order: { select: { status: true } }, attempts: currentSolutionAttemptQuery },
-      } } } },
-    });
+    const solution = await readStudentSolutionForMedia(id, identity.student.id);
     if (!solution) return error(404, "Solution is unavailable");
-    const version = solution.examVersion;
-    if (!version.purchases.some((purchase) => canReadWebbSolution({ solution, version, purchase, studentId: identity.student.id }))) {
-      return error(404, "Solution is unavailable");
-    }
     const content = solution.content && typeof solution.content === "object" && !Array.isArray(solution.content)
       ? solution.content as Record<string, unknown> : null;
     const sha256 = content?.videoSha256;
@@ -36,7 +25,6 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
       (mimeType !== "video/mp4" && mimeType !== "video/webm") || content.videoUrl) {
       return error(404, "Solution video is unavailable");
     }
-    if (solution.contentHash !== hashWebbSolutionContent(solution.content)) return error(422, "Solution integrity verification failed");
     const file = await openSolutionVideo(sha256, mimeType);
     if (!file) return error(404, "Solution video is unavailable");
     const range = parseSolutionVideoRange(request.headers.get("range"), file.size);

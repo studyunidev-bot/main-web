@@ -20,6 +20,7 @@ export default function StudentSolutions({
     loading,
     error,
     reload,
+    refresh,
   } = useStudentSolutions();
 
   const eligiblePurchases = enrollmentGroup
@@ -97,8 +98,10 @@ export default function StudentSolutions({
                                 disabled={videoUnavailable}
                                 title={videoUnavailable ? "ยังไม่ได้เผยแพร่วิดีโอเฉลย" : undefined}
                                 aria-label={videoUnavailable ? `${videoLabel} (ยังไม่ได้เผยแพร่)` : videoLabel}
-                                onClick={() => {
-                                  if (solution && purchaseId) setSelection({ id: solution.id, purchaseId });
+                                onClick={async () => {
+                                  if (!solution || !purchaseId) return;
+                                  await refresh();
+                                  setSelection({ id: solution.id, purchaseId });
                                 }}
                               >
                                 <span className="wb-solutions-btn-desktop">

@@ -9,7 +9,7 @@ import { buildAdminResultsUrl, mapAdminResultsResponse, type AdminResultsQuery }
 import type { AdminExamPartSettings } from "./admin-exam-part-settings-contract.ts";
 import type { WebBHomeSettings } from "../webb-home-settings-contract";
 import type { WebBBrandingSettings, WebBSocialSettings } from "../webb-social-settings-contract";
-import { EXAM_PDF_CHUNK_BYTES } from "./exam-pdf-upload";
+import { ADMIN_UPLOAD_CHUNK_BYTES } from "./admin-upload-size";
 import { MAX_EXAM_ARTIFACT_BYTES } from "../exam-artifact-core.mjs";
 import { safeRandomUUID } from "@/lib/safe-uuid";
 import { SOLUTION_VIDEO_PART_BYTES, SOLUTION_VIDEO_UPLOAD_TTL_MS } from "../solution-video-upload-contract";
@@ -31,6 +31,27 @@ export async function webbAdminRequest<T = unknown>(url: string, init: RequestIn
   const result = await response.json().catch(() => null);
   if (!response.ok || !result?.ok) throw new WebbAdminRequestError(result?.error || "WebB Admin request failed", response.status);
   return result as T;
+}
+
+async function sendUploadChunks(path: string, params: URLSearchParams, blob: Blob) {
+  for (let offset = 0; offset < blob.size; offset += ADMIN_UPLOAD_CHUNK_BYTES) {
+    params.set("index", String(offset / ADMIN_UPLOAD_CHUNK_BYTES));
+    await webbAdminRequest(`${path}?${params}`, {
+      method: "PUT", body: blob.slice(offset, offset + ADMIN_UPLOAD_CHUNK_BYTES),
+    });
+  }
+}
+
+async function patchCatalogImage<T>(path: string, payload: unknown) {
+  const body = JSON.stringify(payload);
+  const blob = new Blob([body]);
+  const headers = { "Content-Type": "application/json" };
+  if (blob.size <= ADMIN_UPLOAD_CHUNK_BYTES) return webbAdminRequest<T>(path, { method: "PATCH", headers, body });
+  const uploadId = safeRandomUUID();
+  await sendUploadChunks(path, new URLSearchParams({ uploadId, byteLength: String(blob.size) }), blob);
+  return webbAdminRequest<T>(path, {
+    method: "PATCH", headers, body: JSON.stringify({ uploadId, byteLength: blob.size }),
+  });
 }
 
 export async function reviewAdminExamVersionApi(
@@ -96,11 +117,7 @@ export async function fetchAdminExamPartTutorApi(examSetId: string, partId: stri
 }
 
 export async function saveAdminExamPartTutorApi(examSetId: string, partId: string, profile: AdminExamPartTutor) {
-  return webbAdminRequest<{ ok: true; data: AdminExamPartTutor }>("/api/webb/admin/exam-part-tutors", {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ examSetId, partId, profile }),
-  });
+  return patchCatalogImage<{ ok: true; data: AdminExamPartTutor }>("/api/webb/admin/exam-part-tutors", { examSetId, partId, profile });
 }
 
 export type AdminStudentsQuery = {
@@ -217,15 +234,14 @@ export async function saveAdminFamilyContentApi(input: {
   purchaseDisplay?: { durationMinutes?: number; questionCount: number };
   alevelDurationMinutes?: number;
 }) {
-  return webbAdminRequest<{ ok: true; data: AdminTaxonomyNode }>("/api/webb/admin/taxonomy", {
-    method: "PATCH", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ entity: "family", id: input.id, data: {
+  return patchCatalogImage<{ ok: true; data: AdminTaxonomyNode }>("/api/webb/admin/taxonomy", {
+    entity: "family", id: input.id, data: {
       code: input.code, name: input.name, description: input.description,
       position: input.position, visibility: input.visibility,
       homeSubtitle: input.homeSubtitle, homeCoverImage: input.homeCoverImage,
       ...(input.purchaseDisplay ? { purchaseDisplay: input.purchaseDisplay } : {}),
       ...(input.alevelDurationMinutes !== undefined ? { alevelDurationMinutes: input.alevelDurationMinutes } : {}),
-    } }),
+    },
   });
 }
 
@@ -485,17 +501,12 @@ export async function saveAndActivateAdminExamContentApi(
   if (data?.draftOnly === true) form.set("draftOnly", "1");
   else if (typeof data?.activeVersionId === "string") form.set("expectedActiveVersionId", data.activeVersionId);
   else throw new Error("ไม่พบ Version ที่ผูกกับชุดสอบครบทุกพาร์ท");
-  if (pdf && pdf.size + new Blob([serializedSettings]).size > EXAM_PDF_CHUNK_BYTES) {
+  if (pdf && pdf.size + new Blob([serializedSettings]).size > ADMIN_UPLOAD_CHUNK_BYTES) {
     if (pdf.type !== "application/pdf") throw new Error("ต้องเลือกไฟล์ PDF");
     if (pdf.size > MAX_EXAM_ARTIFACT_BYTES) throw new Error("PDF ต้องมีขนาดไม่เกิน 50 MiB");
     const uploadId = safeRandomUUID();
     const params = new URLSearchParams({ partId, uploadId, byteLength: String(pdf.size) });
-    for (let offset = 0; offset < pdf.size; offset += EXAM_PDF_CHUNK_BYTES) {
-      params.set("index", String(offset / EXAM_PDF_CHUNK_BYTES));
-      await webbAdminRequest(`${path}?${params}`, {
-        method: "PUT", body: pdf.slice(offset, offset + EXAM_PDF_CHUNK_BYTES),
-      });
-    }
+    await sendUploadChunks(path, params, pdf);
     form.set("uploadId", uploadId);
     form.set("pdfName", pdf.name);
     form.set("byteLength", String(pdf.size));

@@ -1,3 +1,5 @@
+import { familyImageBody, readCatalogImagePatch, receiveCatalogImageChunk } from "@/server/webb/catalog-image-upload";
+import { UploadChunkError } from "@/server/webb/staged-admin-upload";
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -305,8 +307,8 @@ async function mutate(request: Request, update: boolean) {
   if (!hasWebbSameOrigin(request)) return Response.json({ ok: false, error: "Invalid request origin" }, { status: 403 });
   const access = await authorizeWebbAdmin(update ? "catalog.update" : "catalog.create");
   if (!access.ok) return Response.json({ ok: false, error: access.error }, { status: access.status });
-  const body = await request.json().catch(() => null);
   try {
+    const body = update ? await readCatalogImagePatch(request, access.userId, familyImageBody) : await request.json().catch(() => null);
     const requiresPublishCheck = body?.entity === "family" || body?.entity === "familyPublication" || (body?.entity === "subjectName" &&
       (body.data?.durationMinutes !== undefined || body.data?.questionCount !== undefined));
     const canPublish = requiresPublishCheck && (await authorizeWebbAdmin("exam.publish")).ok;
@@ -316,6 +318,7 @@ async function mutate(request: Request, update: boolean) {
     const data = await writeTaxonomy(body, update, access.userId, canPublish);
     return Response.json({ ok: true, data }, { status: update ? 200 : 201 });
   } catch (error) {
+    if (error instanceof UploadChunkError) return Response.json({ ok: false, error: error.message }, { status: error.status });
     if (error instanceof ExamDurationSettingsError) return Response.json({ ok: false, error: error.message }, { status: error.status });
     if (error instanceof TypeError) return Response.json({ ok: false, error: error.message }, { status: 400 });
     if (error instanceof Error && error.message === "WEBB_TGAT_FAMILY_NOT_FOUND") return Response.json({ ok: false, error: "ไม่พบหมวด TGAT" }, { status: 404 });
@@ -377,4 +380,8 @@ export async function DELETE(request: Request) {
     }
     return Response.json({ ok: false, error: "ลบวิชาย่อยไม่สำเร็จ กรุณาลองใหม่" }, { status: 503 });
   }
+}
+
+export async function PUT(request: Request) {
+  return receiveCatalogImageChunk(request, familyImageBody);
 }

@@ -1,3 +1,5 @@
+import { tutorImageBody, readCatalogImagePatch, receiveCatalogImageChunk } from "@/server/webb/catalog-image-upload";
+import { UploadChunkError } from "@/server/webb/staged-admin-upload";
 import { z } from "zod";
 import { authorizeWebbAdmin } from "@/server/webb/permissions";
 import { webbPrisma } from "@/server/webb/prisma";
@@ -41,10 +43,10 @@ export async function PATCH(request: Request) {
   if (!hasWebbSameOrigin(request)) return Response.json({ ok: false, error: "Invalid request origin" }, { status: 403 });
   const access = await authorizeWebbAdmin("catalog.update");
   if (!access.ok) return Response.json({ ok: false, error: access.error }, { status: access.status });
-  const parsed = writeBody.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) return Response.json({ ok: false, error: "Invalid tutor profile", details: parsed.error.flatten() }, { status: 400 });
-  const { examSetId, partId, profile } = parsed.data;
   try {
+    const parsed = writeBody.safeParse(await readCatalogImagePatch(request, access.userId, tutorImageBody));
+    if (!parsed.success) return Response.json({ ok: false, error: "Invalid tutor profile", details: parsed.error.flatten() }, { status: 400 });
+    const { examSetId, partId, profile } = parsed.data;
     const saved = await webbPrisma.$transaction(async (tx) => {
       const part = await tx.webbExamPart.findFirst({ where: { id: partId, examSetId }, select: { id: true, title: true } });
       if (!part) throw new Error("WEBB_PART_NOT_FOUND");
@@ -66,7 +68,12 @@ export async function PATCH(request: Request) {
     if (!result.success) return Response.json({ ok: false, error: "Saved tutor profile failed validation" }, { status: 500 });
     return Response.json({ ok: true, data: result.data });
   } catch (error) {
+    if (error instanceof UploadChunkError) return Response.json({ ok: false, error: error.message }, { status: error.status });
     if (error instanceof Error && error.message === "WEBB_PART_NOT_FOUND") return Response.json({ ok: false, error: "Part is not part of the selected Exam Set" }, { status: 404 });
     return Response.json({ ok: false, error: "Unable to save tutor profile to WebB database" }, { status: 503 });
   }
+}
+
+export async function PUT(request: Request) {
+  return receiveCatalogImageChunk(request, tutorImageBody);
 }

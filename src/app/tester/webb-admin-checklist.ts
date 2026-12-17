@@ -10,8 +10,9 @@ export const webbAdminSections: readonly TesterSection[] = [
         title: "จัดประเภทสอบ กลุ่มวิชาและวิชา",
         role: "Admin ที่มีสิทธิ์ Catalog",
         pages: ["/webb/admin/exam-catalog", "/webb/admin/real-exams", "/webb/admin/exam-catalog-demo"],
-        api: ["GET /api/webb/admin/taxonomy", "POST /api/webb/admin/taxonomy", "PATCH /api/webb/admin/taxonomy", "DELETE /api/webb/admin/taxonomy"],
+        api: ["GET /api/webb/admin/taxonomy", "POST /api/webb/admin/taxonomy", "PATCH /api/webb/admin/taxonomy", "PUT /api/webb/admin/taxonomy", "DELETE /api/webb/admin/taxonomy"],
         steps: [
+          "บันทึกรูปปกหมวดวิชา แล้วโหลดหน้าใหม่และตรวจรูปที่แสดง",
           "เปิดรายการทั้งสี่ประเภทและเส้นทางเดิม เลือกเพิ่มโครงสร้างทางการซ้ำ เพิ่มและแก้ family, กลุ่ม, วิชาและวิชาย่อย ทวนชื่อ รหัส ลำดับ รายละเอียด และ visibility",
           "ทดสอบรหัสซ้ำต่างตัวพิมพ์ ซ่อน/คืนสถานะ เปลี่ยนชื่อคง ID เดิม ลบวิชาว่างเทียบวิชามีชุดผูก ตรวจความสัมพันธ์กลุ่มและวิชาหลักของ TPAT",
           "ตรวจหลัง reload ที่หน้าจัดการ ตัวเลือกชุดและ Trial, Home, Catalog และ Checkout ที่อ่านข้อมูลเดียวกัน",
@@ -43,9 +44,10 @@ export const webbAdminSections: readonly TesterSection[] = [
         api: [
           "PATCH /api/webb/catalog/family-display/[id]", "PATCH /api/webb/catalog/tgat-display",
           "GET /api/webb/admin/exam-duration", "PATCH /api/webb/admin/exam-duration",
-          "GET /api/webb/admin/exam-part-tutors", "PATCH /api/webb/admin/exam-part-tutors",
+          "GET /api/webb/admin/exam-part-tutors", "PATCH /api/webb/admin/exam-part-tutors", "PUT /api/webb/admin/exam-part-tutors",
         ],
         steps: [
+          "เปลี่ยนชื่อติวเตอร์พร้อมรูปขนาด 1–2 MiB แล้วเปิดฟอร์มอีกครั้ง ตรวจชื่อและรูปที่บันทึก",
           "แก้ชื่อ คำอธิบาย เงื่อนไข รูป family และข้อมูล/รูปติวเตอร์รายพาร์ท เปิด Home, modal, Checkout และรายการซื้อหลัง reload",
           "ตั้งเวลา/เวลาเตือนตามหน้าที่รองรับ ตรวจ TGAT และ A-Level ระดับประเภท TPAT/NETSAT ระดับวิชา และ fallback จากค่าระดับกลุ่มเดิม ลองเวลา 0, 1, 1440 และ 1441 นาที",
           "แก้จำนวนข้อที่แสดงในวิชาที่รองรับ ตรวจช่วง 1–10,000 เทียบกับจำนวนข้อจริงของ Version และเทียบเวลา/จำนวนข้อระหว่าง Preview, paid Attempt ใหม่ และรอบที่เริ่มไปแล้ว",

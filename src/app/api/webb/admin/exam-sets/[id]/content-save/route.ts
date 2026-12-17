@@ -1,3 +1,5 @@
+import { z } from "zod";
+import { discardExamPdfUpload, ExamPdfChunkError, examPdfUpload, readStagedExamPdf, stageExamPdfChunk } from "@/server/webb/exam-pdf-upload";
 import { createDevelopmentExamArtifactStorage } from "@/server/webb/artifact-storage";
 import { draftExamPdfKey, parseDraftExamPdf } from "@/server/webb/exam-draft-pdf";
 import type { Prisma } from "@prisma/client";
@@ -136,6 +138,30 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     { headers: { "Cache-Control": "private, no-store" } });
 }
 
+const chunkQuery = examPdfUpload.extend({
+  partId: z.string().min(1).max(256),
+  index: z.string().regex(/^\d+$/).transform(Number),
+});
+
+export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
+  if (!hasWebbSameOrigin(request)) return Response.json({ ok: false, error: "Invalid request origin" }, { status: 403 });
+  const access = await authorizeWebbAdmin("exam.publish");
+  if (!access.ok) return Response.json({ ok: false, error: access.error }, { status: access.status });
+  const { id } = await context.params;
+  const query = chunkQuery.safeParse(Object.fromEntries(new URL(request.url).searchParams));
+  if (!query.success || !request.body) return Response.json({ ok: false, error: "ข้อมูลอัปโหลด PDF ไม่ถูกต้อง" }, { status: 400 });
+  const { index, ...upload } = query.data;
+  const part = await webbPrisma.webbExamPart.findFirst({ where: { id: upload.partId, examSetId: id }, select: { id: true } });
+  if (!part) return Response.json({ ok: false, error: "ไม่พบพาร์ทในชุดสอบนี้" }, { status: 404 });
+  try {
+    await stageExamPdfChunk({ ...upload, examSetId: id, userId: access.userId }, index, request.body);
+    return Response.json({ ok: true });
+  } catch (error) {
+    if (error instanceof ExamPdfChunkError) return Response.json({ ok: false, error: error.message }, { status: error.status });
+    throw error;
+  }
+}
+
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   if (!hasWebbSameOrigin(request)) return Response.json({ ok: false, error: "Invalid request origin" }, { status: 403 });
   const access = await authorizeWebbAdmin("exam.publish");
@@ -149,14 +175,22 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const partId = String(form?.get("partId") || "");
   const expected = form?.get("expectedActiveVersionId");
   const draftOnly = form?.get("draftOnly") === "1";
-  const file = form?.get("pdf");
-  if (!settings || !partId || (draftOnly ? expected !== null : typeof expected !== "string") || (file !== null && !(file instanceof File))) {
+  const inlinePdf = form?.get("pdf");
+  const staged = form?.has("uploadId") || form?.has("byteLength")
+    ? examPdfUpload.safeParse({ uploadId: form.get("uploadId"), byteLength: form.get("byteLength") })
+    : null;
+  if (staged && (!staged.success || inlinePdf !== null)) {
+    return Response.json({ ok: false, error: "ข้อมูลอัปโหลด PDF ไม่ถูกต้อง" }, { status: 400 });
+  }
+  const upload = staged?.success ? { ...staged.data, partId, examSetId: id, userId: access.userId } : null;
+  if (!settings || !partId || (draftOnly ? expected !== null : typeof expected !== "string") || (inlinePdf !== null && !(inlinePdf instanceof File))) {
     return Response.json({ ok: false, error: "ข้อมูลการบันทึกข้อสอบไม่ครบ" }, { status: 400 });
   }
   if ((settings.answers?.length ?? 0) > settings.questionCount) {
     return Response.json({ ok: false, error: "จำนวนเฉลยมากกว่าจำนวนข้อที่ตั้งไว้" }, { status: 400 });
   }
   try {
+    const file = upload ? await readStagedExamPdf(upload, String(form?.get("pdfName") || "exam.pdf").slice(0, 255)) : inlinePdf;
     const { isTrialSet, draftReason, partReason, draftPdfId } = await webbPrisma.$transaction(async (tx) => {
       const bindings = await classifyExamSetBindings(id, tx);
       const selectedPart = bindings.parts.find((part) => part.id === partId);
@@ -192,6 +226,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       }
       return { isTrialSet: bindings.isTrialSet, draftReason, partReason, draftPdfId: savedPdf?.ref.id ?? "" };
     }, { isolationLevel: "Serializable", timeout: 20_000 });
+    if (upload) await discardExamPdfUpload(upload).catch(() => { /* Abandoned uploads expire automatically. */ });
     if (draftReason) return Response.json({ ok: true, data: { state: "draft", reason: draftReason, partReason, pdfDiscarded: false } });
     try {
       const data = await saveAndActivateExamSet({ examSetId: id, partId, settings,
@@ -211,6 +246,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       return Response.json({ ok: true, data: { state: "draft", reason: message, partReason: "", pdfDiscarded: false } });
     }
   } catch (error) {
+    if (error instanceof ExamPdfChunkError) return Response.json({ ok: false, error: error.message }, { status: error.status });
     const message = error instanceof Error ? error.message : "บันทึกข้อสอบไม่สำเร็จ";
     const conflict = /เปลี่ยนไประหว่างบันทึก|Version ที่ใช้งานเปลี่ยน|P2034/.test(message) ||
       typeof error === "object" && error !== null && "code" in error && error.code === "P2034";

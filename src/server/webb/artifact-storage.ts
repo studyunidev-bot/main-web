@@ -65,12 +65,15 @@ export class FileSystemExamArtifactStorage implements ExamArtifactStorage {
   }
 }
 
-export function createDevelopmentExamArtifactStorage(): FileSystemExamArtifactStorage {
+export function examArtifactDirectory() {
   if (process.env.NODE_ENV === "production") {
     const uatDirectory = process.env.WEBB_UAT_ARTIFACTS_DIR;
     if (!uatDirectory) throw new Error("WebB UAT Artifact Storage is not configured");
-    return new FileSystemExamArtifactStorage(uatDirectory);
+    return uatDirectory;
   }
-  const rootDirectory = process.env.WEBB_DEVELOPMENT_ARTIFACTS_DIR || join(process.cwd(), ".local", "webb-artifacts");
-  return new FileSystemExamArtifactStorage(rootDirectory);
+  return process.env.WEBB_DEVELOPMENT_ARTIFACTS_DIR || join(process.cwd(), ".local", "webb-artifacts");
+}
+
+export function createDevelopmentExamArtifactStorage(): FileSystemExamArtifactStorage {
+  return new FileSystemExamArtifactStorage(examArtifactDirectory());
 }

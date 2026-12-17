@@ -1,7 +1,7 @@
 import { TGAT1_SPEAKING_QUESTIONS, TGAT1_READING_QUESTIONS, TGAT3_SKILL1_QUESTIONS, TGAT3_SKILL2_QUESTIONS, TGAT3_SKILL3_QUESTIONS, TGAT3_SKILL4_QUESTIONS, type ExamSkill, type QuestionResult } from "./student-fixtures";
 
 export function maskCitizenId(id?: string): string {
-  if (!id) return "1-67**-*****-34-1";
+  if (!id) return "—";
   const raw = id.trim();
   const withAsterisks = raw.replace(/[xX]/g, "*");
   const digits = raw.replace(/\D/g, "");
@@ -22,7 +22,7 @@ export function maskCitizenId(id?: string): string {
       return `${parts[0]}-${p1}-*****-${parts[3]}-${parts[4]}`;
     }
   }
-  return withAsterisks.length > 5 ? withAsterisks : "1-67**-*****-34-1";
+  return withAsterisks.length > 5 ? withAsterisks : "—";
 }
 
 

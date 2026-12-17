@@ -1732,7 +1732,7 @@ export default function WebBAdminDemo({
             {offerTable && examView === "detail" && (
               <div className="mb-4 flex items-center justify-between border-b border-slate-200 pb-3">
                 <h2 className="text-lg font-bold">
-                  ตั้งค่า {selectedExamProduct?.name} · ชุด A
+                  ตั้งค่า {selectedExamProduct?.name}{selectedExamSet?.name && ` · ชุด ${selectedExamSet.name}`}
                 </h2>
                 <button
                   type="button"

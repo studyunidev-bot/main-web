@@ -120,6 +120,17 @@ export default function WebBAdminManual() {
           <p><b>จำไว้:</b> คู่คำตอบที่ยอมรับหลายคู่เป็นตัวเลือกที่ถูกของคู่ข้อเดียวกัน ไม่ใช่คะแนนที่นำมาบวกเพิ่ม ส่วนข้อเลือกหลายคำตอบจะได้คะแนนย่อยตามจำนวนสถานะที่ตรงเฉลย และไม่ตอบเลยได้ 0 คะแนน</p>
         </aside>
       </section>
+
+      <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
+        <h2 className="text-xl font-extrabold">แหล่งอ้างอิงสำหรับจัดทำชุดข้อสอบ</h2>
+        <p className="mt-2 text-sm leading-6 text-slate-600">
+          ตรวจสอบรายวิชาและรูปแบบคำตอบก่อนตั้งค่าพาร์ท TPAT และ A-Level จาก{" "}
+          <a href="https://www.mytcas.com/blueprint/" target="_blank" rel="noreferrer" className="font-semibold underline">Blueprint ของ MyTCAS</a>
+          {" "}และ <a href="https://www.mytcas.com/faq/2/" target="_blank" rel="noreferrer" className="font-semibold underline">คำถามที่พบบ่อยของ MyTCAS</a>
+          {" "}สำหรับ NETSAT ให้ใช้{" "}
+          <a href="https://netsat.kku.ac.th/home/blueprint/" target="_blank" rel="noreferrer" className="font-semibold underline">Blueprint ของมหาวิทยาลัยขอนแก่น</a>
+        </p>
+      </section>
     </div>
   );
 }

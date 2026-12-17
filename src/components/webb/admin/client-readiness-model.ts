@@ -3,8 +3,13 @@ import { getExamPlan } from "../exam-documents";
 import type { DemoProduct } from "./admin-domain-types";
 
 export function getClientReadiness(product: DemoProduct, salesOpen: boolean) {
+  if (product.trial && product.offerStatus) {
+    return product.offerStatus === "ACTIVE"
+      ? { tone: "green" as const, label: "เปิดใช้งานชุดทดลอง" }
+      : { tone: "gray" as const, label: "ปิดใช้งานชุดทดลอง" };
+  }
   if (product.saleReadiness) {
-    if (product.saleReadiness.purchasable) return { tone: "green" as const, label: "พร้อมซื้อและสอบใน Client" };
+    if (product.saleReadiness.purchasable) return { tone: "green" as const, label: "เปิดรับสมัครสอบ" };
     return { tone: "amber" as const, label: product.saleReadiness.reasons[0] || "ยังสั่งซื้อไม่ได้" };
   }
   if (product.saleBlockedByPart) {

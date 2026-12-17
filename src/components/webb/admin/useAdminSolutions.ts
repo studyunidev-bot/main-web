@@ -1,6 +1,7 @@
 "use client";
 
 import { useInputsChanged } from "@/hooks/use-inputs-changed";
+import { readSolutionDetails } from "../student/solution-video-utils";
 import { useEffect, useState, type Dispatch, type FormEvent, type SetStateAction } from "react";
 import { toast } from "react-toastify";
 import type { DemoProduct, DemoExamSet, DemoSolution } from "./admin-domain-types";
@@ -117,19 +118,9 @@ export function useAdminSolutions({
               videoMimeType: typeof c.videoMimeType === "string" ? c.videoMimeType : undefined,
               videoName: typeof c.videoName === "string" ? c.videoName : undefined,
               questionNumber: typeof c.questionNumber === "number" ? c.questionNumber : undefined,
-              duration: String(c.duration || ""),
-              summary: String(c.summary || ""),
-              tutor: String(c.tutor || ""),
-              tutorAvatar: typeof c.tutorAvatar === "string" ? c.tutorAvatar : "",
-              tutorCredential: String(c.tutorCredential || ""),
-              tutorBio: String(c.tutorBio || ""),
+              ...readSolutionDetails(c),
               pdfName: String(c.pdfName || ""),
               social: String(c.social || ""),
-              lineUrl: typeof c.lineUrl === "string" ? c.lineUrl : "",
-              facebookUrl: typeof c.facebookUrl === "string" ? c.facebookUrl : "",
-              instagramUrl: typeof c.instagramUrl === "string" ? c.instagramUrl : "",
-              tiktokUrl: typeof c.tiktokUrl === "string" ? c.tiktokUrl : "",
-              youtubeUrl: typeof c.youtubeUrl === "string" ? c.youtubeUrl : "",
             };
         });
         setLiveSolutions(mapped);
@@ -283,21 +274,11 @@ export function useAdminSolutions({
           videoSha256: typeof saved.content.videoSha256 === "string" ? saved.content.videoSha256 : undefined,
           videoMimeType: typeof saved.content.videoMimeType === "string" ? saved.content.videoMimeType : undefined,
           videoName: typeof saved.content.videoName === "string" ? saved.content.videoName : undefined,
-          duration: solutionDraft.duration,
-          summary: solutionDraft.summary,
-          tutor: solutionDraft.tutor,
-          tutorAvatar: solutionDraft.tutorAvatar || "",
-          tutorCredential: solutionDraft.tutorCredential,
-          tutorBio: solutionDraft.tutorBio,
+          ...readSolutionDetails(saved.content),
           pdfName: typeof saved.content.pdfName === "string" ? saved.content.pdfName : solutionDraft.pdfName,
           pdfObjectId: typeof saved.content.pdfObjectId === "string" ? saved.content.pdfObjectId : undefined,
           pdfSha256: typeof saved.content.pdfSha256 === "string" ? saved.content.pdfSha256 : undefined,
           pdfUrl: typeof saved.content.pdfSha256 === "string" ? `/api/webb/student/solutions/${encodeURIComponent(saved.id)}/pdf` : undefined,
-          lineUrl: solutionDraft.lineUrl || "",
-          facebookUrl: solutionDraft.facebookUrl || "",
-          instagramUrl: solutionDraft.instagramUrl || "",
-          tiktokUrl: solutionDraft.tiktokUrl || "",
-          youtubeUrl: solutionDraft.youtubeUrl || "",
         };
 
         setLiveSolutions((current) => {

@@ -956,6 +956,25 @@ function WebBExamMock({
     trialCatalogSections.some((section) => section.trialKey === activeTrialKey && section.partId === part.partId),
   )));
   const timeWarningMinutes = examPlan.warningMinutes ?? DEFAULT_EXAM_TIME_WARNING_MINUTES;
+  const warningRoundId = previewMode ? previewRound?.id : isStudentTrial ? liveTrial.runtime?.attempt.id : resolvedAttemptId;
+  const warningKey = warningRoundId ? `webb:time-warning:${previewMode ? "preview" : examType}:${warningRoundId}` : "";
+  const [dismissedWarningKey, setDismissedWarningKey] = useState<string | null>(null);
+  const previouslyDismissed = useMemo(() => {
+    if (!warningKey || typeof window === "undefined") return false;
+    try { return window.sessionStorage.getItem(warningKey) === "1"; }
+    catch { return false; }
+  }, [warningKey]);
+  const showTimeWarning = remaining > 0 && remaining <= timeWarningMinutes * 60 &&
+    dismissedWarningKey !== warningKey && !previouslyDismissed;
+
+  function dismissTimeWarning() {
+    setDismissedWarningKey(warningKey);
+    if (warningKey) {
+      try { window.sessionStorage.setItem(warningKey, "1"); }
+      catch { /* The dismissal still applies while the exam is open. */ }
+    }
+  }
+
   const answeredCount = useMemo(() => Object.keys(answers).length, [answers]);
   const pendingTrialKeyRef = useRef<string | null>(null);
   const commandContext = { resultKey, answerKey: answerStorageKey, startedKey: startedAtKey, productId: product.id, productName: product.name, examSet, purchaseRef: selectedPurchase?.ref, purchaseId: selectedPurchase?.id, version: selectedPurchase?.version, examSnapshot: selectedPurchase?.examSnapshot, answers, answeredCount };
@@ -1753,7 +1772,7 @@ function WebBExamMock({
         </div>
       )}
 
-      {((timeWarningMinutes > 0 && remaining <= timeWarningMinutes * 60 && remaining > 0) || attemptStatus === "timeout") && (
+      {(showTimeWarning || attemptStatus === "timeout") && (
         <div className="wb-answer-alert-stack" role="status" aria-live="polite">
           <section className="wb-answer-warning">
             <svg className="wb-answer-warning-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -1762,6 +1781,12 @@ function WebBExamMock({
             </svg>
             <b>{attemptStatus === "timeout" ? "กำลังส่งคำตอบอัตโนมัติ" : `เหลือเวลาอีก ${timeWarningMinutes} นาที`}</b>
             <small>{attemptStatus === "timeout" ? "ระบบจะใช้คำตอบที่บันทึกไว้ล่าสุด" : "กรุณาตรวจทานและส่งคำตอบก่อนหมดเวลา"}</small>
+            {attemptStatus !== "timeout" && (
+              <button type="button" aria-label="ปิดการแจ้งเตือนเวลา" onClick={dismissTimeWarning}
+                className="pointer-events-auto absolute right-0 top-0 grid size-6 place-items-center text-base leading-none">
+                ×
+              </button>
+            )}
           </section>
           {attemptStatus === "timeout" && (
             <section className="wb-timeout-modal" aria-labelledby="wb-timeout-title" aria-describedby="wb-timeout-description">

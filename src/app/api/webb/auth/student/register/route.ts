@@ -27,11 +27,17 @@ export async function POST(request: Request) {
           province: data.province || null,
           school: data.school || null,
           education: data.education || null,
-          account: { create: { username, emailNormalized: email, passwordHash } },
+          account: { create: {
+            username, emailNormalized: email, passwordHash,
+            registrationEmail: { create: { recipient: email } },
+          } },
         },
         select: { id: true, account: { select: { id: true } } },
       });
       if (!student.account) throw new Error("STUDENT_ACCOUNT_CREATE_FAILED");
+      await tx.webbAuditLog.create({ data: {
+        time: new Date().toISOString(), actor: "WebB", action: "รอส่งอีเมลแจ้งสมัครสมาชิกสำเร็จ", target: student.id,
+      } });
       return { studentId: student.id, accountId: student.account.id };
     });
     return Response.json({ ok: true }, { status: 201, headers: { "Set-Cookie": setStudentSessionCookie(created.accountId, created.studentId, passwordHash, request) } });

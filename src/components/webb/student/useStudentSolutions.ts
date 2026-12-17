@@ -1,5 +1,6 @@
 "use client";
 
+import { readSolutionDetails } from "./solution-video-utils";
 import { useEffect, useState } from "react";
 import { getExamPlan } from "../exam-documents";
 import {
@@ -142,22 +143,12 @@ export function useStudentSolutions() {
                 version: versionLabel,
                 name: c.name,
                 questionNumber: typeof c.questionNumber === "number" ? c.questionNumber : undefined,
-                duration: typeof c.duration === "string" ? c.duration : undefined,
+                ...readSolutionDetails(c),
                 kind: c.kind,
                 access: typeof c.access === "string" ? c.access : "",
                 active: true,
                 pdfUrl: sol.media?.pdfUrl ?? undefined,
                 pdfName: typeof c.pdfName === "string" ? c.pdfName : undefined,
-                lineUrl: typeof c.lineUrl === "string" ? c.lineUrl : undefined,
-                facebookUrl: typeof c.facebookUrl === "string" ? c.facebookUrl : undefined,
-                instagramUrl: typeof c.instagramUrl === "string" ? c.instagramUrl : undefined,
-                tiktokUrl: typeof c.tiktokUrl === "string" ? c.tiktokUrl : undefined,
-                youtubeUrl: typeof c.youtubeUrl === "string" ? c.youtubeUrl : undefined,
-                summary: typeof c.summary === "string" ? c.summary : undefined,
-                tutor: typeof c.tutor === "string" ? c.tutor : undefined,
-                tutorAvatar: typeof c.tutorAvatar === "string" ? c.tutorAvatar : undefined,
-                tutorCredential: typeof c.tutorCredential === "string" ? c.tutorCredential : undefined,
-                tutorBio: typeof c.tutorBio === "string" ? c.tutorBio : undefined,
                 videoUrl: sol.media?.videoUrl ?? undefined,
               });
             }

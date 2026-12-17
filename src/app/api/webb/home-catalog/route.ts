@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { resolveExamFamilyDescription } from "@/components/webb/admin/official-exam-family-blueprints";
 import { webbPrisma } from "@/server/webb/prisma";
 import { readWebbCatalog } from "@/server/webb/catalog-service";
 import { readDisabledExamPartIds, readOfferPartScope } from "@/server/webb/exam-part-availability";
@@ -116,7 +117,7 @@ export async function GET(request: Request) {
         code: family.code,
         name: family.name,
         homeSubtitle: family.homeSubtitle ?? "",
-        description: family.description ?? "",
+        description: resolveExamFamilyDescription(family.code, family.description) ?? "",
         homeCoverImage: tutorNamesOnly ? "" : imageUrls
           ? toWebbPublicImageUrl(family.homeCoverImage ?? "", "family", family.id) : family.homeCoverImage ?? "",
         position: family.position,

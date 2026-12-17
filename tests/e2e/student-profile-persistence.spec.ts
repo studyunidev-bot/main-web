@@ -56,6 +56,7 @@ test("Student profile edits persist in PostgreSQL and remain after page reload",
   const passwordResponse = page.waitForResponse((response) => response.url().includes("/api/webb/auth/student/password"));
   await passwordForm.getByRole("button", { name: "บันทึกแก้ไข" }).click();
   expect((await passwordResponse).status()).toBe(200);
+  await expect(page.getByRole("status").filter({ hasText: "เปลี่ยนรหัสผ่านสำเร็จ" })).toBeVisible();
   await expect(page.locator(".wb-profile-error")).toHaveCount(0);
   expect((await request.get(`${baseURL}/api/webb/auth/student/session`)).status()).toBe(200);
 

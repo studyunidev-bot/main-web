@@ -459,7 +459,7 @@ export default function WebBStudentArea({
                 setNotice("บันทึกข้อมูลส่วนตัวแล้ว");
               }}
               onCancel={() => selectView("overview")}
-              onPasswordSaved={() => setNotice("บันทึกรหัสผ่านแล้ว (Demo)")}
+              onPasswordSaved={() => setNotice("เปลี่ยนรหัสผ่านสำเร็จ")}
               onOpenAvatarModal={() => setAvatarModalOpen(true)}
               onResetAvatar={handleResetAvatar}
             />

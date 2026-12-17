@@ -149,7 +149,7 @@ export default function ExamSetPartEditorModal({
                     );
                   })() : (
                     <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">
-                      พาร์ทที่เพิ่มใหม่ยังไม่มีสินค้าและไฟล์ข้อสอบใน Client
+                      ยังไม่พบสินค้าที่เชื่อมกับพาร์ทนี้
                       จัดการชื่อได้จากปุ่มแก้ไขในตาราง
                     </p>
                   )
@@ -191,7 +191,7 @@ export default function ExamSetPartEditorModal({
                                     tutorDraft: { ...partModal.tutorDraft!, tutor: event.target.value },
                                   })}
                                   className={`mt-1 ${inputClass}`}
-                                  placeholder="ชื่อที่แสดงบนหน้า Client"
+                                  placeholder="ชื่อที่แสดงให้ผู้เรียนเห็น"
                                 />
                               </label>
                               <label className="text-sm font-semibold">
@@ -309,8 +309,7 @@ export default function ExamSetPartEditorModal({
                     {!isTgatA && (
                       <>
                         <p className="rounded-lg bg-indigo-50 px-3 py-2 text-xs leading-5 text-indigo-900">
-                          ข้อมูลตัวอย่างสำหรับโครงสร้างอนาคต ตั้งค่าข้อสอบ ไฟล์
-                          และสถานะได้โดยไม่เปิดบริการฝั่งผู้เรียน
+                          ตั้งค่าพาร์ทของชุดนี้ ผู้เรียนจะเห็นข้อสอบเมื่อเผยแพร่ฉบับที่พร้อมใช้งาน
                         </p>
                         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                           {(
@@ -441,8 +440,7 @@ export default function ExamSetPartEditorModal({
                           <div>
                             <h3 className="font-bold">เฉลยรายข้อ</h3>
                             <p className="mt-1 text-xs text-slate-500">
-                              เพิ่มคำตอบรายข้อ ·
-                              บันทึกเป็นข้อมูลจำลองของประเภทสอบนี้
+                              ระบุคำตอบที่ถูกต้องและคะแนนของแต่ละข้อ
                             </p>
                           </div>
                           <div className="overflow-x-auto rounded-lg border border-slate-200">

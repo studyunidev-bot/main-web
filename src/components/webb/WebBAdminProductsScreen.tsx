@@ -325,7 +325,7 @@ export default function WebBAdminProductsScreen({
       id="products"
       title={
         offerTable
-          ? "สินค้าและแพ็กเกตของชุด A"
+          ? "สินค้าและแพ็กเกจของชุดสอบ"
           : activeScreen === "exam-management"
             ? "ตั้งค่าราคาและสถานะขาย"
             : activeScreen === "trial-exams"
@@ -340,9 +340,9 @@ export default function WebBAdminProductsScreen({
         offerTable
           ? undefined
           : activeScreen === "exam-management"
-            ? `สินค้าที่เลือก: ${selectedExamProduct?.name || "TGAT"} · ชุด A · ใช้ตั้งค่าว่าผู้เรียนซื้ออะไร ราคาเท่าไร และเปิดขายอยู่หรือไม่`
+            ? `กำหนดราคาและสถานะขายของ ${selectedExamProduct?.name || "สินค้าที่เลือก"}`
             : activeScreen === "trial-exams"
-              ? "จัดการชุดตัวอย่างที่ผู้เรียนทดลองทำได้"
+              ? "จัดการชุดข้อสอบสำหรับทดลองสอบฟรี"
               : activeScreen === "real-exams"
                 ? "จัดการชุดขายจริงและเนื้อหาตั้งแต่สินค้าไปจนถึงเฉลย"
                 : "จัดการสินค้า เวอร์ชัน ราคา และชุดทดลอง"
@@ -468,8 +468,8 @@ export default function WebBAdminProductsScreen({
               <h3 className="font-bold">ตั้งค่าชุดข้อสอบ</h3>
               <p className="mt-1 text-sm text-slate-500">
                 {activeScreen === "trial-exams"
-                  ? "จัดการเอกสารและเฉลยของชุดนี้จากข้อมูล WebB API"
-                  : "การเปลี่ยนแปลงจะบันทึกใน Browser นี้ทันที"}
+                  ? "จัดการเอกสารและเฉลยของชุดทดลองสอบนี้"
+                  : "ระบบบันทึกราคาและสถานะขายอัตโนมัติเมื่อแก้ไข"}
               </p>
             </div>
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
@@ -483,15 +483,8 @@ export default function WebBAdminProductsScreen({
               </div>
               <p className="mt-1 text-xs leading-5 text-slate-500">
                 {activeScreen === "trial-exams"
-                  ? "ผู้เรียนจะใช้ข้อสอบจาก Published Version และไฟล์ที่ผูกกับชุดนี้ใน WebB"
-                  : selectedExamProduct.trial &&
-                    selectedExamProduct.id === "tgat1"
-                    ? "TGAT1 เป็นทั้งสินค้าซื้อและทางทดลองฟรี · การทดลองใช้โจทย์คงที่ใน Client"
-                    : WEBB_PRODUCTS.some(
-                      (item) => item.id === selectedExamProduct.id,
-                    )
-                      ? "Client รองรับเฉพาะสินค้าที่กำหนดไว้ในหน้าบ้าน · ไฟล์ที่เลือกใน Admin เก็บเป็นข้อมูลอ้างอิงเท่านั้น"
-                      : "สินค้าที่สร้างใน Admin ใช้แสดงการจัดการหลังบ้าน · ยังไม่ปรากฏในรายการซื้อหรือห้องสอบของ Client"}
+                  ? "ผู้เรียนทำข้อสอบจากฉบับที่เผยแพร่สำหรับชุดทดลองนี้"
+                  : "ก่อนเปิดรับสมัคร ให้ตรวจสอบว่าได้เผยแพร่ข้อสอบและเปิดขายแพ็กเกจแล้ว"}
               </p>
             </div>
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -599,8 +592,7 @@ export default function WebBAdminProductsScreen({
             </div>
             {activeScreen !== "trial-exams" && (
               <p className="rounded-xl bg-amber-50 p-3 text-xs leading-5 text-amber-900">
-                ราคาสินค้าและยอดเรียกเก็บเป็นข้อมูลตัวอย่างแยกกัน · ค่าบริการ
-                Payso และ VAT ขึ้นกับช่องทางชำระ
+                ตรวจสอบราคาสินค้าและยอดเรียกเก็บก่อนเปิดขายแพ็กเกจ
               </p>
             )}
           </div>

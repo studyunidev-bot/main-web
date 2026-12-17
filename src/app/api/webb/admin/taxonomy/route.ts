@@ -6,7 +6,7 @@ import { z } from "zod";
 import { authorizeWebbAdmin } from "@/server/webb/permissions";
 import { hasWebbSameOrigin } from "@/server/webb/request-security";
 import { webbPrisma } from "@/server/webb/prisma";
-import { OFFICIAL_EXAM_FAMILY_BLUEPRINTS } from "@/components/webb/admin/official-exam-family-blueprints";
+import { OFFICIAL_EXAM_FAMILY_BLUEPRINTS, resolveExamFamilyDescription } from "@/components/webb/admin/official-exam-family-blueprints";
 import { SUBJECT_CATALOG_FAMILY_CODES } from "@/components/webb/catalog-family-list";
 import { ALEVEL_DURATION_SETTING_KEY, purchaseDisplaySettingsSchema, ExamDurationSettingsError, displayQuestionCountInput, examFamilyDisplaySettingKey, paidDurationInput, paidDurationSettingKey, readPaidDurationTargets, savePaidDuration, subjectDisplayQuestionCountKey, validateTgatDurationChange } from "@/server/webb/tgat-exam-settings";
 import { readSubjectGroupRoots, subjectGroupRootKey } from "@/server/webb/subject-group-root";
@@ -56,11 +56,16 @@ async function readTaxonomy(db: typeof webbPrisma, filters: { familyId?: string;
     { description: { contains: filters.q, mode: "insensitive" as const } },
   ] : undefined;
   const childWhere = { ...(filters.visibility ? { visibility: filters.visibility } : {}), ...(matches ? { OR: matches } : {}) };
+  const query = filters.q?.toLowerCase();
+  const matchingDefaults = query
+    ? OFFICIAL_EXAM_FAMILY_BLUEPRINTS.filter((entry) => entry.description.toLowerCase().includes(query))
+        .map(({ code, legacyDescription }) => ({ code, description: legacyDescription }))
+    : [];
   const families = await db.webbExamFamily.findMany({
     where: {
       ...(filters.familyId ? { id: filters.familyId } : {}),
       ...(filters.visibility ? { visibility: filters.visibility } : {}),
-      ...(matches ? { OR: [...matches, { groups: { some: childWhere } }, { subjects: { some: childWhere } }] } : {}),
+      ...(matches ? { OR: [...matches, ...matchingDefaults, { groups: { some: childWhere } }, { subjects: { some: childWhere } }] } : {}),
     },
     include: {
       groups: { where: childWhere, orderBy: [{ position: "asc" }, { name: "asc" }] },
@@ -70,10 +75,14 @@ async function readTaxonomy(db: typeof webbPrisma, filters: { familyId?: string;
   });
   const roots = await readSubjectGroupRoots(db, families.filter((family) => family.code.toUpperCase() === "TPAT")
     .flatMap((family) => family.groups.map((group) => group.id)));
-  return families.map((family) => ({ ...family, groups: family.groups.map((group) => {
-    const rootSubjectId = roots.get(group.id);
-    return rootSubjectId ? { ...group, rootSubjectId } : group;
-  }) }));
+  return families.map((family) => ({
+    ...family,
+    description: resolveExamFamilyDescription(family.code, family.description),
+    groups: family.groups.map((group) => {
+      const rootSubjectId = roots.get(group.id);
+      return rootSubjectId ? { ...group, rootSubjectId } : group;
+    }),
+  }));
 }
 
 export async function GET(request: Request) {

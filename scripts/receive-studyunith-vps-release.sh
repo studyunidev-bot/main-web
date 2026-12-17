@@ -18,11 +18,19 @@ checksum=${BASH_REMATCH[2]}
 base="/var/www/studyunith/managed/$target"
 unit="studyunith-$target.service"
 release="$base/releases/$revision"
-allowed_migrations=$(cat "/etc/studyunith/$target/migrations.sha256")
-[[ $allowed_migrations =~ ^[0-9a-f]{64}$ ]]
-
 exec 9>"$base/deploy.lock"
 flock -w 10 9
+
+allowed_migrations=$(cat "/etc/studyunith/$target/migrations.sha256")
+[[ $allowed_migrations =~ ^[0-9a-f]{64}$ ]]
+transition_file="/etc/studyunith/$target/migrations.transition"
+transition_from=
+if [[ -f $transition_file ]]; then
+  transition=$(cat "$transition_file")
+  if [[ $transition =~ ^([0-9a-f]{64})\ ([0-9a-f]{64})$ && ${BASH_REMATCH[2]} == "$allowed_migrations" ]]; then
+    transition_from=${BASH_REMATCH[1]}
+  fi
+fi
 
 read_pointer() {
   if [[ -L $1 ]]; then
@@ -64,7 +72,9 @@ check_app() {
 old_current=$(read_pointer "$base/current")
 old_previous=$(read_pointer "$base/previous")
 if [[ -n $old_current ]]; then
-  [[ $(cat "$base/$old_current/MIGRATIONS_SHA256") == "$allowed_migrations" ]] || {
+  current_migrations=$(cat "$base/$old_current/MIGRATIONS_SHA256")
+  [[ $current_migrations =~ ^[0-9a-f]{64}$ ]] &&
+    [[ $current_migrations == "$allowed_migrations" || $current_migrations == "$transition_from" ]] || {
     printf 'The active release needs a separate, migration-aware update.\n' >&2
     exit 1
   }

@@ -142,28 +142,22 @@ export default function StudentProfile({
       setPasswordError("รหัสผ่านใหม่และยืนยันรหัสผ่านไม่ตรงกัน");
       return;
     }
-    if (isLiveWebbApi()) {
-      const form = event.currentTarget;
-      setPasswordSaving(true);
-      setPasswordError("");
-      try {
-        const response = await fetch("/api/webb/auth/student/password", {
-          method: "PATCH", credentials: "same-origin",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ currentPassword, newPassword }),
-        });
-        const result = await response.json();
-        if (!response.ok || !result.ok) throw new Error(result.error || "เปลี่ยนรหัสผ่านไม่สำเร็จ");
-        form.reset();
-        onPasswordSaved();
-      } catch (error) {
-        setPasswordError(error instanceof Error ? error.message : "เปลี่ยนรหัสผ่านไม่สำเร็จ");
-      } finally { setPasswordSaving(false); }
-      return;
-    }
+    const form = event.currentTarget;
+    setPasswordSaving(true);
     setPasswordError("");
-    event.currentTarget.reset();
-    onPasswordSaved();
+    try {
+      const response = await fetch("/api/webb/auth/student/password", {
+        method: "PATCH", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.ok) throw new Error(result.error || "เปลี่ยนรหัสผ่านไม่สำเร็จ");
+      form.reset();
+      onPasswordSaved();
+    } catch (error) {
+      setPasswordError(error instanceof Error ? error.message : "เปลี่ยนรหัสผ่านไม่สำเร็จ");
+    } finally { setPasswordSaving(false); }
   }
 
   function passwordField(name: string, label: string, note?: string) {

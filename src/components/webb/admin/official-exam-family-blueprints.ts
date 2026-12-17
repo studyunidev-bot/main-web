@@ -3,7 +3,8 @@ export const OFFICIAL_EXAM_FAMILY_BLUEPRINTS = [
   {
     code: "TPAT",
     name: "TPAT",
-    description: "โครงสร้างรายวิชาอ้างอิง MyTCAS: https://www.mytcas.com/blueprint/ และ https://www.mytcas.com/faq/2/; สร้างชุดสอบและ Parts ตามข้อมูลที่ผู้ดูแลตรวจสอบแล้ว",
+    description: "เลือกดูรายวิชาและชุดข้อสอบ TPAT ที่เปิดรับสมัคร",
+    legacyDescription: "โครงสร้างรายวิชาอ้างอิง MyTCAS: https://www.mytcas.com/blueprint/ และ https://www.mytcas.com/faq/2/; สร้างชุดสอบและ Parts ตามข้อมูลที่ผู้ดูแลตรวจสอบแล้ว",
     groups: [{
       code: "TPAT2",
       name: "TPAT2 ความถนัดศิลปกรรมศาสตร์",
@@ -24,7 +25,8 @@ export const OFFICIAL_EXAM_FAMILY_BLUEPRINTS = [
   {
     code: "ALEVEL",
     name: "A-Level",
-    description: "รายวิชาและรหัสอ้างอิง MyTCAS: https://www.mytcas.com/blueprint/; รูปแบบคำตอบและ Parts ต้องตั้งแยกตาม Blueprint ของแต่ละวิชา",
+    description: "เลือกดูรายวิชาและชุดข้อสอบ A-Level ที่เปิดรับสมัคร",
+    legacyDescription: "รายวิชาและรหัสอ้างอิง MyTCAS: https://www.mytcas.com/blueprint/; รูปแบบคำตอบและ Parts ต้องตั้งแยกตาม Blueprint ของแต่ละวิชา",
     groups: [{
       code: "ALEVEL_SUBJECTS",
       name: "รายวิชา A-Level",
@@ -53,7 +55,8 @@ export const OFFICIAL_EXAM_FAMILY_BLUEPRINTS = [
   {
     code: "NETSAT",
     name: "NETSAT",
-    description: "รายวิชาและกลุ่มอ้างอิง Blueprint มหาวิทยาลัยขอนแก่น: https://netsat.kku.ac.th/home/blueprint/; ไม่เติมจำนวนข้อและรูปแบบคำตอบที่หน้าแหล่งข้อมูลไม่ได้ยืนยัน",
+    description: "เลือกดูรายวิชาและชุดข้อสอบ NETSAT ที่เปิดรับสมัคร",
+    legacyDescription: "รายวิชาและกลุ่มอ้างอิง Blueprint มหาวิทยาลัยขอนแก่น: https://netsat.kku.ac.th/home/blueprint/; ไม่เติมจำนวนข้อและรูปแบบคำตอบที่หน้าแหล่งข้อมูลไม่ได้ยืนยัน",
     groups: [
       {
         code: "GENERAL_LITERACY",
@@ -80,4 +83,11 @@ export const OFFICIAL_EXAM_FAMILY_BLUEPRINTS = [
     subjects: [],
   },
 ] as const;
+
+export function resolveExamFamilyDescription(code: string, description: string | null) {
+  const familyCode = code.toUpperCase().replaceAll("-", "");
+  const blueprint = OFFICIAL_EXAM_FAMILY_BLUEPRINTS.find((entry) => entry.code === familyCode);
+  if (blueprint && description === blueprint.legacyDescription) return blueprint.description;
+  return description;
+}
 

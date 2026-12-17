@@ -1408,7 +1408,7 @@ export default function WebBExamCatalog({
 
       {isSetPage && loaded && (!selected || !selectedSet) && (
         <div className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600">
-          ไม่พบชุดสอบนี้ใน ข้อมูลในเบราว์เซอร์ปัจจุบัน{" "}
+          ไม่พบชุดสอบนี้ในคลังข้อสอบ{" "}
           <Link
             href="/webb/admin/exam-catalog"
             className="font-semibold text-indigo-700 underline"

@@ -919,6 +919,7 @@ model WebbStudentAccount {
   id             String             @id @default(uuid())
   studentId      String             @unique
   student        WebbStudentProfile @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  registrationEmail WebbRegistrationEmail?
   passwordReset WebbStudentPasswordReset?
   username       String             @unique
   emailNormalized String            @unique
@@ -929,6 +930,21 @@ model WebbStudentAccount {
   updatedAt      DateTime           @updatedAt
 
   @@map("webb_student_accounts")
+}
+
+model WebbRegistrationEmail {
+  accountId      String             @id
+  account        WebbStudentAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  recipient      String
+  attempts       Int                @default(0)
+  firstAttemptAt DateTime?
+  nextAttemptAt  DateTime?          @default(now())
+  acceptedAt     DateTime?
+  providerId     String?
+  lastError      String?
+
+  @@index([nextAttemptAt])
+  @@map("webb_registration_emails")
 }
 
 model WebbStudentPasswordReset {

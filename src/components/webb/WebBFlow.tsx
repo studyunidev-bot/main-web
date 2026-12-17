@@ -10,6 +10,8 @@ import { ExamStateScreen, type ExamType } from "./ExamFlowStateScreen";
 import { useRouter } from "next/navigation";
 import { LuX } from "react-icons/lu";
 import WebBMyPurchases from "./WebBMyPurchases";
+import { usePublicSiteSettings } from "./PublicShell";
+import { getWebBSupportChannels } from "./webb-social-settings-contract";
 import { getProduct } from "./data";
 import { getExamPlan } from "./exam-documents";
 import { currentPurchaseForExam, currentPurchaseForRef, examAnswersStorageKey, examResultStorageKey, isDemoContentPublished, readSavedExamAttempt } from "./demo-store";
@@ -47,6 +49,8 @@ function RulesScreen({
   examType: ExamType;
   returnTo: "home" | "overview" | "exam";
 }) {
+  const { social } = usePublicSiteSettings();
+  const [supportChannel] = getWebBSupportChannels(social);
   const product = getProduct(productId, productTitle);
   const examPlan = getExamPlan(product.id, examSet);
   const [trialOffering, setTrialOffering] = useState<WebbTrialOffering | null>(null);
@@ -294,8 +298,12 @@ function RulesScreen({
             <li>
               <span>5</span>
               <p>
-                มีปัญหาระหว่างการสอบ ติดต่อแอดมินทันทีทาง Line :{" "}
-                <em>@เรียนต่อมหาลัย</em> โปรดถ่าย/เก็บภาพหน้าจอมาด้วย
+                มีปัญหาระหว่างการสอบ ติดต่อแอดมินทันที
+                {supportChannel && <> ทาง {supportChannel.label}{" "}
+                  <a href={supportChannel.href} target="_blank" rel="noreferrer">
+                    <em>{supportChannel.handle || supportChannel.href}</em>
+                  </a>
+                </>} โปรดถ่าย/เก็บภาพหน้าจอมาด้วย
               </p>
             </li>
           </ol>

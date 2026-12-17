@@ -18,6 +18,7 @@ import type {
 } from "./admin-domain-types";
 import type { DemoOrder, DemoStudent } from "./admin-types";
 import { paysoFeeBreakdown } from "./order-model";
+import { solutionSocialLinks } from "../student/solution-video-utils";
 import { MAX_SOLUTION_VIDEO_BYTES } from "../solution-video-upload-contract";
 import type { ConvertedSolutionVideo, SolutionVideoConversionMode } from "./convert-solution-video";
 import type { SolutionVideoUploadProgress } from "./webb-admin-api";
@@ -466,6 +467,9 @@ export function AdminSolutionModals({
   const conversionController = useRef<AbortController | null>(null);
   const convertedVideo = useRef<ConvertedSolutionVideo | null>(null);
   const [originalVideo, setOriginalVideo] = useState<File | null>(null);
+  const socialLinks = selectedSolutionDetail ? solutionSocialLinks(selectedSolutionDetail) : [];
+  const showTutor = selectedSolutionDetail && Boolean(selectedSolutionDetail.tutor || selectedSolutionDetail.tutorAvatar ||
+    selectedSolutionDetail.tutorCredential || selectedSolutionDetail.tutorBio);
   const editorOpen = Boolean(solutionDraft);
   const formLocked = savingVideo || conversionProgress !== null;
 
@@ -943,7 +947,7 @@ export function AdminSolutionModals({
                   <p className="mt-1 text-sm text-slate-500">
                     {selectedSolutionDetail.product}
                     {selectedSolutionDetail.questionNumber ? ` · ข้อ ${selectedSolutionDetail.questionNumber}` : ""}
-                    {selectedSolutionDetail.duration ? ` · ${selectedSolutionDetail.duration}` : " · 32:10 นาที"}
+                    {selectedSolutionDetail.duration ? ` · ${selectedSolutionDetail.duration}` : ""}
                   </p>
                 </div>
                 <button
@@ -970,53 +974,42 @@ export function AdminSolutionModals({
                     </a>
                   </article>
                 )}
-                <article className="rounded-xl bg-slate-50 p-4">
-                  <h3 className="font-bold">สรุปประเด็นเฉลย</h3>
-                  <p className="mt-2 text-sm leading-6 text-slate-700">
-                    {selectedSolutionDetail.summary ||
-                      "วิดีโอนี้อธิบายแนวคิดและวิธีวิเคราะห์โจทย์ของหัวข้อนี้ พร้อมเทคนิคการตัดตัวเลือก"}
-                  </p>
-                </article>
-                <article className="rounded-xl border border-slate-200 p-4">
-                  <div className="flex items-center gap-3 mb-2">
-                    {selectedSolutionDetail.tutorAvatar ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={selectedSolutionDetail.tutorAvatar}
-                        alt={selectedSolutionDetail.tutor || "ติวเตอร์"}
-                        className="size-12 rounded-full object-cover border border-slate-200 shrink-0"
-                      />
-                    ) : null}
-                    <div>
-                      <h3 className="font-bold">ผู้สอน</h3>
-                      <p className="text-sm font-semibold text-slate-900">
-                        {selectedSolutionDetail.tutor || "ติวเตอร์แมว"}
-                      </p>
+                {selectedSolutionDetail.summary && (
+                  <article className="rounded-xl bg-slate-50 p-4">
+                    <h3 className="font-bold">สรุปประเด็นเฉลย</h3>
+                    <p className="mt-2 text-sm leading-6 text-slate-700">{selectedSolutionDetail.summary}</p>
+                  </article>
+                )}
+                {showTutor && (
+                  <article className="rounded-xl border border-slate-200 p-4">
+                    <div className="flex items-center gap-3 mb-2">
+                      {selectedSolutionDetail.tutorAvatar && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={selectedSolutionDetail.tutorAvatar}
+                          alt={selectedSolutionDetail.tutor || "ติวเตอร์"}
+                          className="size-12 rounded-full object-cover border border-slate-200 shrink-0"
+                        />
+                      )}
+                      <div>
+                        <h3 className="font-bold">ผู้สอน</h3>
+                        {selectedSolutionDetail.tutor && <p className="text-sm font-semibold text-slate-900">{selectedSolutionDetail.tutor}</p>}
+                      </div>
                     </div>
+                    {selectedSolutionDetail.tutorCredential && <p className="text-sm text-slate-600">{selectedSolutionDetail.tutorCredential}</p>}
+                    {selectedSolutionDetail.tutorBio && <p className="mt-2 text-sm leading-6 text-slate-600">{selectedSolutionDetail.tutorBio}</p>}
+                  </article>
+                )}
+                {socialLinks.length > 0 && (
+                  <div className="rounded-xl border border-slate-200 p-4">
+                    <p className="text-xs font-semibold text-slate-500">ลิงก์ช่องทางติดตามที่ตั้งค่า</p>
+                    <ul className="mt-2 space-y-1 text-sm">
+                      {socialLinks.map(({ label, href }) => (
+                        <li key={label}>{label}: <a className="break-all text-indigo-700 underline" href={href} target="_blank" rel="noreferrer">{href}</a></li>
+                      ))}
+                    </ul>
                   </div>
-                  <p className="text-sm text-slate-600">
-                    {selectedSolutionDetail.tutorCredential ||
-                      "ครุศาสตร์ จุฬาลงกรณ์มหาวิทยาลัย · ประสบการณ์สอน 5 ปี"}
-                  </p>
-                  <p className="mt-2 text-sm leading-6 text-slate-600">
-                    {selectedSolutionDetail.tutorBio ||
-                      "ติวเตรียมสอบ TGAT และแนะนำเทคนิควิเคราะห์โจทย์"}
-                  </p>
-                </article>
-                <div className="rounded-xl border border-slate-200 p-4">
-                  <p className="text-xs font-semibold text-slate-500">ลิงก์ช่องทางติดตามที่ตั้งค่า</p>
-                  <ul className="mt-2 space-y-1 text-sm">
-                    {([
-                      ["LINE", selectedSolutionDetail.lineUrl],
-                      ["Facebook", selectedSolutionDetail.facebookUrl],
-                      ["Instagram", selectedSolutionDetail.instagramUrl],
-                      ["TikTok", selectedSolutionDetail.tiktokUrl],
-                      ["YouTube", selectedSolutionDetail.youtubeUrl],
-                    ] as const).map(([channel, href]) => href ? (
-                      <li key={channel}>{channel}: <a className="break-all text-indigo-700 underline" href={href} target="_blank" rel="noreferrer">{href}</a></li>
-                    ) : null)}
-                  </ul>
-                </div>
+                )}
               </div>
             </section>
           </div>

@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { isValidWebbSolutionVideoChoice } from "@/server/webb/solutions-contract";
 import { parseSolutionVideoRange } from "@/server/webb/solution-video-range";
-import { solutionVideoSource } from "@/components/webb/student/solution-video-utils";
+import { readSolutionDetails, solutionSocialLinks, solutionVideoSource } from "@/components/webb/student/solution-video-utils";
 import { uploadAdminSolutionVideoApi, type SolutionVideoUploadProgress } from "@/components/webb/admin/webb-admin-api";
 import { SOLUTION_VIDEO_PART_BYTES } from "@/components/webb/solution-video-upload-contract";
 
@@ -23,6 +23,18 @@ test("Student player accepts only the protected local video route", () => {
   assert.deepEqual(solutionVideoSource(route), { kind: "file", src: route });
   assert.equal(solutionVideoSource("/api/webb/student/solutions/../video"), null);
   assert.equal(solutionVideoSource("/uploads/lesson.mp4"), null);
+});
+
+test("solution details include only authored text and configured HTTPS channels", () => {
+  const empty = readSolutionDetails({ tutor: "  ", duration: null });
+  assert.ok(Object.values(empty).every((value) => value === ""));
+  assert.deepEqual(solutionSocialLinks(empty), []);
+
+  const details = readSolutionDetails({ summary: " A ", tutorBio: "B", lineUrl: "https://example.org/tutor", facebookUrl: "http://example.org" });
+  assert.equal(details.summary, "A");
+  assert.equal(details.tutorBio, "B");
+  assert.equal(details.tutor, "");
+  assert.deepEqual(solutionSocialLinks(details), [{ label: "LINE", href: "https://example.org/tutor" }]);
 });
 
 test("Video ranges support browser seeking and reject invalid requests", () => {

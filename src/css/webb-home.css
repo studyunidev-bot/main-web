@@ -5972,6 +5972,11 @@
   align-items: center;
   gap: 12px;
 }
+.wb-rules-uploaded-logo {
+  width: 164px;
+  height: 46px;
+  object-fit: contain;
+}
 .wb-rules-brand > span:last-child {
   display: grid;
   gap: 3px;
@@ -6526,6 +6531,13 @@
   height: 23px;
   align-items: flex-end;
   gap: 0;
+}
+.wb-answer-uploaded-logo {
+  width: 84px;
+  height: 26px;
+  flex: none;
+  object-fit: contain;
+  object-position: left center;
 }
 .wb-answer-mark .wb-brand-person {
   transform: scale(0.7);
@@ -7427,6 +7439,10 @@
     transform: scale(0.8);
     transform-origin: left center;
   }
+  .wb-answer-uploaded-logo {
+    width: 54px;
+    height: 20px;
+  }
   .wb-answer-clock {
     display: block;
     font-size: 15px;
@@ -7842,6 +7858,12 @@
 .wb-hero-lockup > div {
   display: grid;
   gap: 3px;
+}
+.wb-hero-uploaded-logo {
+  width: 164px;
+  height: 48px;
+  object-fit: contain;
+  object-position: left center;
 }
 .wb-hero-lockup strong {
   font-size: 24px;

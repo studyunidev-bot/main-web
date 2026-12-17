@@ -30,6 +30,8 @@ import { trialOfferingKey, trialRoomOfferings } from "./student/trial-catalog-pl
 import type { LiveAnswerValue } from "./student/LiveExamRuntime";
 import { DEFAULT_EXAM_TIME_WARNING_MINUTES } from "@/server/webb/exam-duration-contract";
 import type { AdminExamPartSettings } from "./admin/admin-exam-part-settings-contract";
+import { usePublicSiteSettings } from "./PublicShell";
+import { WebBImage } from "./WebBImage";
 
 type PaidExamRuntime = Omit<LiveExamRuntime, "attempt" | "exam"> & {
   attempt: Omit<LiveExamRuntime["attempt"], "status"> & { status: string };
@@ -84,6 +86,13 @@ function ExamMark() {
       </span>
     </span>
   );
+}
+
+function ExamBrand() {
+  const { branding } = usePublicSiteSettings();
+  return branding.logo ? (
+    <WebBImage src={branding.logo} alt="โลโก้ StudyUnith" className="wb-answer-uploaded-logo" />
+  ) : <ExamMark />;
 }
 
 function formatTime(seconds: number) {
@@ -1725,7 +1734,7 @@ function WebBExamMock({
               ← กลับหน้ารายการ
             </button>
           )}
-          <ExamMark />
+          {previewMode ? <ExamMark /> : <ExamBrand />}
           <div>
             <strong>
               {examType === "trial"

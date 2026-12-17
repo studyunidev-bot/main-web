@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { PublicShell, type PublicStudentSession } from "./PublicShell";
+import { PublicShell, usePublicSiteLogo, type PublicStudentSession } from "./PublicShell";
 import { WebBImage } from "./WebBImage";
 import { fetchPublicWebBHomeSettings } from "./homepage-settings-client";
 import { emptyWebBHomeSettings } from "./webb-home-settings-contract";
@@ -73,13 +73,26 @@ const conditions = [
   },
 ];
 
-function BrandMark() {
+function HeroBrand() {
+  const logo = usePublicSiteLogo();
   return (
-    <span className="wb-hero-brand-mark" aria-hidden="true">
-      <i />
-      <i />
-      <i />
-    </span>
+    <div className="wb-hero-lockup">
+      {logo ? (
+        <WebBImage src={logo} alt="โลโก้ StudyUnith" className="wb-hero-uploaded-logo" />
+      ) : (
+        <>
+          <span className="wb-hero-brand-mark" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </span>
+          <div>
+            <strong>TCAS 70</strong>
+            <b>MOCK EXAM</b>
+          </div>
+        </>
+      )}
+    </div>
   );
 }
 
@@ -144,13 +157,7 @@ export default function WebBHome() {
         <section className="wb-hero wb-container">
           <div className="wb-hero-intro">
             <span className="wb-eyebrow">TCAS 70 · MOCK EXAM</span>
-            <div className="wb-hero-lockup">
-              <BrandMark />
-              <div>
-                <strong>TCAS 70</strong>
-                <b>MOCK EXAM</b>
-              </div>
-            </div>
+            <HeroBrand />
             <h1>เพิ่มความมั่นใจ ก่อนสอบจริง!</h1>
             <p>
               ข้อสอบใหม่ อัปเดตจากข้อสอบปีล่าสุด

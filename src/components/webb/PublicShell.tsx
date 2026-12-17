@@ -5,7 +5,7 @@ import { fetchWebbStudentSession, isLiveWebbApi } from "./webb-client-api";
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { FaFacebookF, FaInstagram, FaLine, FaTiktok, FaYoutube } from "react-icons/fa6";
 import { LuMail, LuMessageCircle, LuX } from "react-icons/lu";
 import { defaultSocialSettings, readDemoAccount, readSocialSettings, type SocialSettings } from "./demo-store";
@@ -74,6 +74,12 @@ type PublicSiteSettings = {
   social: SocialSettings & { facebookName?: string };
   branding: WebBBrandingSettings;
 };
+
+const PublicSiteLogoContext = createContext("");
+
+export function usePublicSiteLogo() {
+  return useContext(PublicSiteLogoContext);
+}
 
 export function usePublicSiteSettings() {
   const [settings, setSettings] = useState<PublicSiteSettings>(() => ({
@@ -370,7 +376,7 @@ export function PublicShell({ children, onStudentSessionChange }: {
           </nav>
         </div>
       </header>
-      {children}
+      <PublicSiteLogoContext.Provider value={branding.logo}>{children}</PublicSiteLogoContext.Provider>
       <PublicFooter settings={siteSettings} />
       {showFloatingSocial && (
         <div className={`wb-social-widget${socialOpen ? " is-open" : ""}`} ref={socialWidgetRef}>

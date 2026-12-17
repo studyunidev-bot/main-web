@@ -11,6 +11,7 @@ import { useRouter } from "next/navigation";
 import { LuX } from "react-icons/lu";
 import WebBMyPurchases from "./WebBMyPurchases";
 import { usePublicSiteSettings } from "./PublicShell";
+import { WebBImage } from "./WebBImage";
 import { getWebBSupportChannels } from "./webb-social-settings-contract";
 import { getProduct } from "./data";
 import { getExamPlan } from "./exam-documents";
@@ -49,7 +50,7 @@ function RulesScreen({
   examType: ExamType;
   returnTo: "home" | "overview" | "exam";
 }) {
-  const { social } = usePublicSiteSettings();
+  const { social, branding } = usePublicSiteSettings();
   const [supportChannel] = getWebBSupportChannels(social);
   const product = getProduct(productId, productTitle);
   const examPlan = getExamPlan(product.id, examSet);
@@ -204,26 +205,30 @@ function RulesScreen({
     <main className="wb-rules-page">
       <div className="wb-rules-container">
         <header className="wb-rules-header">
-          <div className="wb-rules-brand" aria-label="TCAS 70 Mock Exam">
-            <span className="wb-brand-symbol" aria-hidden="true">
-              <span className="wb-brand-person wb-brand-yellow">
-                <i />
-                <b />
+          {branding.logo ? (
+            <WebBImage src={branding.logo} alt="โลโก้ StudyUnith" className="wb-rules-uploaded-logo" />
+          ) : (
+            <div className="wb-rules-brand" aria-label="TCAS 70 Mock Exam">
+              <span className="wb-brand-symbol" aria-hidden="true">
+                <span className="wb-brand-person wb-brand-yellow">
+                  <i />
+                  <b />
+                </span>
+                <span className="wb-brand-person wb-brand-orange">
+                  <i />
+                  <b />
+                </span>
+                <span className="wb-brand-person wb-brand-blue">
+                  <i />
+                  <b />
+                </span>
               </span>
-              <span className="wb-brand-person wb-brand-orange">
-                <i />
-                <b />
+              <span>
+                <strong>TCAS 70</strong>
+                <b>MOCK EXAM</b>
               </span>
-              <span className="wb-brand-person wb-brand-blue">
-                <i />
-                <b />
-              </span>
-            </span>
-            <span>
-              <strong>TCAS 70</strong>
-              <b>MOCK EXAM</b>
-            </span>
-          </div>
+            </div>
+          )}
         </header>
 
         <h1 className="wb-rules-title">{displayExamTitle}</h1>

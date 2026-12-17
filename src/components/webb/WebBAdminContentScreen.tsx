@@ -772,7 +772,11 @@ function WebBAdminContentEditor({ model, draft }: { model: WebBAdminContentScree
   const settingsPart = selectedExamSet?.parts?.find((part) => part.id === settingsPartId);
   const settingsForDisplay = sectionSettingsDraft ?? (
     isLiveWebbAdmin() && settingsPart
-      ? { id: settingsPart.id, title: settingsPart.title, questionCount: 0, questionStart: 1, durationMinutes: 0, choiceCount: 4, scoreMaximum: 0, responseMode: "single" }
+      ? {
+        id: settingsPart.id, title: settingsPart.title, questionCount: 0, questionStart: 1,
+        durationMinutes: selectedExamSet?.usesTgatDuration ? (selectedExamSet.durationMinutes ?? 0) : 0,
+        choiceCount: 4, scoreMaximum: 0, responseMode: "single",
+      }
       : null
   );
   const categorySettings = sectionSettingsDraft || settingsForDisplay;
@@ -894,8 +898,7 @@ function WebBAdminContentEditor({ model, draft }: { model: WebBAdminContentScree
       {!usesCombinedSave && contentSaveButton}
     </div>
   );
-  const usesSetDuration = activeScreen === "trial-exams" ||
-    (selectedExamSet?.name === "A" && selectedExamProduct?.id?.toLowerCase().startsWith("tgat"));
+  const usesSetDuration = activeScreen === "trial-exams" || selectedExamSet?.usesTgatDuration;
   const previewButton = sectionSettingsDraft && (
     <button
       type="button"

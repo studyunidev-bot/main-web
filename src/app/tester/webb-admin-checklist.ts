@@ -85,9 +85,10 @@ export const webbAdminSections: readonly TesterSection[] = [
         id: "ADM-06",
         title: "Import Structured และบันทึกเนื้อหาใน editor",
         role: "Author / Admin ที่มีสิทธิ์แก้เนื้อหา",
-        api: ["POST /api/webb/admin/exam-versions/[id]/imports", "GET /api/webb/admin/exam-sets/[id]/content-save", "POST /api/webb/admin/exam-sets/[id]/content-save"],
+        api: ["POST /api/webb/admin/exam-versions/[id]/imports", "GET /api/webb/admin/exam-sets/[id]/content-save", "PUT /api/webb/admin/exam-sets/[id]/content-save", "POST /api/webb/admin/exam-sets/[id]/content-save"],
         steps: [
           "นำเข้าชุดทดสอบ Preview → Commit ตรวจ schema/ข้อซ้ำ/พาร์ทผิด/hash เก่า ทวนข้อมูลจริงก่อน Commit และลอง commit ซ้ำ",
+          "เลือก PDF ใหญ่กว่า 1 MiB กดบันทึกครั้งเดียว ตรวจว่าได้รับไฟล์ครบทุกส่วน แล้วเปิดไฟล์เดิมได้หลังโหลดหน้าใหม่",
           "ทวน Save/Save All ทั้ง Structured และ PDF ตรวจพาร์ทที่พร้อมเทียบ blocker ระดับชุด ลองปิดระหว่างบันทึก การบันทึกบางส่วน และแก้พร้อมกัน",
         ],
         expected: "Import Preview ไม่เปลี่ยนโจทย์จริง Commit เขียนไป Version ที่ถูกต้องครั้งเดียว ร่างที่บันทึกอ่านคืนจาก API ได้ และความล้มเหลวไม่เปิดใช้ข้อมูลที่ยังไม่ครบ",
